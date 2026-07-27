@@ -14,11 +14,13 @@ import { initAuth, useAuth } from './src/auth';
 import { ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { dayKey } from './src/lib/date';
+import type { MetricKey } from './src/lib/metrics';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
-import { CalendarScreen } from './src/screens/CalendarScreen';
+import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
 import { Dashboard } from './src/screens/Dashboard';
 import { DayDetail } from './src/screens/DayDetail';
+import { MetricDetail } from './src/screens/MetricDetail';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { SleepInsights } from './src/screens/SleepInsights';
@@ -33,7 +35,8 @@ type Screen =
   | 'sleep'
   | 'account'
   | 'calendar'
-  | 'day';
+  | 'day'
+  | 'metric';
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -58,9 +61,17 @@ export default function App() {
   const [hydrated, setHydrated] = React.useState(false);
   const [screen, setScreen] = React.useState<Screen>('dashboard');
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
-  // Which horizon the calendar and day view are reading.
+  // Which horizon the calendar, day and metric views are reading.
   const [focus, setFocus] = React.useState<Domain>('personal');
   const [focusDay, setFocusDay] = React.useState<string>(dayKey());
+  const [focusMetric, setFocusMetric] = React.useState<MetricKey>('nights');
+  // Lifted out of the calendar so the month survives a trip into a detail view.
+  const [cursor, setCursor] = React.useState<MonthCursor>(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  // A day opened from a metric list returns to that list, not to the grid.
+  const [dayOrigin, setDayOrigin] = React.useState<'calendar' | 'metric'>('calendar');
 
   // The journal is namespaced per account, so a sign-in swaps the data set.
   React.useEffect(() => {
@@ -123,6 +134,10 @@ export default function App() {
         return true;
       }
       if (screen === 'day') {
+        go(dayOrigin);
+        return true;
+      }
+      if (screen === 'metric') {
         go('calendar');
         return true;
       }
@@ -141,7 +156,7 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [focus, go, intent, screen]);
+  }, [dayOrigin, focus, go, intent, screen]);
 
   if (!fontsLoaded || auth.status === 'loading') return null;
 
@@ -197,15 +212,36 @@ export default function App() {
             {screen === 'calendar' && (
               <CalendarScreen
                 domain={focus}
+                cursor={cursor}
+                onCursorChange={setCursor}
                 onBack={() => go(focus)}
                 onOpenDay={(date) => {
                   setFocusDay(date);
+                  setDayOrigin('calendar');
+                  go('day');
+                }}
+                onOpenMetric={(metric) => {
+                  setFocusMetric(metric);
+                  go('metric');
+                }}
+              />
+            )}
+            {screen === 'metric' && (
+              <MetricDetail
+                domain={focus}
+                metric={focusMetric}
+                year={cursor.year}
+                month={cursor.month}
+                onBack={() => go('calendar')}
+                onOpenDay={(date) => {
+                  setFocusDay(date);
+                  setDayOrigin('metric');
                   go('day');
                 }}
               />
             )}
             {screen === 'day' && (
-              <DayDetail domain={focus} date={focusDay} onBack={() => go('calendar')} />
+              <DayDetail domain={focus} date={focusDay} onBack={() => go(dayOrigin)} />
             )}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />

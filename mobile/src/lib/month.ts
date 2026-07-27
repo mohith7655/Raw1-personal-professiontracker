@@ -40,6 +40,12 @@ export function monthGrid(year: number, month: number): MonthCell[][] {
   return weeks;
 }
 
+/** Every day key in a month, ascending. */
+export function monthDays(year: number, month: number): string[] {
+  const count = new Date(year, month + 1, 0).getDate();
+  return Array.from({ length: count }, (_, i) => dayKey(new Date(year, month, i + 1)));
+}
+
 /** True when the month is entirely in the future — nothing to show yet. */
 export function isFutureMonth(year: number, month: number): boolean {
   const now = new Date();

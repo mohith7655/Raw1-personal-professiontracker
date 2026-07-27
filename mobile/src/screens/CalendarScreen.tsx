@@ -5,25 +5,29 @@ import Svg, { Path } from 'react-native-svg';
 import { Card, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { dayKey } from '../lib/date';
-import { addMonths, isFutureMonth, monthGrid, monthLabel, WEEKDAYS } from '../lib/month';
+import { MetricKey, summaryRows } from '../lib/metrics';
 import {
-  emotionsFor,
-  entryCountFor,
-  ideasFor,
-  mealsFor,
-  meetingsFor,
-  nightFor,
-  personalCompletionFor,
-  tasksFor,
-  useStore,
-} from '../store';
+  addMonths,
+  isFutureMonth,
+  monthDays,
+  monthGrid,
+  monthLabel,
+  WEEKDAYS,
+} from '../lib/month';
+import { entryCountFor, nightFor, personalCompletionFor, useStore } from '../store';
 import { color, hairline, type } from '../theme';
 import type { Domain, State } from '../types';
 
+export type MonthCursor = { year: number; month: number };
+
 type Props = {
   domain: Domain;
+  /** Lifted so the month survives a trip into a day or metric view. */
+  cursor: MonthCursor;
+  onCursorChange: (cursor: MonthCursor) => void;
   onBack: () => void;
   onOpenDay: (date: string) => void;
+  onOpenMetric: (metric: MetricKey) => void;
 };
 
 /** What a single cell shows: a headline figure and a 0–1 fill. */
@@ -45,12 +49,16 @@ function readCell(state: State, domain: Domain, date: string): CellData {
  * Month view — a Samsung Health style calendar. Each day carries one figure
  * and a fill bar; tapping a day opens the full record for it.
  */
-export function CalendarScreen({ domain, onBack, onOpenDay }: Props) {
+export function CalendarScreen({
+  domain,
+  cursor,
+  onCursorChange,
+  onBack,
+  onOpenDay,
+  onOpenMetric,
+}: Props) {
   const insets = useSafeAreaInsets();
   const state = useStore();
-
-  const now = new Date();
-  const [cursor, setCursor] = React.useState({ year: now.getFullYear(), month: now.getMonth() });
 
   const weeks = React.useMemo(() => monthGrid(cursor.year, cursor.month), [cursor]);
   const accent = domain === 'personal' ? color.personal : color.professional;
@@ -60,8 +68,8 @@ export function CalendarScreen({ domain, onBack, onOpenDay }: Props) {
   const canGoForward = !isFutureMonth(next.year, next.month);
 
   const summary = React.useMemo(
-    () => monthSummary(state, domain, weeks.flat()),
-    [state, domain, weeks],
+    () => summaryRows(state, domain, monthDays(cursor.year, cursor.month)),
+    [state, domain, cursor],
   );
 
   return (
@@ -76,7 +84,7 @@ export function CalendarScreen({ domain, onBack, onOpenDay }: Props) {
         {/* Month navigation */}
         <View style={styles.nav}>
           <Pressable
-            onPress={() => setCursor(addMonths(cursor.year, cursor.month, -1))}
+            onPress={() => onCursorChange(addMonths(cursor.year, cursor.month, -1))}
             hitSlop={14}
             accessibilityLabel="Previous month"
           >
@@ -86,7 +94,7 @@ export function CalendarScreen({ domain, onBack, onOpenDay }: Props) {
           <Text style={styles.monthLabel}>{monthLabel(cursor.year, cursor.month)}</Text>
 
           <Pressable
-            onPress={() => canGoForward && setCursor(next)}
+            onPress={() => canGoForward && onCursorChange(next)}
             disabled={!canGoForward}
             hitSlop={14}
             accessibilityLabel="Next month"
@@ -152,12 +160,19 @@ export function CalendarScreen({ domain, onBack, onOpenDay }: Props) {
 
         {/* Month totals */}
         <SectionLabel style={styles.summaryLabel}>This month</SectionLabel>
-        <Card style={styles.summaryCard}>
+        <Card>
           {summary.map((item, i) => (
-            <View key={item.label} style={[styles.summaryRow, i > 0 && styles.summaryDivider]}>
+            <Pressable
+              key={item.key}
+              onPress={() => onOpenMetric(item.key)}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.label}, ${item.value}`}
+              style={[styles.summaryRow, i > 0 && styles.summaryDivider]}
+            >
               <Text style={styles.summaryKey}>{item.label}</Text>
               <Text style={styles.summaryValue}>{item.value}</Text>
-            </View>
+              <Chevron direction="right" small />
+            </Pressable>
           ))}
         </Card>
       </ScrollView>
@@ -165,46 +180,22 @@ export function CalendarScreen({ domain, onBack, onOpenDay }: Props) {
   );
 }
 
-function monthSummary(state: State, domain: Domain, cells: (null | { key: string })[]) {
-  const days = cells.filter(Boolean).map((c) => (c as { key: string }).key);
-
-  if (domain === 'personal') {
-    const nights = days.map((d) => nightFor(state, d)).filter(Boolean) as NonNullable<
-      ReturnType<typeof nightFor>
-    >[];
-    const avg = nights.length ? nights.reduce((s, n) => s + n.total, 0) / nights.length : 0;
-    const deep = nights.length ? nights.reduce((s, n) => s + n.deep, 0) / nights.length : 0;
-    return [
-      { label: 'Nights logged', value: String(nights.length) },
-      { label: 'Mean sleep', value: nights.length ? `${avg.toFixed(1)}h` : '—' },
-      { label: 'Mean deep', value: nights.length ? `${deep.toFixed(1)}h` : '—' },
-      { label: 'Meals', value: String(days.reduce((s, d) => s + mealsFor(state, d).length, 0)) },
-      {
-        label: 'Days with a mood',
-        value: String(days.filter((d) => emotionsFor(state, d).length > 0).length),
-      },
-    ];
-  }
-
-  return [
-    { label: 'Entries', value: String(days.reduce((s, d) => s + entryCountFor(state, d), 0)) },
-    { label: 'Meetings', value: String(days.reduce((s, d) => s + meetingsFor(state, d).length, 0)) },
-    { label: 'Tasks', value: String(days.reduce((s, d) => s + tasksFor(state, d).length, 0)) },
-    { label: 'Ideas', value: String(days.reduce((s, d) => s + ideasFor(state, d).length, 0)) },
-    {
-      label: 'Active days',
-      value: String(days.filter((d) => entryCountFor(state, d) > 0).length),
-    },
-  ];
-}
-
-function Chevron({ direction, faded }: { direction: 'left' | 'right'; faded?: boolean }) {
+function Chevron({
+  direction,
+  faded,
+  small,
+}: {
+  direction: 'left' | 'right';
+  faded?: boolean;
+  small?: boolean;
+}) {
+  const size = small ? 12 : 18;
   return (
-    <Svg width={18} height={18} viewBox="0 0 24 24" opacity={faded ? 0.25 : 1}>
+    <Svg width={size} height={size} viewBox="0 0 24 24" opacity={faded ? 0.25 : small ? 0.4 : 1}>
       <Path
         d={direction === 'left' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}
         stroke={color.textDark}
-        strokeWidth={1.25}
+        strokeWidth={small ? 2 : 1.25}
         fill="none"
       />
     </Svg>
@@ -258,15 +249,14 @@ const styles = StyleSheet.create({
   legend: { ...type.label, fontSize: 9, color: 'rgba(26,29,32,0.35)', marginTop: 14 },
 
   summaryLabel: { marginTop: 36 },
-  summaryCard: {},
   summaryRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
     paddingVertical: 14,
     paddingHorizontal: 16,
   },
   summaryDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
-  summaryKey: { ...type.body, fontSize: 14, color: 'rgba(26,29,32,0.65)' },
+  summaryKey: { ...type.body, fontSize: 14, color: 'rgba(26,29,32,0.65)', flex: 1 },
   summaryValue: { ...type.dataSm },
 });
