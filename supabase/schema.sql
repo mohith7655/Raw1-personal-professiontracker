@@ -9,8 +9,7 @@
 --  and must never leave a server environment.
 -- ════════════════════════════════════════════════════════════════════════
 
--- ── Extensions ─────────────────────────────────────────────────────────
-create extension if not exists "pgcrypto";  -- gen_random_uuid()
+-- gen_random_uuid() is core Postgres since 13, so no extension is needed.
 
 -- ── updated_at trigger ─────────────────────────────────────────────────
 -- search_path is pinned; an unpinned SECURITY DEFINER-adjacent function is
@@ -165,34 +164,42 @@ end $$;
 -- ── Default user_id ────────────────────────────────────────────────────
 -- Lets the client insert without spelling out user_id on every call, while
 -- the RLS check above still rejects anything that isn't the caller.
-alter table public.nights   alter column user_id set default (select auth.uid());
-alter table public.emotions alter column user_id set default (select auth.uid());
-alter table public.meals    alter column user_id set default (select auth.uid());
-alter table public.ideas    alter column user_id set default (select auth.uid());
-alter table public.tasks    alter column user_id set default (select auth.uid());
-alter table public.meetings alter column user_id set default (select auth.uid());
-alter table public.projects alter column user_id set default (select auth.uid());
+--
+-- Note: a bare function call only. Postgres rejects a subquery in DEFAULT
+-- ("cannot use subquery in DEFAULT expression"), so the (select auth.uid())
+-- form used in the policies above is not valid here.
+alter table public.nights   alter column user_id set default auth.uid();
+alter table public.emotions alter column user_id set default auth.uid();
+alter table public.meals    alter column user_id set default auth.uid();
+alter table public.ideas    alter column user_id set default auth.uid();
+alter table public.tasks    alter column user_id set default auth.uid();
+alter table public.meetings alter column user_id set default auth.uid();
+alter table public.projects alter column user_id set default auth.uid();
 
 -- ════════════════════════════════════════════════════════════════════════
---  Derived view — the dashboard's two numbers in one round trip.
---  security_invoker makes the view respect the caller's RLS, not the owner's.
+--  Derived view — the dashboard's numbers in one round trip.
+--
+--  security_invoker makes the view respect the caller's RLS rather than the
+--  owner's, so the sub-selects are already scoped to the caller's own rows.
+--  It deliberately does not read auth.users: the `authenticated` role has no
+--  SELECT grant there, and under security_invoker that would fail with
+--  "permission denied for table users" at query time.
 -- ════════════════════════════════════════════════════════════════════════
 
 create or replace view public.today_summary
 with (security_invoker = true) as
 select
-  u.id as user_id,
+  auth.uid() as user_id,
   (select n.total_hours from public.nights n
-    where n.user_id = u.id and n.date = current_date)                        as sleep_hours,
+    where n.date = current_date)                            as sleep_hours,
   (select n.deep_hours from public.nights n
-    where n.user_id = u.id and n.date = current_date)                        as deep_hours,
+    where n.date = current_date)                            as deep_hours,
   (select e.tag from public.emotions e
-    where e.user_id = u.id and e.date = current_date
-    order by e.created_at limit 1)                                           as emotion,
+    where e.date = current_date
+    order by e.created_at limit 1)                          as emotion,
   (select count(*) from public.meals m
-    where m.user_id = u.id and m.date = current_date)                        as meal_count,
+    where m.date = current_date)                            as meal_count,
   (select count(*) from public.meetings mt
-    where mt.user_id = u.id and mt.date = current_date and not mt.attended)  as meetings_remaining,
+    where mt.date = current_date and not mt.attended)       as meetings_remaining,
   (select coalesce(round(avg(p.progress)), 0) from public.projects p
-    where p.user_id = u.id and not p.archived)                               as avg_project_progress
-from auth.users u;
+    where not p.archived)                                   as avg_project_progress;
