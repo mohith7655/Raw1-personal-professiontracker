@@ -3,19 +3,37 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gauge } from '../components/Gauge';
 import { MeetingRow } from '../components/MeetingRow';
-import { Card, EmptyState, SectionLabel } from '../components/primitives';
+import { Card, DayHeading, EmptyState, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { actions, nextMeeting, productivityScore, todayMeetings, useStore } from '../store';
+import { clockNow } from '../lib/date';
+import { groupByDay } from '../lib/group';
+import {
+  actions,
+  meetingsByTime,
+  nextMeeting,
+  productivityScore,
+  todayMeetings,
+  tsDay,
+  useStore,
+} from '../store';
 import { color, hairline, type } from '../theme';
 
-/** Professional Horizon — dense, mono-forward, no decoration. */
+/** Professional Horizon — dense, mono-forward, and organised by day. */
 export function ProfessionalHorizon({ onBack }: { onBack: () => void }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
   const score = productivityScore(state);
-  const meetings = todayMeetings(state);
   const upNext = nextMeeting(state);
+
+  // The three append-only logs all get the same date spine, so an entry's age
+  // is readable at a glance instead of inferred from its position.
+  const meetingDays = React.useMemo(
+    () => groupByDay(meetingsByTime(state), (m) => m.date),
+    [state.meetings],
+  );
+  const taskDays = React.useMemo(() => groupByDay(state.tasks, (t) => tsDay(t.ts)), [state.tasks]);
+  const ideaDays = React.useMemo(() => groupByDay(state.ideas, (i) => tsDay(i.ts)), [state.ideas]);
 
   return (
     <View style={styles.root}>
@@ -27,8 +45,8 @@ export function ProfessionalHorizon({ onBack }: { onBack: () => void }) {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {/* ── Productivity ── */}
-        <SectionLabel>Productivity</SectionLabel>
+        {/* ── Productivity (today only — it is a daily score) ── */}
+        <SectionLabel>Productivity · Today</SectionLabel>
         <Card style={styles.gaugeCard}>
           {score === null ? (
             <EmptyState>Not enough signal to score today.</EmptyState>
@@ -60,63 +78,92 @@ export function ProfessionalHorizon({ onBack }: { onBack: () => void }) {
           ))
         )}
 
-        {/* ── Meetings ── */}
+        {/* ── Meetings, by day ── */}
         <SectionLabel style={styles.sectionGap}>Meetings</SectionLabel>
-        {meetings.length === 0 ? (
+        {meetingDays.length === 0 ? (
           <Card style={styles.pad}>
             <EmptyState>No meetings scheduled.</EmptyState>
           </Card>
         ) : (
-          <View style={styles.meetingList}>
-            {meetings.map((meeting) => (
-              <MeetingRow
-                key={meeting.id}
-                meeting={meeting}
-                isNext={upNext?.id === meeting.id}
-                onAttend={actions.markAttended}
-              />
+          <>
+            {meetingDays.map((day) => (
+              <View key={day.key} style={styles.dayBlock}>
+                <DayHeading label={day.label} count={day.items.length} />
+                <View style={styles.meetingList}>
+                  {day.items.map((meeting) => (
+                    <MeetingRow
+                      key={meeting.id}
+                      meeting={meeting}
+                      isNext={upNext?.id === meeting.id}
+                      onAttend={actions.markAttended}
+                    />
+                  ))}
+                </View>
+              </View>
             ))}
-            <Text style={styles.hint}>Swipe a row left to mark attended</Text>
-          </View>
+            {todayMeetings(state).some((m) => !m.attended) && (
+              <Text style={styles.hint}>Swipe a row left to mark attended</Text>
+            )}
+          </>
         )}
 
-        {/* ── Tasks ── */}
+        {/* ── Tasks, by day ── */}
         <SectionLabel style={styles.sectionGap}>Tasks</SectionLabel>
-        {state.tasks.length === 0 ? (
+        {taskDays.length === 0 ? (
           <Card style={styles.pad}>
             <EmptyState>Nothing queued.</EmptyState>
           </Card>
         ) : (
-          <Card>
-            {state.tasks.map((task, i) => (
-              <Pressable
-                key={task.id}
-                onPress={() => actions.toggleTask(task.id)}
-                style={[styles.taskRow, i > 0 && styles.divider]}
-              >
-                <View style={[styles.checkbox, task.done && styles.checkboxOn]}>
-                  {task.done && <Text style={styles.checkmark}>✓</Text>}
-                </View>
-                <Text style={[type.body, styles.taskText, task.done && styles.taskDone]}>
-                  {task.text}
-                </Text>
-              </Pressable>
-            ))}
-          </Card>
+          taskDays.map((day) => (
+            <View key={day.key} style={styles.dayBlock}>
+              <DayHeading
+                label={day.label}
+                count={`${day.items.filter((t) => t.done).length}/${day.items.length}`}
+              />
+              <Card>
+                {day.items.map((task, i) => (
+                  <Pressable
+                    key={task.id}
+                    onPress={() => actions.toggleTask(task.id)}
+                    style={[styles.taskRow, i > 0 && styles.divider]}
+                  >
+                    <View style={[styles.checkbox, task.done && styles.checkboxOn]}>
+                      {task.done && <Text style={styles.checkmark}>✓</Text>}
+                    </View>
+                    <Text style={[type.body, styles.taskText, task.done && styles.taskDone]}>
+                      {task.text}
+                    </Text>
+                    <Text style={styles.rowTime}>{clockNow(new Date(task.ts))}</Text>
+                  </Pressable>
+                ))}
+              </Card>
+            </View>
+          ))
         )}
 
-        {/* ── Ideas ── */}
+        {/* ── Ideas, by day ── */}
         <SectionLabel style={styles.sectionGap}>Ideas Log</SectionLabel>
-        {state.ideas.length === 0 ? (
+        {ideaDays.length === 0 ? (
           <Card style={styles.pad}>
             <EmptyState>No ideas captured.</EmptyState>
           </Card>
         ) : (
-          <Card>
-            {state.ideas.map((idea, i) => (
-              <IdeaRow key={idea.id} id={idea.id} text={idea.text} divided={i > 0} />
-            ))}
-          </Card>
+          ideaDays.map((day) => (
+            <View key={day.key} style={styles.dayBlock}>
+              <DayHeading label={day.label} count={day.items.length} />
+              <Card>
+                {day.items.map((idea, i) => (
+                  <IdeaRow
+                    key={idea.id}
+                    id={idea.id}
+                    text={idea.text}
+                    time={clockNow(new Date(idea.ts))}
+                    divided={i > 0}
+                  />
+                ))}
+              </Card>
+            </View>
+          ))
         )}
       </ScrollView>
     </View>
@@ -124,7 +171,17 @@ export function ProfessionalHorizon({ onBack }: { onBack: () => void }) {
 }
 
 /** Tap an idea to edit it in place; blur or submit commits. */
-function IdeaRow({ id, text, divided }: { id: string; text: string; divided: boolean }) {
+function IdeaRow({
+  id,
+  text,
+  time,
+  divided,
+}: {
+  id: string;
+  text: string;
+  time: string;
+  divided: boolean;
+}) {
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(text);
 
@@ -151,7 +208,8 @@ function IdeaRow({ id, text, divided }: { id: string; text: string; divided: boo
 
   return (
     <Pressable onPress={() => setEditing(true)} style={[styles.ideaRow, divided && styles.divider]}>
-      <Text style={styles.ideaText}>{text}</Text>
+      <Text style={[styles.rowTime, styles.ideaTime]}>{time}</Text>
+      <Text style={[styles.ideaText, styles.ideaBody]}>{text}</Text>
     </Pressable>
   );
 }
@@ -162,6 +220,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16, paddingTop: 24 },
   pad: { padding: 16 },
   sectionGap: { marginTop: 40 },
+  dayBlock: { marginBottom: 20 },
   divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
 
   gaugeCard: { paddingVertical: 24, alignItems: 'center' },
@@ -179,7 +238,7 @@ const styles = StyleSheet.create({
   projectFill: { height: '100%', backgroundColor: color.professional },
 
   meetingList: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
-  hint: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.3)', marginTop: 12 },
+  hint: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.3)', marginTop: 4 },
 
   taskRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   checkbox: {
@@ -194,8 +253,12 @@ const styles = StyleSheet.create({
   checkmark: { color: color.textLight, fontSize: 10, lineHeight: 12 },
   taskText: { flex: 1 },
   taskDone: { color: 'rgba(26,29,32,0.35)', textDecorationLine: 'line-through' },
+  rowTime: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.4)' },
+  // Nudged onto the first baseline of a wrapping idea.
+  ideaTime: { marginTop: 3 },
 
-  ideaRow: { padding: 16 },
+  ideaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, padding: 16 },
+  ideaBody: { flex: 1 },
   ideaText: { ...type.dataSm, lineHeight: 22, color: color.textDark },
   ideaInput: { padding: 16, textAlignVertical: 'top' },
 });

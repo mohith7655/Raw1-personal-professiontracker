@@ -19,6 +19,28 @@ export function Rule({ style }: { style?: ViewStyle }) {
   return <View style={[styles.rule, style]} />;
 }
 
+/**
+ * Date spine for grouped logs: label, a hairline spanning the gap, count.
+ * Deliberately lighter than SectionLabel so a day never outranks its section.
+ */
+export function DayHeading({
+  label,
+  count,
+  style,
+}: {
+  label: string;
+  count?: number | string;
+  style?: ViewStyle;
+}) {
+  return (
+    <View style={[styles.dayHeading, style]}>
+      <Text style={styles.dayLabel}>{label}</Text>
+      <View style={styles.dayRule} />
+      {count !== undefined && <Text style={styles.dayCount}>{count}</Text>}
+    </View>
+  );
+}
+
 export function EmptyState({ children }: { children: React.ReactNode }) {
   return <Text style={styles.empty}>{children}</Text>;
 }
@@ -55,6 +77,10 @@ const styles = StyleSheet.create({
     height: hairline.borderWidth,
     backgroundColor: color.muted,
   },
+  dayHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  dayLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.45)' },
+  dayRule: { flex: 1, height: hairline.borderWidth, backgroundColor: color.muted },
+  dayCount: { ...type.dataXs, fontSize: 10, color: 'rgba(26,29,32,0.35)' },
   empty: {
     ...type.dataXs,
     color: 'rgba(26,29,32,0.45)',

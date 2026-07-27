@@ -58,7 +58,10 @@ function seed(): State {
   }
 
   const today = dayKey();
+  const yesterday = daysAgo(1);
   const meetings: Meeting[] = [
+    { id: id(), date: yesterday, time: '09:30', title: 'Standup', attended: true },
+    { id: id(), date: yesterday, time: '15:00', title: 'Atlas checkpoint', attended: true },
     { id: id(), date: today, time: '09:30', title: 'Standup', attended: true },
     { id: id(), date: today, time: '14:00', title: 'Sync', attended: false },
     { id: id(), date: today, time: '16:30', title: 'Design review', attended: false },
@@ -80,10 +83,13 @@ function seed(): State {
     ideas: [
       { id: id(), ts: Date.now() - 3600e3 * 5, text: 'Redesign onboarding flow' },
       { id: id(), ts: Date.now() - 3600e3 * 26, text: 'Weekly digest instead of daily pings' },
+      { id: id(), ts: Date.now() - 3600e3 * 31, text: 'Drop step 2 of the signup form entirely' },
+      { id: id(), ts: Date.now() - 3600e3 * 54, text: 'Atlas migration needs a rollback story' },
     ],
     tasks: [
       { id: id(), ts: Date.now() - 3600e3 * 2, text: 'Send Atlas deck to Priya', done: true },
       { id: id(), ts: Date.now() - 3600e3 * 1, text: 'Draft Q3 scope memo', done: false },
+      { id: id(), ts: Date.now() - 3600e3 * 27, text: 'Review onboarding copy', done: true },
     ],
     meetings,
     projects,
@@ -233,6 +239,16 @@ export function todayMeetings(s: State) {
   return s.meetings
     .filter((m) => m.date === dayKey())
     .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+}
+
+/** Every meeting, ordered by time — group by day for display. */
+export function meetingsByTime(s: State): Meeting[] {
+  return [...s.meetings].sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+}
+
+/** Ideas and tasks carry an epoch; the log needs a calendar day. */
+export function tsDay(ts: number): string {
+  return dayKey(new Date(ts));
 }
 
 export function nextMeeting(s: State): Meeting | undefined {
