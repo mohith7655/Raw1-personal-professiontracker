@@ -19,6 +19,7 @@ import { actions } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import {
   Domain,
+  EMOTIONS,
   EntryType,
   PERSONAL_TYPES,
   PROFESSIONAL_TYPES,
@@ -371,10 +372,49 @@ function NumField({
   );
 }
 
-/** Emotions are stored as short uppercase tags so the grid can render them. */
+/** Common phrasings that mean one of the eight canonical tags. */
+const EMOTION_SYNONYMS: Record<string, string> = {
+  HAPPY: 'JOY', GLAD: 'JOY', GREAT: 'JOY', GOOD: 'JOY',
+  RELAXED: 'CALM', PEACEFUL: 'CALM', SETTLED: 'CALM', FINE: 'CALM',
+  FOCUSED: 'FOCUS', SHARP: 'FOCUS', CLEAR: 'FOCUS',
+  THANKFUL: 'GRATEFUL', GRATITUDE: 'GRATEFUL',
+  ANXIOUS: 'ANXIETY', NERVOUS: 'ANXIETY', WORRIED: 'ANXIETY', STRESSED: 'ANXIETY',
+  EXHAUSTED: 'TIRED', SLEEPY: 'TIRED', DRAINED: 'TIRED', KNACKERED: 'TIRED',
+  WIRED: 'RESTLESS', ANTSY: 'RESTLESS', FIDGETY: 'RESTLESS',
+  SAD: 'LOW', DOWN: 'LOW', FLAT: 'LOW', GLOOMY: 'LOW',
+};
+
+const FILLER = new Set([
+  'FEELING', 'FEEL', 'BIT', 'REALLY', 'VERY', 'QUITE', 'SO', 'AM', 'WAS', 'THE', 'AND',
+  'TODAY', 'MUCH', 'JUST', 'NOT', 'ABOUT', 'THIS', 'THAT', 'WITH', 'MORE', 'LESS',
+]);
+
+/**
+ * Emotions are stored as short uppercase tags so the grid can render them.
+ *
+ * Prefers one of the canonical eight — matched directly or through a synonym —
+ * and only mints a free tag when the text names something else. Picking the
+ * last word, as this used to, turned "feeling a bit anxious today" into TODAY.
+ */
 function normaliseEmotion(raw: string): string {
-  const words = raw.toUpperCase().replace(/[^A-Z\s]/g, '').trim().split(/\s+/);
-  return (words[words.length - 1] || 'NOTED').slice(0, 12);
+  const words = raw
+    .toUpperCase()
+    .replace(/[^A-Z\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const canonical: readonly string[] = EMOTIONS;
+  for (const word of words) {
+    if (canonical.includes(word)) return word;
+    if (EMOTION_SYNONYMS[word]) return EMOTION_SYNONYMS[word];
+  }
+
+  const fallback = words
+    .filter((w) => w.length > 2 && !FILLER.has(w))
+    .sort((a, b) => b.length - a.length)[0];
+
+  return (fallback ?? 'NOTED').slice(0, 12);
 }
 
 function useKeyboardHeight() {

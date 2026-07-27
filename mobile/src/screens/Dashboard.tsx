@@ -31,6 +31,7 @@ type Props = {
   onOpen: (domain: Domain) => void;
   onCapture: () => void;
   onOpenAccount: () => void;
+  onOpenTimeline: () => void;
   loading: boolean;
 };
 
@@ -45,7 +46,14 @@ const SEAM = 64;
  * ends of the screen, which made the split read as one long scroll rather
  * than two parallel domains.
  */
-export function Dashboard({ account, onOpen, onCapture, onOpenAccount, loading }: Props) {
+export function Dashboard({
+  account,
+  onOpen,
+  onCapture,
+  onOpenAccount,
+  onOpenTimeline,
+  loading,
+}: Props) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
@@ -70,18 +78,29 @@ export function Dashboard({ account, onOpen, onCapture, onOpenAccount, loading }
           accessibilityLabel="Open Personal Horizon"
           style={[styles.inner, styles.personal, { paddingTop: insets.top + 12, paddingBottom: SEAM }]}
         >
-          {/* Date stamp + account */}
+          {/* Date stamp + global controls */}
           <View style={styles.topBar}>
             <Text style={[type.label, styles.dim]}>{todayLabel()}</Text>
-            <Pressable
-              onPress={onOpenAccount}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Account"
-              style={styles.avatar}
-            >
-              <Text style={styles.avatarText}>{initial}</Text>
-            </Pressable>
+            <View style={styles.topActions}>
+              <Pressable
+                onPress={onOpenTimeline}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Open timeline"
+                style={styles.ghostBtn}
+              >
+                <Text style={styles.ghostBtnText}>Timeline</Text>
+              </Pressable>
+              <Pressable
+                onPress={onOpenAccount}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Account"
+                style={styles.avatar}
+              >
+                <Text style={styles.avatarText}>{initial}</Text>
+              </Pressable>
+            </View>
           </View>
 
           <View style={styles.titleRow}>
@@ -327,6 +346,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 24,
   },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  ghostBtn: {
+    borderWidth: 1,
+    borderColor: 'rgba(252,252,252,0.5)',
+    borderRadius: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+  },
+  ghostBtnText: { ...type.label, fontSize: 9, color: color.textLight },
   avatar: {
     width: 30,
     height: 30,

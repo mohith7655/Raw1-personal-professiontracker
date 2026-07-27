@@ -24,6 +24,7 @@ import { MetricDetail } from './src/screens/MetricDetail';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { SleepInsights } from './src/screens/SleepInsights';
+import { TimelineScreen } from './src/screens/TimelineScreen';
 import { hydrate, unloadStore } from './src/store';
 import { color, TRANSITION_MS } from './src/theme';
 import type { Domain } from './src/types';
@@ -36,7 +37,8 @@ type Screen =
   | 'account'
   | 'calendar'
   | 'day'
-  | 'metric';
+  | 'metric'
+  | 'timeline';
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -183,6 +185,7 @@ export default function App() {
           onOpen={(domain: Domain) => go(domain)}
           onCapture={() => setIntent({ domain: 'personal' })}
           onOpenAccount={() => go('account')}
+          onOpenTimeline={() => go('timeline')}
           loading={!hydrated}
         />
 
@@ -243,6 +246,7 @@ export default function App() {
             {screen === 'day' && (
               <DayDetail domain={focus} date={focusDay} onBack={() => go(dayOrigin)} />
             )}
+            {screen === 'timeline' && <TimelineScreen onBack={() => go('dashboard')} />}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />
             )}
