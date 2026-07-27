@@ -3,7 +3,8 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { clockNow, dayKey, daysAgo, fromMinutes, minutesOfDay } from './lib/date';
 import type { Meeting, Night, Project, State } from './types';
 
-const KEY = 'dual-horizon:v1';
+/** Journals are namespaced per account, so switching users swaps the data. */
+const keyFor = (scope: string) => `dual-horizon:v1:${scope}`;
 
 const EMPTY: State = {
   nights: [],
@@ -16,7 +17,7 @@ const EMPTY: State = {
 };
 
 let state: State = EMPTY;
-let hydrated = false;
+let scope: string | null = null;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -26,7 +27,8 @@ function emit() {
 function commit(next: State) {
   state = next;
   emit();
-  AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {
+  if (!scope) return;
+  AsyncStorage.setItem(keyFor(scope), JSON.stringify(next)).catch(() => {
     /* a failed write only costs the user this session's persistence */
   });
 }
@@ -90,16 +92,29 @@ function seed(): State {
 
 // ── hydration ───────────────────────────────────────────────────────────
 
-export async function hydrate() {
-  if (hydrated) return;
-  hydrated = true;
+/**
+ * Loads the journal for one account. Calling it with a new scope swaps the
+ * data in place, which is what signing in or out amounts to.
+ */
+export async function hydrate(nextScope: string) {
+  if (scope === nextScope) return;
+  scope = nextScope;
+
+  const key = keyFor(nextScope);
   try {
-    const raw = await AsyncStorage.getItem(KEY);
+    const raw = await AsyncStorage.getItem(key);
     state = raw ? { ...EMPTY, ...JSON.parse(raw) } : seed();
-    if (!raw) AsyncStorage.setItem(KEY, JSON.stringify(state)).catch(() => {});
+    if (!raw) AsyncStorage.setItem(key, JSON.stringify(state)).catch(() => {});
   } catch {
     state = seed();
   }
+  emit();
+}
+
+/** Drops the in-memory journal without touching what is on disk. */
+export function unloadStore() {
+  scope = null;
+  state = EMPTY;
   emit();
 }
 

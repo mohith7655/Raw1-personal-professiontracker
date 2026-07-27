@@ -1,0 +1,232 @@
+import React from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { continueAsGuest, isSupabaseConfigured, signIn, signUp, useLocally } from '../auth';
+import { Rule } from '../components/primitives';
+import { color, hairline, radius, type } from '../theme';
+
+type Mode = 'signIn' | 'signUp';
+
+/**
+ * Sign-in gate. Uses the same two-horizon language as the app: a sage rule for
+ * the personal side, a slate one for the professional side.
+ */
+export function AuthScreen() {
+  const insets = useSafeAreaInsets();
+  const [mode, setMode] = React.useState<Mode>('signIn');
+  const [email, setEmail] = React.useState('');
+  const [password, setPassword] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const valid = email.includes('@') && password.length >= 6;
+
+  const run = async (action: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(null);
+    const message = await action();
+    setBusy(false);
+    if (message) setError(message);
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.root}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 72, paddingBottom: insets.bottom + 32 },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Masthead */}
+        <View style={styles.marks}>
+          <View style={[styles.mark, { backgroundColor: color.personal }]} />
+          <View style={[styles.mark, { backgroundColor: color.professional }]} />
+        </View>
+        <Text style={[type.label, styles.kicker]}>Two horizons, one record</Text>
+        <Text style={[type.h1, styles.title]}>Dual Horizon</Text>
+
+        <Rule style={styles.rule} />
+
+        {isSupabaseConfigured ? (
+          <>
+            <Field
+              label="Email"
+              value={email}
+              onChange={setEmail}
+              placeholder="you@example.com"
+              keyboardType="email-address"
+              autoComplete="email"
+            />
+            <Field
+              label="Password"
+              value={password}
+              onChange={setPassword}
+              placeholder="At least 6 characters"
+              secure
+              autoComplete={mode === 'signIn' ? 'current-password' : 'new-password'}
+            />
+
+            {error && <Text style={styles.error}>{error}</Text>}
+
+            <Pressable
+              disabled={!valid || busy}
+              onPress={() =>
+                run(() => (mode === 'signIn' ? signIn(email, password) : signUp(email, password)))
+              }
+              style={[styles.primary, (!valid || busy) && styles.primaryOff]}
+            >
+              {busy ? (
+                <ActivityIndicator color={color.textLight} size="small" />
+              ) : (
+                <Text style={styles.primaryText}>
+                  {mode === 'signIn' ? 'Sign in' : 'Create account'}
+                </Text>
+              )}
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                setMode(mode === 'signIn' ? 'signUp' : 'signIn');
+                setError(null);
+              }}
+              style={styles.switchBtn}
+            >
+              <Text style={styles.switchText}>
+                {mode === 'signIn' ? 'Create an account instead' : 'I already have an account'}
+              </Text>
+            </Pressable>
+
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerLabel}>or</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <Pressable disabled={busy} onPress={() => run(continueAsGuest)} style={styles.secondary}>
+              <Text style={styles.secondaryText}>Continue as guest</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <Text style={styles.notice}>
+              No Supabase project is configured, so accounts are unavailable. Your journal will be
+              kept on this device.
+            </Text>
+            <Text style={styles.noticeHint}>
+              Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY to enable
+              sign-in.
+            </Text>
+            <Pressable onPress={() => useLocally()} style={styles.primary}>
+              <Text style={styles.primaryText}>Continue on this device</Text>
+            </Pressable>
+          </>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  placeholder,
+  secure,
+  keyboardType,
+  autoComplete,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  secure?: boolean;
+  keyboardType?: 'email-address';
+  autoComplete?: 'email' | 'current-password' | 'new-password';
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        placeholderTextColor={color.muted}
+        secureTextEntry={secure}
+        keyboardType={keyboardType}
+        autoComplete={autoComplete}
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={styles.input}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: color.background },
+  content: { paddingHorizontal: 24 },
+
+  marks: { flexDirection: 'row', gap: 4, marginBottom: 28 },
+  mark: { width: 28, height: 4 },
+  kicker: { color: 'rgba(26,29,32,0.4)' },
+  title: { marginTop: 10 },
+  rule: { marginVertical: 36 },
+
+  field: { marginBottom: 20 },
+  fieldLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.45)', marginBottom: 8 },
+  input: {
+    ...type.body,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.muted,
+    backgroundColor: color.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+
+  error: { ...type.dataXs, color: '#8C3B3B', marginBottom: 16, lineHeight: 18 },
+
+  primary: {
+    backgroundColor: color.primary,
+    borderRadius: radius.sm,
+    paddingVertical: 16,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  primaryOff: { backgroundColor: color.muted },
+  primaryText: { ...type.button, color: color.textLight },
+
+  switchBtn: { paddingVertical: 16, alignItems: 'center' },
+  switchText: { ...type.button, color: 'rgba(26,29,32,0.55)' },
+
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 8 },
+  dividerLine: { flex: 1, height: hairline.borderWidth, backgroundColor: color.muted },
+  dividerLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.35)' },
+
+  secondary: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.muted,
+    borderRadius: radius.sm,
+    paddingVertical: 16,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  secondaryText: { ...type.button, color: color.textDark },
+
+  notice: { ...type.body, color: 'rgba(26,29,32,0.7)', marginBottom: 12 },
+  noticeHint: { ...type.dataXs, color: 'rgba(26,29,32,0.4)', lineHeight: 18, marginBottom: 28 },
+});

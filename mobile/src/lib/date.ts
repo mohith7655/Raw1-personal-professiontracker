@@ -23,6 +23,12 @@ export function shortDate(key: string): string {
   return `${d} ${months[m - 1]}`;
 }
 
+/** "SUN 27 JUL" — the dashboard's date stamp. */
+export function todayLabel(d: Date = new Date()): string {
+  const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  return `${days[d.getDay()]} ${shortDate(dayKey(d))}`;
+}
+
 export function minutesOfDay(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;

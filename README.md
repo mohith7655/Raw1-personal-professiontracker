@@ -68,6 +68,25 @@ Verified against the live API:
 deep sleep 2.4h → 0.8h over 10 nights        → "Deep sleep has decreased from 2.4h to 0.8h over ten nights."
 ```
 
+## Accounts
+
+Supabase Auth, with three ways in:
+
+- **Email + password** — `signInWithPassword` / `signUp`. If email confirmation
+  is on, sign-up returns no session and the screen says so.
+- **Guest** — `signInAnonymously`. Needs **Authentication → Providers →
+  Anonymous sign-ins** enabled; the error message says as much if it isn't.
+- **This device** — skips accounts entirely. Also the only option shown when no
+  Supabase project is configured, so the app never dead-ends on missing env vars.
+
+Journals are namespaced per account (`dual-horizon:v1:<user-id>`), so signing in
+as someone else swaps the whole data set. Sign-out is under the initial in the
+dashboard's top-right corner.
+
+> Auth is live; **table sync is not**. Entries still live in AsyncStorage under
+> the signed-in account. The schema in `supabase/schema.sql` is ready for it,
+> but nothing reads or writes those tables yet.
+
 ## Screens
 
 - **Horizon Dashboard** — 50/50 vertical split, sage above, slate below,

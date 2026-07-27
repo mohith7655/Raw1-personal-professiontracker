@@ -10,17 +10,20 @@ import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 import { Animated, BackHandler, Easing, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { initAuth, useAuth } from './src/auth';
 import { ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
+import { AccountScreen } from './src/screens/AccountScreen';
+import { AuthScreen } from './src/screens/AuthScreen';
 import { Dashboard } from './src/screens/Dashboard';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { SleepInsights } from './src/screens/SleepInsights';
-import { hydrate } from './src/store';
+import { hydrate, unloadStore } from './src/store';
 import { color, TRANSITION_MS } from './src/theme';
 import type { Domain } from './src/types';
 
-type Screen = 'dashboard' | 'personal' | 'professional' | 'sleep';
+type Screen = 'dashboard' | 'personal' | 'professional' | 'sleep' | 'account';
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -35,13 +38,29 @@ export default function App() {
     JetBrainsMonoMedium: JetBrainsMono_400Regular,
   });
 
-  const [hydrated, setHydrated] = React.useState(false);
+  const auth = useAuth();
+  const account = auth.status === 'ready' ? auth.account : null;
+
   React.useEffect(() => {
-    hydrate().then(() => setHydrated(true));
+    initAuth();
   }, []);
 
+  const [hydrated, setHydrated] = React.useState(false);
   const [screen, setScreen] = React.useState<Screen>('dashboard');
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
+
+  // The journal is namespaced per account, so a sign-in swaps the data set.
+  React.useEffect(() => {
+    if (!account) {
+      unloadStore();
+      setHydrated(false);
+      setScreen('dashboard');
+      setIntent(null);
+      return;
+    }
+    setHydrated(false);
+    hydrate(account.id).then(() => setHydrated(true));
+  }, [account?.id]);
 
   // 0 = dashboard fully exposed, 1 = detail screen seated.
   const anim = React.useRef(new Animated.Value(0)).current;
@@ -103,7 +122,16 @@ export default function App() {
     return () => sub.remove();
   }, [go, intent, screen]);
 
-  if (!fontsLoaded) return null;
+  if (!fontsLoaded || auth.status === 'loading') return null;
+
+  if (auth.status === 'signedOut' || !account) {
+    return (
+      <SafeAreaProvider>
+        <AuthScreen />
+        <StatusBar style="dark" />
+      </SafeAreaProvider>
+    );
+  }
 
   const showOverlay = screen !== 'dashboard';
   const translateY = anim.interpolate({
@@ -115,8 +143,10 @@ export default function App() {
     <SafeAreaProvider>
       <View style={styles.root}>
         <Dashboard
+          account={account}
           onOpen={(domain: Domain) => go(domain)}
           onCapture={() => setIntent({ domain: 'personal' })}
+          onOpenAccount={() => go('account')}
           loading={!hydrated}
         />
 
@@ -131,6 +161,9 @@ export default function App() {
             )}
             {screen === 'professional' && <ProfessionalHorizon onBack={() => go('dashboard')} />}
             {screen === 'sleep' && <SleepInsights onBack={() => go('personal')} />}
+            {screen === 'account' && (
+              <AccountScreen account={account} onBack={() => go('dashboard')} />
+            )}
           </Animated.View>
         )}
 
