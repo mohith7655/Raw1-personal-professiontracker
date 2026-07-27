@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gauge } from '../components/Gauge';
 import { MeetingRow } from '../components/MeetingRow';
 import { Card, DayHeading, EmptyState, SectionLabel } from '../components/primitives';
-import { ScreenHeader } from '../components/ScreenHeader';
+import { CalendarButton, ScreenHeader } from '../components/ScreenHeader';
 import { clockNow } from '../lib/date';
 import { groupByDay } from '../lib/group';
 import {
@@ -19,7 +19,13 @@ import {
 import { color, hairline, type } from '../theme';
 
 /** Professional Horizon — dense, mono-forward, and organised by day. */
-export function ProfessionalHorizon({ onBack }: { onBack: () => void }) {
+export function ProfessionalHorizon({
+  onBack,
+  onOpenCalendar,
+}: {
+  onBack: () => void;
+  onOpenCalendar: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
@@ -37,7 +43,11 @@ export function ProfessionalHorizon({ onBack }: { onBack: () => void }) {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Professional" onBack={onBack} />
+      <ScreenHeader
+        title="Professional"
+        onBack={onBack}
+        right={<CalendarButton onPress={onOpenCalendar} />}
+      />
 
       <ScrollView
         style={styles.scroll}

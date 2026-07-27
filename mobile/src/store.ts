@@ -223,23 +223,41 @@ export const actions = {
 
 // ── derived ─────────────────────────────────────────────────────────────
 
-export function todayNight(s: State): Night | undefined {
-  return s.nights.find((n) => n.date === dayKey());
+// Every accessor is date-scoped so the calendar can ask about any day; the
+// today* wrappers are just the common case.
+
+export function nightFor(s: State, date: string): Night | undefined {
+  return s.nights.find((n) => n.date === date);
 }
 
-export function todayEmotions(s: State): string[] {
-  return s.emotions[dayKey()] ?? [];
+export function emotionsFor(s: State, date: string): string[] {
+  return s.emotions[date] ?? [];
 }
 
-export function todayMeals(s: State) {
-  return s.meals.filter((m) => m.date === dayKey());
-}
-
-export function todayMeetings(s: State) {
-  return s.meetings
-    .filter((m) => m.date === dayKey())
+export function mealsFor(s: State, date: string) {
+  return s.meals
+    .filter((m) => m.date === date)
     .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
 }
+
+export function meetingsFor(s: State, date: string) {
+  return s.meetings
+    .filter((m) => m.date === date)
+    .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+}
+
+export function tasksFor(s: State, date: string) {
+  return s.tasks.filter((t) => tsDay(t.ts) === date);
+}
+
+export function ideasFor(s: State, date: string) {
+  return s.ideas.filter((i) => tsDay(i.ts) === date);
+}
+
+export const todayNight = (s: State) => nightFor(s, dayKey());
+export const todayEmotions = (s: State) => emotionsFor(s, dayKey());
+export const todayMeals = (s: State) => mealsFor(s, dayKey());
+export const todayMeetings = (s: State) => meetingsFor(s, dayKey());
 
 /** Every meeting, ordered by time — group by day for display. */
 export function meetingsByTime(s: State): Meeting[] {
@@ -285,7 +303,24 @@ export function productivityScore(s: State): number | null {
 }
 
 /** Personal completion: sleep logged, a mood tagged, a meal recorded. */
-export function personalCompletion(s: State): number {
-  const rituals = [!!todayNight(s), todayEmotions(s).length > 0, todayMeals(s).length > 0];
+export function personalCompletionFor(s: State, date: string): number {
+  const rituals = [
+    !!nightFor(s, date),
+    emotionsFor(s, date).length > 0,
+    mealsFor(s, date).length > 0,
+  ];
   return rituals.filter(Boolean).length / rituals.length;
+}
+
+export const personalCompletion = (s: State) => personalCompletionFor(s, dayKey());
+
+/**
+ * Professional activity for a day: how much was filed, not how well it went.
+ *
+ * Deliberately a volume rather than a score. The gauge on the horizon screen
+ * folds in project progress, which has no per-day history — reusing that
+ * number on a calendar cell would imply a record the app does not keep.
+ */
+export function entryCountFor(s: State, date: string): number {
+  return meetingsFor(s, date).length + tasksFor(s, date).length + ideasFor(s, date).length;
 }

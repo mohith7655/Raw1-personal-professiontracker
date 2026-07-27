@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, EmptyState, Rule, SectionLabel } from '../components/primitives';
-import { ScreenHeader } from '../components/ScreenHeader';
+import { CalendarButton, ScreenHeader } from '../components/ScreenHeader';
 import { SleepBars } from '../components/SleepBars';
 import { hoursLabel } from '../lib/date';
 import { actions, todayEmotions, todayMeals, todayNight, useStore } from '../store';
@@ -13,10 +13,11 @@ type Props = {
   onBack: () => void;
   onOpenSleep: () => void;
   onLogSleep: () => void;
+  onOpenCalendar: () => void;
 };
 
 /** Personal Horizon — sleep, emotion and diet, in that order of weight. */
-export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep }: Props) {
+export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep, onOpenCalendar }: Props) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
@@ -32,7 +33,11 @@ export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep }: Props) {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Personal" onBack={onBack} />
+      <ScreenHeader
+        title="Personal"
+        onBack={onBack}
+        right={<CalendarButton onPress={onOpenCalendar} />}
+      />
 
       <ScrollView
         style={styles.scroll}

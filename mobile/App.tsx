@@ -13,9 +13,12 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initAuth, useAuth } from './src/auth';
 import { ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
+import { dayKey } from './src/lib/date';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
+import { CalendarScreen } from './src/screens/CalendarScreen';
 import { Dashboard } from './src/screens/Dashboard';
+import { DayDetail } from './src/screens/DayDetail';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { SleepInsights } from './src/screens/SleepInsights';
@@ -23,7 +26,14 @@ import { hydrate, unloadStore } from './src/store';
 import { color, TRANSITION_MS } from './src/theme';
 import type { Domain } from './src/types';
 
-type Screen = 'dashboard' | 'personal' | 'professional' | 'sleep' | 'account';
+type Screen =
+  | 'dashboard'
+  | 'personal'
+  | 'professional'
+  | 'sleep'
+  | 'account'
+  | 'calendar'
+  | 'day';
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -48,6 +58,9 @@ export default function App() {
   const [hydrated, setHydrated] = React.useState(false);
   const [screen, setScreen] = React.useState<Screen>('dashboard');
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
+  // Which horizon the calendar and day view are reading.
+  const [focus, setFocus] = React.useState<Domain>('personal');
+  const [focusDay, setFocusDay] = React.useState<string>(dayKey());
 
   // The journal is namespaced per account, so a sign-in swaps the data set.
   React.useEffect(() => {
@@ -109,6 +122,14 @@ export default function App() {
         setIntent(null);
         return true;
       }
+      if (screen === 'day') {
+        go('calendar');
+        return true;
+      }
+      if (screen === 'calendar') {
+        go(focus);
+        return true;
+      }
       if (screen === 'sleep') {
         go('personal');
         return true;
@@ -120,7 +141,7 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [go, intent, screen]);
+  }, [focus, go, intent, screen]);
 
   if (!fontsLoaded || auth.status === 'loading') return null;
 
@@ -157,10 +178,35 @@ export default function App() {
                 onBack={() => go('dashboard')}
                 onOpenSleep={() => go('sleep')}
                 onLogSleep={() => setIntent({ domain: 'personal', type: 'sleep' })}
+                onOpenCalendar={() => {
+                  setFocus('personal');
+                  go('calendar');
+                }}
               />
             )}
-            {screen === 'professional' && <ProfessionalHorizon onBack={() => go('dashboard')} />}
+            {screen === 'professional' && (
+              <ProfessionalHorizon
+                onBack={() => go('dashboard')}
+                onOpenCalendar={() => {
+                  setFocus('professional');
+                  go('calendar');
+                }}
+              />
+            )}
             {screen === 'sleep' && <SleepInsights onBack={() => go('personal')} />}
+            {screen === 'calendar' && (
+              <CalendarScreen
+                domain={focus}
+                onBack={() => go(focus)}
+                onOpenDay={(date) => {
+                  setFocusDay(date);
+                  go('day');
+                }}
+              />
+            )}
+            {screen === 'day' && (
+              <DayDetail domain={focus} date={focusDay} onBack={() => go('calendar')} />
+            )}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />
             )}
