@@ -1,0 +1,46 @@
+[build]
+  # Netlify installs root deps, then this builds the Expo web export.
+  command  = "npm --prefix mobile ci && npm --prefix mobile run build:web"
+  publish  = "mobile/dist"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+[functions]
+  node_bundler = "esbuild"
+
+# ── API ───────────────────────────────────────────────────────────────
+# These must sit above the SPA catch-all: redirect rules are evaluated in
+# order, and the catch-all would otherwise swallow /api/*.
+[[redirects]]
+  from = "/api/classify"
+  to = "/.netlify/functions/classify"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/sleep-insight"
+  to = "/.netlify/functions/sleep-insight"
+  status = 200
+  force = true
+
+# ── SPA ───────────────────────────────────────────────────────────────
+# Expo's web export is a single-page app; every route serves index.html.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+
+# Expo fingerprints its bundles, so they can be cached hard.
+[[headers]]
+  for = "/_expo/static/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

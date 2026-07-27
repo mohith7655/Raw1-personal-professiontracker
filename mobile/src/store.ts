@@ -1,0 +1,260 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useCallback, useSyncExternalStore } from 'react';
+import { clockNow, dayKey, daysAgo, fromMinutes, minutesOfDay } from './lib/date';
+import type { Meeting, Night, Project, State } from './types';
+
+const KEY = 'dual-horizon:v1';
+
+const EMPTY: State = {
+  nights: [],
+  emotions: {},
+  meals: [],
+  ideas: [],
+  tasks: [],
+  meetings: [],
+  projects: [],
+};
+
+let state: State = EMPTY;
+let hydrated = false;
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const l of listeners) l();
+}
+
+function commit(next: State) {
+  state = next;
+  emit();
+  AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {
+    /* a failed write only costs the user this session's persistence */
+  });
+}
+
+const id = () => Math.random().toString(36).slice(2, 10);
+
+// ── seed ────────────────────────────────────────────────────────────────
+// A cold install with no history renders as a wall of empty states, which
+// says nothing about how the app reads. Two weeks of plausible sleep gives
+// the charts something to draw on first launch.
+
+function seed(): State {
+  const nights: Night[] = [];
+  for (let i = 13; i >= 0; i--) {
+    const wobble = Math.sin(i * 1.7) * 0.75 + Math.cos(i * 0.6) * 0.35;
+    const total = Math.round((7.1 + wobble) * 10) / 10;
+    const deepRatio = 0.24 + Math.sin(i * 0.9) * 0.05;
+    const deep = Math.round(total * deepRatio * 10) / 10;
+    const bedMin = 23 * 60 + 10 + Math.round(Math.sin(i * 2.1) * 35);
+    nights.push({
+      date: daysAgo(i),
+      total,
+      deep,
+      bed: fromMinutes(bedMin),
+      wake: fromMinutes(bedMin + total * 60),
+    });
+  }
+
+  const today = dayKey();
+  const meetings: Meeting[] = [
+    { id: id(), date: today, time: '09:30', title: 'Standup', attended: true },
+    { id: id(), date: today, time: '14:00', title: 'Sync', attended: false },
+    { id: id(), date: today, time: '16:30', title: 'Design review', attended: false },
+  ];
+
+  const projects: Project[] = [
+    { id: id(), name: 'Atlas Migration', progress: 68 },
+    { id: id(), name: 'Onboarding V2', progress: 34 },
+    { id: id(), name: 'Q3 Roadmap', progress: 91 },
+  ];
+
+  return {
+    nights,
+    emotions: { [today]: ['CALM'] },
+    meals: [
+      { id: id(), date: today, time: '08:30', text: 'Oatmeal' },
+      { id: id(), date: today, time: '13:15', text: 'Grain bowl, iced tea' },
+    ],
+    ideas: [
+      { id: id(), ts: Date.now() - 3600e3 * 5, text: 'Redesign onboarding flow' },
+      { id: id(), ts: Date.now() - 3600e3 * 26, text: 'Weekly digest instead of daily pings' },
+    ],
+    tasks: [
+      { id: id(), ts: Date.now() - 3600e3 * 2, text: 'Send Atlas deck to Priya', done: true },
+      { id: id(), ts: Date.now() - 3600e3 * 1, text: 'Draft Q3 scope memo', done: false },
+    ],
+    meetings,
+    projects,
+  };
+}
+
+// ── hydration ───────────────────────────────────────────────────────────
+
+export async function hydrate() {
+  if (hydrated) return;
+  hydrated = true;
+  try {
+    const raw = await AsyncStorage.getItem(KEY);
+    state = raw ? { ...EMPTY, ...JSON.parse(raw) } : seed();
+    if (!raw) AsyncStorage.setItem(KEY, JSON.stringify(state)).catch(() => {});
+  } catch {
+    state = seed();
+  }
+  emit();
+}
+
+// ── subscription ────────────────────────────────────────────────────────
+
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+const getSnapshot = () => state;
+
+export function useStore(): State {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Derives a value from state without re-rendering on unrelated writes. */
+export function useSelect<T>(selector: (s: State) => T): T {
+  const snap = useCallback(() => selector(state), [selector]);
+  return useSyncExternalStore(subscribe, snap, snap);
+}
+
+// ── mutations ───────────────────────────────────────────────────────────
+
+export const actions = {
+  logSleep(total: number, deep: number) {
+    const date = dayKey();
+    const bedMin = 23 * 60 + 15;
+    const night: Night = {
+      date,
+      total,
+      deep: Math.min(deep, total),
+      bed: fromMinutes(bedMin),
+      wake: fromMinutes(bedMin + total * 60),
+    };
+    const nights = state.nights.filter((n) => n.date !== date).concat(night);
+    nights.sort((a, b) => a.date.localeCompare(b.date));
+    commit({ ...state, nights: nights.slice(-60) });
+  },
+
+  toggleEmotion(tag: string) {
+    const date = dayKey();
+    const current = state.emotions[date] ?? [];
+    const next = current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag];
+    commit({ ...state, emotions: { ...state.emotions, [date]: next } });
+  },
+
+  addMeal(text: string) {
+    const meal = { id: id(), date: dayKey(), time: clockNow(), text };
+    commit({ ...state, meals: [...state.meals, meal] });
+  },
+
+  addIdea(text: string) {
+    commit({ ...state, ideas: [{ id: id(), ts: Date.now(), text }, ...state.ideas] });
+  },
+
+  updateIdea(ideaId: string, text: string) {
+    commit({
+      ...state,
+      ideas: state.ideas.map((i) => (i.id === ideaId ? { ...i, text } : i)),
+    });
+  },
+
+  addTask(text: string) {
+    commit({ ...state, tasks: [{ id: id(), ts: Date.now(), text, done: false }, ...state.tasks] });
+  },
+
+  toggleTask(taskId: string) {
+    commit({
+      ...state,
+      tasks: state.tasks.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t)),
+    });
+  },
+
+  addMeeting(text: string) {
+    // "sync with design at 4" / "14:00 Sync" — pull a time out if one is there,
+    // otherwise drop it at the next round hour.
+    const match = text.match(/\b(\d{1,2})[:.](\d{2})\b/);
+    let time: string;
+    if (match) {
+      time = fromMinutes(Number(match[1]) * 60 + Number(match[2]));
+    } else {
+      const next = new Date();
+      next.setHours(next.getHours() + 1, 0, 0, 0);
+      time = clockNow(next);
+    }
+    const title = text.replace(/\b\d{1,2}[:.]\d{2}\b/, '').trim() || 'Untitled';
+    const meetings = [...state.meetings, { id: id(), date: dayKey(), time, title, attended: false }];
+    meetings.sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+    commit({ ...state, meetings });
+  },
+
+  markAttended(meetingId: string) {
+    commit({
+      ...state,
+      meetings: state.meetings.map((m) => (m.id === meetingId ? { ...m, attended: true } : m)),
+    });
+  },
+};
+
+// ── derived ─────────────────────────────────────────────────────────────
+
+export function todayNight(s: State): Night | undefined {
+  return s.nights.find((n) => n.date === dayKey());
+}
+
+export function todayEmotions(s: State): string[] {
+  return s.emotions[dayKey()] ?? [];
+}
+
+export function todayMeals(s: State) {
+  return s.meals.filter((m) => m.date === dayKey());
+}
+
+export function todayMeetings(s: State) {
+  return s.meetings
+    .filter((m) => m.date === dayKey())
+    .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+}
+
+export function nextMeeting(s: State): Meeting | undefined {
+  const now = minutesOfDay(clockNow());
+  const today = todayMeetings(s);
+  return today.find((m) => !m.attended && minutesOfDay(m.time) >= now) ?? today.find((m) => !m.attended);
+}
+
+/**
+ * Productivity score. Returns null when there is nothing to score — the
+ * dashboard shows "Awaiting data" rather than a fabricated zero.
+ */
+export function productivityScore(s: State): number | null {
+  const meetings = todayMeetings(s);
+  const hasSignal = s.tasks.length > 0 || meetings.length > 0 || s.projects.length > 0;
+  if (!hasSignal) return null;
+
+  const taskRatio = s.tasks.length ? s.tasks.filter((t) => t.done).length / s.tasks.length : 0;
+  const meetingRatio = meetings.length ? meetings.filter((m) => m.attended).length / meetings.length : 0;
+  const projectRatio = s.projects.length
+    ? s.projects.reduce((sum, p) => sum + p.progress, 0) / (s.projects.length * 100)
+    : 0;
+
+  const weights = [
+    [taskRatio, s.tasks.length ? 40 : 0],
+    [meetingRatio, meetings.length ? 25 : 0],
+    [projectRatio, s.projects.length ? 35 : 0],
+  ] as const;
+  const totalWeight = weights.reduce((sum, [, w]) => sum + w, 0);
+  if (!totalWeight) return null;
+
+  const raw = weights.reduce((sum, [ratio, w]) => sum + ratio * w, 0) / totalWeight;
+  return Math.round(raw * 100);
+}
+
+/** Personal completion: sleep logged, a mood tagged, a meal recorded. */
+export function personalCompletion(s: State): number {
+  const rituals = [!!todayNight(s), todayEmotions(s).length > 0, todayMeals(s).length > 0];
+  return rituals.filter(Boolean).length / rituals.length;
+}

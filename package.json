@@ -1,0 +1,14 @@
+{
+  "name": "dual-horizon",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dual Horizon — a journaling utility that separates personal well-being from professional output.",
+  "scripts": {
+    "build": "npm --prefix mobile ci && npm --prefix mobile run build:web",
+    "app": "npm --prefix mobile start",
+    "ai": "node server/server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

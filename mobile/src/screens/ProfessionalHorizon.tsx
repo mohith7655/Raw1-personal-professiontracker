@@ -1,0 +1,201 @@
+import React from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Gauge } from '../components/Gauge';
+import { MeetingRow } from '../components/MeetingRow';
+import { Card, EmptyState, SectionLabel } from '../components/primitives';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { actions, nextMeeting, productivityScore, todayMeetings, useStore } from '../store';
+import { color, hairline, type } from '../theme';
+
+/** Professional Horizon — dense, mono-forward, no decoration. */
+export function ProfessionalHorizon({ onBack }: { onBack: () => void }) {
+  const insets = useSafeAreaInsets();
+  const state = useStore();
+
+  const score = productivityScore(state);
+  const meetings = todayMeetings(state);
+  const upNext = nextMeeting(state);
+
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title="Professional" onBack={onBack} />
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 48 }]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* ── Productivity ── */}
+        <SectionLabel>Productivity</SectionLabel>
+        <Card style={styles.gaugeCard}>
+          {score === null ? (
+            <EmptyState>Not enough signal to score today.</EmptyState>
+          ) : (
+            <>
+              <Gauge value={score} />
+              <Text style={styles.gaugeCaption}>Tasks · meetings · project progress</Text>
+            </>
+          )}
+        </Card>
+
+        {/* ── Projects ── */}
+        <SectionLabel style={styles.sectionGap}>Active Projects</SectionLabel>
+        {state.projects.length === 0 ? (
+          <Card style={styles.pad}>
+            <EmptyState>No active projects.</EmptyState>
+          </Card>
+        ) : (
+          state.projects.map((project) => (
+            <View key={project.id} style={styles.projectBlock}>
+              <View style={styles.projectHead}>
+                <Text style={type.body}>{project.name}</Text>
+                <Text style={styles.projectPct}>{project.progress}%</Text>
+              </View>
+              <View style={styles.projectTrack}>
+                <View style={[styles.projectFill, { width: `${project.progress}%` }]} />
+              </View>
+            </View>
+          ))
+        )}
+
+        {/* ── Meetings ── */}
+        <SectionLabel style={styles.sectionGap}>Meetings</SectionLabel>
+        {meetings.length === 0 ? (
+          <Card style={styles.pad}>
+            <EmptyState>No meetings scheduled.</EmptyState>
+          </Card>
+        ) : (
+          <View style={styles.meetingList}>
+            {meetings.map((meeting) => (
+              <MeetingRow
+                key={meeting.id}
+                meeting={meeting}
+                isNext={upNext?.id === meeting.id}
+                onAttend={actions.markAttended}
+              />
+            ))}
+            <Text style={styles.hint}>Swipe a row left to mark attended</Text>
+          </View>
+        )}
+
+        {/* ── Tasks ── */}
+        <SectionLabel style={styles.sectionGap}>Tasks</SectionLabel>
+        {state.tasks.length === 0 ? (
+          <Card style={styles.pad}>
+            <EmptyState>Nothing queued.</EmptyState>
+          </Card>
+        ) : (
+          <Card>
+            {state.tasks.map((task, i) => (
+              <Pressable
+                key={task.id}
+                onPress={() => actions.toggleTask(task.id)}
+                style={[styles.taskRow, i > 0 && styles.divider]}
+              >
+                <View style={[styles.checkbox, task.done && styles.checkboxOn]}>
+                  {task.done && <Text style={styles.checkmark}>✓</Text>}
+                </View>
+                <Text style={[type.body, styles.taskText, task.done && styles.taskDone]}>
+                  {task.text}
+                </Text>
+              </Pressable>
+            ))}
+          </Card>
+        )}
+
+        {/* ── Ideas ── */}
+        <SectionLabel style={styles.sectionGap}>Ideas Log</SectionLabel>
+        {state.ideas.length === 0 ? (
+          <Card style={styles.pad}>
+            <EmptyState>No ideas captured.</EmptyState>
+          </Card>
+        ) : (
+          <Card>
+            {state.ideas.map((idea, i) => (
+              <IdeaRow key={idea.id} id={idea.id} text={idea.text} divided={i > 0} />
+            ))}
+          </Card>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** Tap an idea to edit it in place; blur or submit commits. */
+function IdeaRow({ id, text, divided }: { id: string; text: string; divided: boolean }) {
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(text);
+
+  const commit = () => {
+    setEditing(false);
+    const next = draft.trim();
+    if (next && next !== text) actions.updateIdea(id, next);
+    else setDraft(text);
+  };
+
+  if (editing) {
+    return (
+      <TextInput
+        value={draft}
+        onChangeText={setDraft}
+        onBlur={commit}
+        onSubmitEditing={commit}
+        autoFocus
+        multiline
+        style={[styles.ideaText, styles.ideaInput, divided && styles.divider]}
+      />
+    );
+  }
+
+  return (
+    <Pressable onPress={() => setEditing(true)} style={[styles.ideaRow, divided && styles.divider]}>
+      <Text style={styles.ideaText}>{text}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: color.background },
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: 16, paddingTop: 24 },
+  pad: { padding: 16 },
+  sectionGap: { marginTop: 40 },
+  divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+
+  gaugeCard: { paddingVertical: 24, alignItems: 'center' },
+  gaugeCaption: { ...type.label, color: 'rgba(26,29,32,0.35)', marginTop: 16, fontSize: 10 },
+
+  projectBlock: { marginBottom: 20 },
+  projectHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  projectPct: { ...type.dataXs, color: 'rgba(26,29,32,0.55)' },
+  projectTrack: {
+    height: 24,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.muted,
+    backgroundColor: 'transparent',
+  },
+  projectFill: { height: '100%', backgroundColor: color.professional },
+
+  meetingList: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+  hint: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.3)', marginTop: 12 },
+
+  taskRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
+  checkbox: {
+    width: 16,
+    height: 16,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.muted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxOn: { backgroundColor: color.professional, borderColor: color.professional },
+  checkmark: { color: color.textLight, fontSize: 10, lineHeight: 12 },
+  taskText: { flex: 1 },
+  taskDone: { color: 'rgba(26,29,32,0.35)', textDecorationLine: 'line-through' },
+
+  ideaRow: { padding: 16 },
+  ideaText: { ...type.dataSm, lineHeight: 22, color: color.textDark },
+  ideaInput: { padding: 16, textAlignVertical: 'top' },
+});

@@ -1,0 +1,155 @@
+// Deep imports: the package roots re-export every weight and italic, which
+// drags ~10MB of unused .ttf into the bundle.
+import { Fraunces_400Regular } from '@expo-google-fonts/fraunces/400Regular';
+import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
+import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
+import { JetBrainsMono_300Light } from '@expo-google-fonts/jetbrains-mono/300Light';
+import { JetBrainsMono_400Regular } from '@expo-google-fonts/jetbrains-mono/400Regular';
+import { useFonts } from 'expo-font';
+import { StatusBar } from 'expo-status-bar';
+import React from 'react';
+import { Animated, BackHandler, Easing, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ToastHost } from './src/components/Toast';
+import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
+import { Dashboard } from './src/screens/Dashboard';
+import { PersonalHorizon } from './src/screens/PersonalHorizon';
+import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
+import { SleepInsights } from './src/screens/SleepInsights';
+import { hydrate } from './src/store';
+import { color, TRANSITION_MS } from './src/theme';
+import type { Domain } from './src/types';
+
+type Screen = 'dashboard' | 'personal' | 'professional' | 'sleep';
+
+/** How far an entering screen travels, in px. */
+const TRAVEL = 56;
+
+export default function App() {
+  const [fontsLoaded] = useFonts({
+    // Stand-ins for the licensed Larken / Switzer faces.
+    Larken: Fraunces_400Regular,
+    Switzer: Inter_400Regular,
+    SwitzerMedium: Inter_500Medium,
+    JetBrainsMono: JetBrainsMono_300Light,
+    JetBrainsMonoMedium: JetBrainsMono_400Regular,
+  });
+
+  const [hydrated, setHydrated] = React.useState(false);
+  React.useEffect(() => {
+    hydrate().then(() => setHydrated(true));
+  }, []);
+
+  const [screen, setScreen] = React.useState<Screen>('dashboard');
+  const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
+
+  // 0 = dashboard fully exposed, 1 = detail screen seated.
+  const anim = React.useRef(new Animated.Value(0)).current;
+  // Travel direction: +1 rises up (Personal), −1 descends (Professional).
+  const [direction, setDirection] = React.useState(1);
+
+  const go = React.useCallback(
+    (next: Screen) => {
+      if (next === screen) return;
+
+      if (next === 'dashboard') {
+        Animated.timing(anim, {
+          toValue: 0,
+          duration: TRANSITION_MS,
+          easing: Easing.bezier(0.16, 1, 0.3, 1),
+          useNativeDriver: true,
+        }).start(({ finished }) => {
+          if (finished) setScreen('dashboard');
+        });
+        return;
+      }
+
+      if (screen === 'dashboard') {
+        setDirection(next === 'professional' ? -1 : 1);
+        setScreen(next);
+        anim.setValue(0);
+        Animated.timing(anim, {
+          toValue: 1,
+          duration: TRANSITION_MS,
+          easing: Easing.bezier(0.16, 1, 0.3, 1),
+          useNativeDriver: true,
+        }).start();
+        return;
+      }
+
+      // Lateral move between two detail screens (Personal ⇄ Sleep Insights).
+      setScreen(next);
+    },
+    [anim, screen],
+  );
+
+  // Android hardware back mirrors the on-screen hierarchy: sheet, then screen.
+  React.useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (intent) {
+        setIntent(null);
+        return true;
+      }
+      if (screen === 'sleep') {
+        go('personal');
+        return true;
+      }
+      if (screen !== 'dashboard') {
+        go('dashboard');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [go, intent, screen]);
+
+  if (!fontsLoaded) return null;
+
+  const showOverlay = screen !== 'dashboard';
+  const translateY = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [TRAVEL * direction, 0],
+  });
+
+  return (
+    <SafeAreaProvider>
+      <View style={styles.root}>
+        <Dashboard
+          onOpen={(domain: Domain) => go(domain)}
+          onCapture={() => setIntent({ domain: 'personal' })}
+          loading={!hydrated}
+        />
+
+        {showOverlay && (
+          <Animated.View style={[styles.overlay, { opacity: anim, transform: [{ translateY }] }]}>
+            {screen === 'personal' && (
+              <PersonalHorizon
+                onBack={() => go('dashboard')}
+                onOpenSleep={() => go('sleep')}
+                onLogSleep={() => setIntent({ domain: 'personal', type: 'sleep' })}
+              />
+            )}
+            {screen === 'professional' && <ProfessionalHorizon onBack={() => go('dashboard')} />}
+            {screen === 'sleep' && <SleepInsights onBack={() => go('personal')} />}
+          </Animated.View>
+        )}
+
+        <UniversalCapture intent={intent} onClose={() => setIntent(null)} />
+        <ToastHost />
+        <StatusBar style={screen === 'dashboard' ? 'light' : 'dark'} />
+      </View>
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: color.background },
+  overlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: color.background,
+  },
+});

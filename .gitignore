@@ -1,0 +1,19 @@
+# secrets — never commit
+.env
+.env.*
+!.env.example
+
+# dependencies
+node_modules/
+
+# builds
+dist/
+.expo/
+web-build/
+
+# netlify
+.netlify/
+
+# os
+.DS_Store
+Thumbs.db
