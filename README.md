@@ -96,6 +96,51 @@ deep sleep 2.4h → 0.8h over 10 nights        → "Deep sleep has decreased fro
   sleep so the charts are legible on first launch; clear app data to see the
   empty states.
 
+## Deploying
+
+### 1. Supabase
+
+Dashboard → **SQL Editor** → New query → paste [`supabase/schema.sql`](supabase/schema.sql) → Run.
+It is idempotent, so re-running after edits is safe.
+
+Then **Authentication → Providers → Anonymous sign-ins → Enable** (or wire a
+real provider). Every table is keyed to `auth.uid()` with row-level security
+forced on, so with no session attached the API returns zero rows by design.
+
+Keys, from **Project Settings → API Keys**:
+
+| Key | Where it goes | Why |
+| --- | --- | --- |
+| `sb_publishable_…` | `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Safe to ship; RLS constrains it |
+| `sb_secret_…` | Netlify env var only, never `EXPO_PUBLIC_*` | **Bypasses RLS** — full read/write over every user's data |
+
+### 2. Netlify
+
+Connect the GitHub repo. [`netlify.toml`](netlify.toml) already sets build
+command, publish directory and function routing, so leave the UI build fields
+empty and let the file win.
+
+Then **Site configuration → Environment variables**:
+
+| Variable | Value |
+| --- | --- |
+| `OPENAI_API_KEY` | your OpenAI key |
+| `OPENAI_MODEL` | `gpt-4o-mini` (optional) |
+| `EXPO_PUBLIC_SUPABASE_URL` | `https://YOUR-PROJECT-REF.supabase.co` |
+| `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_…` |
+| `SUPABASE_SECRET_KEY` | `sb_secret_…` — only if a function needs to bypass RLS |
+
+`EXPO_PUBLIC_*` variables are **inlined into the shipped JavaScript** at build
+time. Anything secret must not carry that prefix.
+
+Every push to `main` triggers a deploy.
+
+### 3. Local parity
+
+`netlify dev` from the repo root serves the web build and the functions
+together on one origin, which is what production looks like. For native
+development, `node server/server.js` plays the same role over the LAN.
+
 ## Security
 
 `server/.env` holds the OpenAI key and is gitignored. The key never reaches the
