@@ -8,7 +8,7 @@ import { agoLabel, hoursLabel } from '../lib/date';
 import { cancelFollowUp } from '../notify';
 import { actions, todayEmotions, todayMeals, todayNight, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
-import { EMOTIONS } from '../types';
+import { EMOTIONS, MEAL_LABEL } from '../types';
 
 type Props = {
   onBack: () => void;
@@ -152,7 +152,10 @@ export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep, onOpenCalenda
           ) : (
             meals.map((meal, i) => (
               <View key={meal.id} style={[styles.mealRow, i > 0 && styles.mealDivider]}>
-                <Text style={styles.mealTime}>{meal.time}</Text>
+                <View style={styles.mealMeta}>
+                  <Text style={styles.mealTime}>{meal.time}</Text>
+                  {meal.kind && <Text style={styles.mealKind}>{MEAL_LABEL[meal.kind]}</Text>}
+                </View>
                 <Text style={styles.mealText} numberOfLines={2}>
                   {meal.text}
                 </Text>
@@ -228,6 +231,8 @@ const styles = StyleSheet.create({
   personBtnText: { ...type.label, fontSize: 9, color: color.textDark },
   mealRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, padding: 16 },
   mealDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
-  mealTime: { ...type.dataXs, color: 'rgba(26,29,32,0.55)', width: 44, marginTop: 3 },
+  mealMeta: { width: 52 },
+  mealTime: { ...type.dataXs, color: 'rgba(26,29,32,0.55)', marginTop: 3 },
+  mealKind: { ...type.label, fontSize: 9, color: 'rgba(26,29,32,0.38)', marginTop: 3 },
   mealText: { ...type.body, flex: 1 },
 });

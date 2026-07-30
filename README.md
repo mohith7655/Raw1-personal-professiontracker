@@ -43,27 +43,46 @@ never sends any.
 
 ## The check-in
 
-The app asks rather than waits. Opening it raises at most **three** questions,
-chosen by the hour and by what today's journal is still missing — so a day you
-have already filled in is silent.
+The app asks rather than waits. A check-in is two questions asked **every single
+time**, plus at most **two** more chosen by the hour and by what today's journal
+is still missing.
 
-| Opened | Asks, if still missing |
+**Every open, answered or not:**
+
+| Always asks | Files |
 | --- | --- |
-| 04:00–10:59 | How did you sleep? · How are you arriving today? · What has to happen today? |
-| 11:00–15:59 | What have you eaten so far? · How is the day sitting? |
-| 16:00–20:59 | Anything worth keeping from today? · What did you eat? · How did today land? |
-| 21:00–03:59 | How did today land? · Anything to carry into tomorrow? |
+| Did you meet someone? | a person, and arms the follow-up nudge |
+| Any idea worth keeping? | an idea |
+
+These two repeat because they are the records that are lost if they are not
+caught the day they happen — a name nobody wrote down is gone by evening — and
+because a second one is a second record rather than a correction. Everything
+below is asked once, and stops once it has an answer.
+
+**Then, by the clock — at most two, and only what today is still missing:**
+
+| Opened | Asks |
+| --- | --- |
+| 04:00–10:59 | How did you sleep? · Breakfast? · What has to happen today? |
+| 11:00–15:59 | Lunch? · How is the day sitting? |
+| 16:00–18:59 | Anything to snack on? · How is the day sitting? |
+| 19:00–21:59 | Dinner? · How did today land? |
+| 22:00–03:59 | Dinner? · How did today land? · Anything to carry into tomorrow? |
 
 Each question gets the input its answer needs: two numeric fields for sleep, the
 eight-tag grid for a mood, a line of text otherwise — and a microphone in every
-case. **Skip** carries the same weight as **Save** and is remembered for the
-rest of the day.
+case. The four meal questions and the sleep question carry the emotion grid
+under their own input, because what you ate and how it sat are one moment, and
+splitting them into two screens gets the second one skipped. Sleep asks it as
+*And how rested?* — which is where `TIRED` comes from. Either half alone still
+saves.
 
-The check-in raises itself once per slot per day, on launch and on returning to
-the foreground; the marker is written on every exit, including the back button.
-A due follow-up overrides that, since a nudge that has come due should not wait
-for the next slot. `Check in · n` in the dashboard's top-left is the way back in
-whenever a slot has already been seen. Nothing here needs the network.
+**Skip** carries the same weight as **Save** and is remembered for the rest of
+the day. The check-in raises itself on every launch, and on returning to the
+foreground once per slot per day — a marker written on every exit, including the
+back button. A due follow-up overrides even that. `Check in · n` in the
+dashboard's top-left is the way back in at any time. Nothing here needs the
+network.
 
 ## People, and being reminded of them
 
@@ -178,7 +197,7 @@ dashboard's top-right corner.
   56px capture FAB centred exactly on the dividing line. Tapping the top half
   rises upward into Personal; the bottom half descends into Professional.
 - **Check-in** — one question per screen in 32px serif, progress squares, and a
-  microphone on each. Raised on open; `Check in · n` reopens it.
+  microphone on each. Raised on every open; `Check in · n` reopens it.
 - **Personal Horizon** — sleep bars, an 8-tag emotion grid that saves on tap,
   a people list with its follow-up state, meal log.
 - **Professional Horizon** — semi-circle productivity gauge, project bars,

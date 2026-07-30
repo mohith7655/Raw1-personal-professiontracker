@@ -126,11 +126,14 @@ export default function App() {
     setCheckIn(null);
   }, [checkIn]);
 
-  // On open: the whole point of the feature. Held back a beat so the dashboard
-  // is what the app resolves to, with the questions arriving over it.
+  // On open: the whole point of the feature, and forced — launching the app is
+  // the one moment the check-in is guaranteed to run, slot marker or not, so
+  // "did you meet someone?" and "any idea?" are asked every single time. Held
+  // back a beat so the dashboard is what the app resolves to, with the
+  // questions arriving over it.
   React.useEffect(() => {
     if (!hydrated) return;
-    const timer = setTimeout(() => openCheckIn(), 450);
+    const timer = setTimeout(() => openCheckIn(true), 450);
     return () => clearTimeout(timer);
   }, [hydrated, openCheckIn]);
 

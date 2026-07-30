@@ -35,7 +35,23 @@ export type Night = {
   wake: string; // HH:MM
 };
 
-export type Meal = { id: string; date: string; time: string; text: string };
+/** The four sittings the check-in asks about, in the order the day has them. */
+export const MEAL_KINDS = ['breakfast', 'lunch', 'snack', 'dinner'] as const;
+export type MealKind = (typeof MEAL_KINDS)[number];
+
+export const MEAL_LABEL: Record<MealKind, string> = {
+  breakfast: 'Breakfast',
+  lunch: 'Lunch',
+  snack: 'Snack',
+  dinner: 'Dinner',
+};
+
+/**
+ * `kind` is set when the meal came from the check-in, which knows what it
+ * asked. Universal Capture files a meal without one — "grabbed a samosa" at
+ * 16:40 is a real record, and guessing a sitting for it would invent data.
+ */
+export type Meal = { id: string; date: string; time: string; text: string; kind?: MealKind };
 
 /**
  * Someone you met. The only record in the journal that expects to be revisited:

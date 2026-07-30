@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useSyncExternalStore } from 'react';
 import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import { personName } from './lib/people';
-import { DEFAULT_REMINDERS, type Meeting, type Night, type Person, type Project, type Reminders, type State } from './types';
+import { DEFAULT_REMINDERS, type Meal, type MealKind, type Meeting, type Night, type Person, type Project, type Reminders, type State } from './types';
 
 /** Journals are namespaced per account, so switching users swaps the data. */
 const keyFor = (scope: string) => `dual-horizon:v1:${scope}`;
@@ -106,8 +106,8 @@ function seed(): State {
     nights,
     emotions: { [today]: ['CALM'] },
     meals: [
-      { id: id(), date: today, time: '08:30', text: 'Oatmeal' },
-      { id: id(), date: today, time: '13:15', text: 'Grain bowl, iced tea' },
+      { id: id(), date: today, time: '08:30', text: 'Oatmeal', kind: 'breakfast' },
+      { id: id(), date: today, time: '13:15', text: 'Grain bowl, iced tea', kind: 'lunch' },
     ],
     ideas: [
       { id: id(), ts: Date.now() - 3600e3 * 5, text: 'Redesign onboarding flow' },
@@ -203,8 +203,22 @@ export const actions = {
     commit({ ...state, emotions: { ...state.emotions, [date]: next } });
   },
 
-  addMeal(text: string) {
-    const meal = { id: id(), date: dayKey(), time: clockNow(), text };
+  /**
+   * Adds tags without clearing what the day already carries.
+   *
+   * `toggleEmotion` is wrong for the check-in: a question that offers the grid
+   * a second time would unset a tag the morning had already set, so a mood
+   * confirmed twice would read as never felt.
+   */
+  addEmotions(tags: string[]) {
+    if (tags.length === 0) return;
+    const date = dayKey();
+    const next = [...new Set([...(state.emotions[date] ?? []), ...tags])];
+    commit({ ...state, emotions: { ...state.emotions, [date]: next } });
+  },
+
+  addMeal(text: string, kind?: MealKind) {
+    const meal: Meal = { id: id(), date: dayKey(), time: clockNow(), text, kind };
     commit({ ...state, meals: [...state.meals, meal] });
   },
 

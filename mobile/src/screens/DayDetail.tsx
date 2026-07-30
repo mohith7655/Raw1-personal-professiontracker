@@ -18,7 +18,7 @@ import {
   useStore,
 } from '../store';
 import { color, hairline, type } from '../theme';
-import type { Domain } from '../types';
+import { MEAL_LABEL, type Domain } from '../types';
 
 type Props = {
   domain: Domain;
@@ -111,7 +111,9 @@ function PersonalDay({ state, date }: { state: ReturnType<typeof useStore>; date
           meals.map((meal, i) => (
             <View key={meal.id} style={[styles.row, i > 0 && styles.divider]}>
               <Text style={styles.rowTime}>{meal.time}</Text>
-              <Text style={styles.rowBody}>{meal.text}</Text>
+              <Text style={styles.rowBody}>
+                {meal.kind ? `${MEAL_LABEL[meal.kind]} · ${meal.text}` : meal.text}
+              </Text>
             </View>
           ))
         )}

@@ -11,8 +11,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MAX_PROMPTS, Prompt, SLOT_GREETING, slotOf } from '../lib/prompts';
-import { cancelFollowUp } from '../notify';
+import { Prompt, SLOT_GREETING, slotOf } from '../lib/prompts';
+import { armFollowUp, cancelFollowUp } from '../notify';
 import { actions, useStore } from '../store';
 import { color, hairline, radius, TRANSITION_MS, type } from '../theme';
 import { EMOTIONS } from '../types';
@@ -99,7 +99,7 @@ export function CheckIn({ prompts, onClose }: Props) {
       <View style={[styles.head, { paddingTop: insets.top + 20 }]}>
         <Text style={[type.label, styles.greeting]}>{SLOT_GREETING[slot]}</Text>
         <View style={styles.headRight}>
-          <Dots count={Math.min(prompts.length, MAX_PROMPTS)} active={index} />
+          <Dots count={prompts.length} active={index} />
           <Pressable onPress={finish} hitSlop={12} accessibilityLabel="Close check-in">
             <Text style={styles.dismiss}>Not now</Text>
           </Pressable>
@@ -150,6 +150,8 @@ function Answer({
   const [tags, setTags] = React.useState<string[]>([]);
 
   const speak = (spoken: string) => setText((prev) => joinDraft(prev, spoken));
+  const toggleTag = (tag: string) =>
+    setTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]));
 
   // ── a due follow-up: three plain outcomes, no text required ──
   if (prompt.type === 'person' && prompt.personId) {
@@ -199,11 +201,17 @@ function Answer({
           <View style={styles.numDivider} />
           <NumField label="Deep" value={deep} onChange={setDeep} placeholder="2.0" />
         </View>
+        {prompt.withEmotion && (
+          <Aside label="And how rested?">
+            <EmotionGrid tags={tags} onToggle={toggleTag} />
+          </Aside>
+        )}
         <Actions
           canSave={canSave}
           onSkip={onSkip}
           onSave={() => {
             actions.logSleep(hours, Math.min(Number(deep) || 0, hours));
+            actions.addEmotions(tags);
             actions.markAnswered(prompt.id);
             onDone();
           }}
@@ -212,31 +220,16 @@ function Answer({
     );
   }
 
-  // ── mood: the canonical grid, multi-select, plus a spoken or typed note ──
+  // ── mood: the canonical grid, multi-select ──
   if (prompt.type === 'emotion') {
     return (
       <View style={styles.answer}>
-        <View style={styles.grid}>
-          {EMOTIONS.map((tag) => {
-            const on = tags.includes(tag);
-            return (
-              <Pressable
-                key={tag}
-                onPress={() =>
-                  setTags((prev) => (on ? prev.filter((t) => t !== tag) : [...prev, tag]))
-                }
-                style={[styles.tag, on && styles.tagOn]}
-              >
-                <Text style={[styles.tagText, on && styles.tagTextOn]}>{tag}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <EmotionGrid tags={tags} onToggle={toggleTag} />
         <Actions
           canSave={tags.length > 0}
           onSkip={onSkip}
           onSave={() => {
-            for (const tag of tags) actions.toggleEmotion(tag);
+            actions.addEmotions(tags);
             actions.markAnswered(prompt.id);
             onDone();
           }}
@@ -246,7 +239,12 @@ function Answer({
   }
 
   // ── everything else: one line, spoken or typed ──
+  //
+  // A meal question carries the grid too: what you ate and how you felt eating
+  // it are one moment, and splitting them into two screens gets the second one
+  // skipped. Either half alone is still a saveable answer.
   const trimmed = text.trim();
+  const canSave = trimmed.length > 0 || (prompt.withEmotion === true && tags.length > 0);
   return (
     <View style={styles.answer}>
       <TextInput
@@ -261,11 +259,17 @@ function Answer({
       <View style={styles.micRow}>
         <MicButton onText={speak} />
       </View>
+      {prompt.withEmotion && (
+        <Aside label="And how did it sit?">
+          <EmotionGrid tags={tags} onToggle={toggleTag} />
+        </Aside>
+      )}
       <Actions
-        canSave={trimmed.length > 0}
+        canSave={canSave}
         onSkip={onSkip}
         onSave={() => {
-          fileEntry(prompt, trimmed);
+          if (trimmed) fileEntry(prompt, trimmed);
+          actions.addEmotions(tags);
           actions.markAnswered(prompt.id);
           onDone();
         }}
@@ -278,7 +282,14 @@ function Answer({
 function fileEntry(prompt: Prompt, text: string) {
   switch (prompt.type) {
     case 'meal':
-      return actions.addMeal(text);
+      return actions.addMeal(text, prompt.mealKind);
+    case 'person': {
+      // The same two steps Universal Capture takes: file the name, then arm
+      // the nudge that makes it worth having filed.
+      const person = actions.addPerson(text);
+      void armFollowUp(person);
+      return;
+    }
     case 'idea':
       return actions.addIdea(text);
     case 'task':
@@ -288,6 +299,36 @@ function fileEntry(prompt: Prompt, text: string) {
     default:
       return actions.addIdea(text);
   }
+}
+
+/** The eight canonical tags, multi-select. */
+function EmotionGrid({ tags, onToggle }: { tags: string[]; onToggle: (tag: string) => void }) {
+  return (
+    <View style={styles.grid}>
+      {EMOTIONS.map((tag) => {
+        const on = tags.includes(tag);
+        return (
+          <Pressable
+            key={tag}
+            onPress={() => onToggle(tag)}
+            style={[styles.tag, on && styles.tagOn]}
+          >
+            <Text style={[styles.tagText, on && styles.tagTextOn]}>{tag}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** A second, optional input under the question's main one. */
+function Aside({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <View style={styles.aside}>
+      <Text style={styles.asideLabel}>{label}</Text>
+      {children}
+    </View>
+  );
 }
 
 function Actions({
@@ -395,6 +436,9 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   micRow: { flexDirection: 'row', marginTop: 20 },
+
+  aside: { marginTop: 28 },
+  asideLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)', marginBottom: 12 },
 
   numRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.muted },
   numDivider: { width: hairline.borderWidth, backgroundColor: color.muted },
