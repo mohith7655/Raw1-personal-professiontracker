@@ -1,7 +1,7 @@
 import type { Domain, State } from '../types';
 import { clockNow, hoursLabel } from './date';
 
-export type TimelineKind = 'Sleep' | 'Emotion' | 'Meal' | 'Meeting' | 'Task' | 'Idea';
+export type TimelineKind = 'Sleep' | 'Emotion' | 'Meal' | 'Person' | 'Meeting' | 'Task' | 'Idea';
 
 export type TimelineEvent = {
   id: string;
@@ -20,6 +20,7 @@ export const KIND_DOMAIN: Record<TimelineKind, Domain> = {
   Sleep: 'personal',
   Emotion: 'personal',
   Meal: 'personal',
+  Person: 'personal',
   Meeting: 'professional',
   Task: 'professional',
   Idea: 'professional',
@@ -69,6 +70,19 @@ export function buildTimeline(state: State): TimelineEvent[] {
       domain: 'personal',
       kind: 'Meal',
       title: meal.text,
+    });
+  }
+
+  for (const person of state.people) {
+    events.push({
+      id: person.id,
+      date: person.date,
+      time: person.time,
+      domain: 'personal',
+      kind: 'Person',
+      title: `Met ${person.name}`,
+      detail: person.note,
+      closed: person.followedUp,
     });
   }
 
@@ -135,6 +149,7 @@ export function totalsOf(events: TimelineEvent[], state: State): Totals {
     Sleep: 0,
     Emotion: 0,
     Meal: 0,
+    Person: 0,
     Meeting: 0,
     Task: 0,
     Idea: 0,

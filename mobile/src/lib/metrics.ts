@@ -5,6 +5,7 @@ import {
   mealsFor,
   meetingsFor,
   nightFor,
+  peopleFor,
   tasksFor,
 } from '../store';
 import type { Domain, Night, State } from '../types';
@@ -16,6 +17,7 @@ export type MetricKey =
   | 'meanDeep'
   | 'meals'
   | 'moodDays'
+  | 'people'
   | 'entries'
   | 'meetings'
   | 'tasks'
@@ -30,6 +32,7 @@ export const METRIC_TITLE: Record<MetricKey, string> = {
   meanDeep: 'Mean deep',
   meals: 'Meals',
   moodDays: 'Days with a mood',
+  people: 'People met',
   entries: 'Entries',
   meetings: 'Meetings',
   tasks: 'Tasks',
@@ -44,6 +47,7 @@ export const METRIC_CAPTION: Record<MetricKey, string> = {
   meanDeep: 'Average deep sleep across recorded nights',
   meals: 'Meals logged this month',
   moodDays: 'Days carrying at least one emotion tag',
+  people: 'Someone new recorded this month',
   entries: 'Everything filed to the professional horizon',
   meetings: 'Meetings on the calendar this month',
   tasks: 'Tasks created this month',
@@ -83,6 +87,11 @@ export function summaryRows(state: State, domain: Domain, days: string[]): Summa
         key: 'moodDays',
         label: METRIC_TITLE.moodDays,
         value: String(days.filter((d) => emotionsFor(state, d).length > 0).length),
+      },
+      {
+        key: 'people',
+        label: METRIC_TITLE.people,
+        value: String(days.reduce((s, d) => s + peopleFor(state, d).length, 0)),
       },
     ];
   }

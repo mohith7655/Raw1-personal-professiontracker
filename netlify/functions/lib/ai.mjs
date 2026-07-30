@@ -7,6 +7,10 @@
  */
 
 const MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe';
+
+/** Base64 audio ceiling. Netlify caps a synchronous function body at 6MB. */
+export const MAX_AUDIO_B64 = 4_000_000;
 
 export async function askJSON(system, user, maxTokens = 220) {
   const key = process.env.OPENAI_API_KEY;
@@ -38,6 +42,54 @@ export async function askJSON(system, user, maxTokens = 220) {
   return JSON.parse(data.choices[0].message.content);
 }
 
+/**
+ * Speech to text. The audio arrives base64-encoded in a JSON body rather than
+ * as multipart, so the same payload shape works against the zero-dependency
+ * Node proxy in server/.
+ *
+ * Returns the transcript, or '' when the recording held no speech.
+ */
+export async function transcribe(base64, mime = 'audio/m4a') {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) throw new Error('OPENAI_API_KEY missing');
+
+  const bytes = Buffer.from(base64, 'base64');
+  if (!bytes.length) return '';
+
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: mime }), `capture.${extensionFor(mime)}`);
+  form.append('model', TRANSCRIBE_MODEL);
+  form.append('response_format', 'json');
+  // A journal is short phrases, not prose. Naming the domain keeps proper
+  // nouns intact instead of coming back as near-homophones.
+  form.append(
+    'prompt',
+    'Short personal journal note. May mention sleep hours, meals, moods, people met, work tasks, ideas or meetings.',
+  );
+
+  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+  });
+
+  if (!res.ok) {
+    throw new Error(`openai ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  }
+
+  const data = await res.json();
+  return String(data.text || '').trim();
+}
+
+/** OpenAI rejects a file whose name carries no recognised extension. */
+export function extensionFor(mime = '') {
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('wav')) return 'wav';
+  if (mime.includes('mpeg') || mime.includes('mp3')) return 'mp3';
+  return 'm4a';
+}
+
 /** Every failure degrades to "nothing to suggest" so the UI stays quiet. */
 export function quiet(extra = {}) {
   return Response.json({ ok: false, show: false, ...extra });
@@ -46,18 +98,23 @@ export function quiet(extra = {}) {
 export const CLASSIFY_SYSTEM = `You categorise short journal captures for a two-domain journal app.
 
 Return ONLY JSON:
-{"domain":"personal"|"professional","type":"emotion"|"meal"|"sleep"|"idea"|"task"|"meeting","confidence":0.0-1.0}
+{"domain":"personal"|"professional","type":"emotion"|"meal"|"sleep"|"person"|"idea"|"task"|"meeting","confidence":0.0-1.0}
 
 Type meanings:
 - emotion: a feeling or mood state ("feeling wired", "anxious about nothing")
 - meal: something eaten or drunk ("ate a grain bowl", "skipped lunch")
 - sleep: rest, bedtime, or sleep quality ("slept badly", "7 hours, woke twice")
+- person: someone newly met, worth remembering ("met Priya at the design meetup")
 - idea: an unassigned work thought or proposal ("redesign onboarding flow")
 - task: a work action with an implied doer ("send the Atlas deck to Priya")
 - meeting: a scheduled work conversation ("sync with design at 4")
 
-'emotion', 'meal' and 'sleep' are always domain personal.
+'emotion', 'meal', 'sleep' and 'person' are always domain personal.
 'idea', 'task' and 'meeting' are always domain professional.
+
+'person' is for an encounter with someone new. A named person inside a work
+action is still a task ("send the deck to Priya"), and a scheduled conversation
+is still a meeting.
 
 Confidence rules — be strict:
 - 0.9+ only when the type is unmistakable.

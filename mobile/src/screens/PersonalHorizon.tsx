@@ -4,7 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, EmptyState, Rule, SectionLabel } from '../components/primitives';
 import { CalendarButton, ScreenHeader } from '../components/ScreenHeader';
 import { SleepBars } from '../components/SleepBars';
-import { hoursLabel } from '../lib/date';
+import { agoLabel, hoursLabel } from '../lib/date';
+import { cancelFollowUp } from '../notify';
 import { actions, todayEmotions, todayMeals, todayNight, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import { EMOTIONS } from '../types';
@@ -25,6 +26,8 @@ export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep, onOpenCalenda
   const active = todayEmotions(state);
   const meals = todayMeals(state);
   const recent = state.nights.slice(-14);
+  // Newest first, and only as far back as the follow-up window stays useful.
+  const people = state.people.slice(0, 6);
 
   // Capture can mint tags outside the canonical eight; show those too so a
   // saved emotion is never invisible.
@@ -95,6 +98,49 @@ export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep, onOpenCalenda
             );
           })}
         </View>
+
+        {/* ── People ── */}
+        <SectionLabel style={styles.sectionGap}>People</SectionLabel>
+        <Card>
+          {people.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <EmptyState>No one recorded yet. Capture &quot;met …&quot; to start.</EmptyState>
+            </View>
+          ) : (
+            people.map((person, i) => (
+              <View key={person.id} style={[styles.personRow, i > 0 && styles.mealDivider]}>
+                <View style={styles.personText}>
+                  <Text style={type.body}>{person.name}</Text>
+                  <Text style={styles.caption} numberOfLines={2}>
+                    Met {agoLabel(person.date)}
+                    {person.followUpAt !== null && person.followUpAt <= Date.now()
+                      ? ' · follow-up due'
+                      : ''}{' '}
+                    · {person.note}
+                  </Text>
+                </View>
+                {person.followedUp ? (
+                  <Text style={styles.personDone}>✓</Text>
+                ) : person.followUpAt === null ? null : (
+                  <Pressable
+                    onPress={() => {
+                      void cancelFollowUp(person.reminderId);
+                      actions.closeFollowUp(person.id, true);
+                    }}
+                    style={[
+                      styles.personBtn,
+                      person.followUpAt <= Date.now() && styles.personBtnDue,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Mark ${person.name} as followed up`}
+                  >
+                    <Text style={styles.personBtnText}>Followed up</Text>
+                  </Pressable>
+                )}
+              </View>
+            ))
+          )}
+        </Card>
 
         {/* ── Diet ── */}
         <SectionLabel style={styles.sectionGap}>Meals</SectionLabel>
@@ -167,6 +213,19 @@ const styles = StyleSheet.create({
   tagTextActive: { color: color.textLight },
 
   emptyBox: { padding: 16 },
+  personRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
+  personText: { flex: 1 },
+  personDone: { ...type.dataXs, color: 'rgba(26,29,32,0.35)' },
+  personBtn: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.muted,
+    borderRadius: radius.sm,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+  },
+  /** A due follow-up carries the sage edge; the rest stay hairline-neutral. */
+  personBtnDue: { borderColor: color.personal, backgroundColor: 'rgba(163,177,155,0.16)' },
+  personBtnText: { ...type.label, fontSize: 9, color: color.textDark },
   mealRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, padding: 16 },
   mealDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
   mealTime: { ...type.dataXs, color: 'rgba(26,29,32,0.55)', width: 44, marginTop: 3 },

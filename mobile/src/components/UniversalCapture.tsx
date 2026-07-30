@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import { classify } from '../ai';
+import { armFollowUp } from '../notify';
 import { actions } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import {
@@ -25,6 +26,8 @@ import {
   PROFESSIONAL_TYPES,
   TYPE_LABEL,
 } from '../types';
+import { joinDraft } from '../voice';
+import { MicButton } from './MicButton';
 import { toast } from './Toast';
 
 const SHEET_RATIO = 0.6;
@@ -192,6 +195,12 @@ export function UniversalCapture({ intent, onClose }: Props) {
         actions.addMeal(trimmed);
         toast('Meal logged');
         break;
+      case 'person': {
+        const person = actions.addPerson(trimmed);
+        void armFollowUp(person);
+        toast(person.followUpAt ? `${person.name} saved · follow-up set` : `${person.name} saved`);
+        break;
+      }
       case 'idea':
         actions.addIdea(trimmed);
         toast('Idea saved to Professional');
@@ -279,7 +288,7 @@ export function UniversalCapture({ intent, onClose }: Props) {
             ref={inputRef}
             value={text}
             onChangeText={setText}
-            placeholder="What's on your mind?"
+            placeholder={PLACEHOLDER[entryType ?? 'default']}
             placeholderTextColor={color.muted}
             multiline
             style={styles.input}
@@ -333,6 +342,9 @@ export function UniversalCapture({ intent, onClose }: Props) {
         </ScrollView>
 
         <View style={styles.footer}>
+          {/* Speaking and typing are the same lane: the transcript lands in the
+              draft, where the chips and Smart Tags treat it as ordinary text. */}
+          <MicButton onText={(spoken) => setText((prev) => joinDraft(prev, spoken))} />
           <Pressable
             onPress={save}
             disabled={!canSave}
@@ -371,6 +383,18 @@ function NumField({
     </View>
   );
 }
+
+/** The 32px line asks for the right thing once a type is known. */
+const PLACEHOLDER: Record<EntryType | 'default', string> = {
+  default: "What's on your mind?",
+  emotion: 'How are you feeling?',
+  meal: 'What did you eat?',
+  sleep: 'How was the night?',
+  person: 'Who did you meet?',
+  idea: "What's the idea?",
+  task: 'What needs doing?',
+  meeting: 'What and when?',
+};
 
 /** Common phrasings that mean one of the eight canonical tags. */
 const EMOTION_SYNONYMS: Record<string, string> = {
@@ -510,8 +534,16 @@ const styles = StyleSheet.create({
   },
   smartBtnText: { ...type.label, fontSize: 10, color: color.textLight },
 
-  footer: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 20,
+  },
   save: {
+    flex: 1,
     backgroundColor: color.primary,
     borderRadius: radius.sm,
     paddingVertical: 16,

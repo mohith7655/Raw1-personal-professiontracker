@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useSyncExternalStore } from 'react';
-import { clockNow, dayKey, daysAgo, fromMinutes, minutesOfDay } from './lib/date';
-import type { Meeting, Night, Project, State } from './types';
+import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
+import { personName } from './lib/people';
+import { DEFAULT_REMINDERS, type Meeting, type Night, type Person, type Project, type Reminders, type State } from './types';
 
 /** Journals are namespaced per account, so switching users swaps the data. */
 const keyFor = (scope: string) => `dual-horizon:v1:${scope}`;
@@ -10,10 +11,13 @@ const EMPTY: State = {
   nights: [],
   emotions: {},
   meals: [],
+  people: [],
   ideas: [],
   tasks: [],
   meetings: [],
   projects: [],
+  reminders: DEFAULT_REMINDERS,
+  answered: {},
 };
 
 let state: State = EMPTY;
@@ -73,6 +77,31 @@ function seed(): State {
     { id: id(), name: 'Q3 Roadmap', progress: 91 },
   ];
 
+  // One follow-up already due, one already closed — enough for the People
+  // section and the nudge queue to read as designed on a cold install.
+  const people: Person[] = [
+    {
+      id: id(),
+      date: daysAgo(4),
+      time: '18:40',
+      name: 'Priya',
+      note: 'Met Priya at the design meetup — runs the systems team at Kite',
+      followUpAt: Date.now() - 3600e3 * 20,
+      followedUp: false,
+      reminderId: null,
+    },
+    {
+      id: id(),
+      date: daysAgo(9),
+      time: '11:05',
+      name: 'Daniel',
+      note: 'Daniel from the Atlas vendor call, owns their migration tooling',
+      followUpAt: null,
+      followedUp: true,
+      reminderId: null,
+    },
+  ];
+
   return {
     nights,
     emotions: { [today]: ['CALM'] },
@@ -91,8 +120,11 @@ function seed(): State {
       { id: id(), ts: Date.now() - 3600e3 * 1, text: 'Draft Q3 scope memo', done: false },
       { id: id(), ts: Date.now() - 3600e3 * 27, text: 'Review onboarding copy', done: true },
     ],
+    people,
     meetings,
     projects,
+    reminders: DEFAULT_REMINDERS,
+    answered: {},
   };
 }
 
@@ -132,6 +164,9 @@ function subscribe(fn: () => void) {
 }
 
 const getSnapshot = () => state;
+
+/** The journal outside React — for effects that only need to read it once. */
+export const getState = getSnapshot;
 
 export function useStore(): State {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -195,6 +230,53 @@ export const actions = {
     });
   },
 
+  /**
+   * Files someone you met and sets the follow-up nudge. Returns the record so
+   * the caller can schedule a notification and hand back its id.
+   */
+  addPerson(text: string, followUpDays = state.reminders.followUpDays): Person {
+    const person: Person = {
+      id: id(),
+      date: dayKey(),
+      time: clockNow(),
+      name: personName(text),
+      note: text.trim(),
+      followUpAt: followUpDays > 0 ? inDaysAt(followUpDays, '10:00') : null,
+      followedUp: false,
+      reminderId: null,
+    };
+    commit({ ...state, people: [person, ...state.people] });
+    return person;
+  },
+
+  /** Records the notification backing a follow-up so it can be cancelled. */
+  attachReminder(personId: string, reminderId: string | null) {
+    commit({
+      ...state,
+      people: state.people.map((p) => (p.id === personId ? { ...p, reminderId } : p)),
+    });
+  },
+
+  /** Closes a follow-up. `followedUp: false` means "asked and dismissed". */
+  closeFollowUp(personId: string, followedUp: boolean) {
+    commit({
+      ...state,
+      people: state.people.map((p) =>
+        p.id === personId ? { ...p, followedUp, followUpAt: null, reminderId: null } : p,
+      ),
+    });
+  },
+
+  /** Pushes a follow-up out by `days` without marking it done. */
+  snoozeFollowUp(personId: string, days = 2) {
+    commit({
+      ...state,
+      people: state.people.map((p) =>
+        p.id === personId ? { ...p, followUpAt: inDaysAt(days, '10:00') } : p,
+      ),
+    });
+  },
+
   addMeeting(text: string) {
     // "sync with design at 4" / "14:00 Sync" — pull a time out if one is there,
     // otherwise drop it at the next round hour.
@@ -219,7 +301,29 @@ export const actions = {
       meetings: state.meetings.map((m) => (m.id === meetingId ? { ...m, attended: true } : m)),
     });
   },
+
+  setReminders(patch: Partial<Reminders>) {
+    commit({ ...state, reminders: { ...state.reminders, ...patch } });
+  },
+
+  /**
+   * Marks a check-in prompt as dealt with for today, so a skip is not re-asked
+   * on the next launch. Also how a whole slot is marked as seen.
+   */
+  markAnswered(...promptIds: string[]) {
+    const today = dayKey();
+    const seen = new Set(state.answered[today] ?? []);
+    for (const promptId of promptIds) seen.add(promptId);
+
+    // Only the last few days matter; the rest is dead weight in storage.
+    const recent = Object.entries({ ...state.answered, [today]: [...seen] })
+      .filter(([date]) => date >= daysAgo(7))
+      .sort((a, b) => b[0].localeCompare(a[0]));
+
+    commit({ ...state, answered: Object.fromEntries(recent) });
+  },
 };
+
 
 // ── derived ─────────────────────────────────────────────────────────────
 
@@ -246,6 +350,24 @@ export function meetingsFor(s: State, date: string) {
     .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
 }
 
+export function peopleFor(s: State, date: string) {
+  return s.people
+    .filter((p) => p.date === date)
+    .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+}
+
+/** Follow-ups whose moment has arrived, oldest acquaintance first. */
+export function dueFollowUps(s: State, now: number = Date.now()): Person[] {
+  return s.people
+    .filter((p) => !p.followedUp && p.followUpAt !== null && p.followUpAt <= now)
+    .sort((a, b) => (a.followUpAt ?? 0) - (b.followUpAt ?? 0));
+}
+
+/** Follow-ups still ahead of us — what the People section counts as open. */
+export function openFollowUps(s: State, now: number = Date.now()): Person[] {
+  return s.people.filter((p) => !p.followedUp && p.followUpAt !== null && p.followUpAt > now);
+}
+
 export function tasksFor(s: State, date: string) {
   return s.tasks.filter((t) => tsDay(t.ts) === date);
 }
@@ -258,6 +380,10 @@ export const todayNight = (s: State) => nightFor(s, dayKey());
 export const todayEmotions = (s: State) => emotionsFor(s, dayKey());
 export const todayMeals = (s: State) => mealsFor(s, dayKey());
 export const todayMeetings = (s: State) => meetingsFor(s, dayKey());
+export const todayPeople = (s: State) => peopleFor(s, dayKey());
+
+/** Prompt ids already skipped or answered today. */
+export const answeredToday = (s: State) => s.answered[dayKey()] ?? [];
 
 /** Every meeting, ordered by time — group by day for display. */
 export function meetingsByTime(s: State): Meeting[] {

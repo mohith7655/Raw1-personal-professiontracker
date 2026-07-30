@@ -13,6 +13,8 @@ import type { Domain, EntryType, Night } from './types';
 
 const PORT = 5173;
 const TIMEOUT_MS = 3500;
+/** Transcription uploads a file and is worth waiting for; suggestions are not. */
+const VOICE_TIMEOUT_MS = 20000;
 
 function apiBase(): string {
   const explicit = process.env.EXPO_PUBLIC_API_URL;
@@ -29,9 +31,9 @@ function apiBase(): string {
   return host ? `http://${host}:${PORT}` : `http://localhost:${PORT}`;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T | null> {
+async function post<T>(path: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<T | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${apiBase()}${path}`, {
       method: 'POST',
@@ -70,4 +72,20 @@ export async function sleepInsight(nights: Night[]): Promise<string | null> {
   const payload = nights.slice(-14).map((n) => ({ date: n.date, total: n.total, deep: n.deep }));
   const out = await post<{ show: boolean; text: string }>('/api/sleep-insight', { nights: payload });
   return out?.show ? out.text : null;
+}
+
+/**
+ * Voice to text. The one call here the user is actively waiting on, so it gets
+ * a long timeout — but it still resolves to null rather than throwing, and the
+ * sheet keeps whatever was already typed.
+ */
+export async function transcribe(base64: string, mime: string): Promise<string | null> {
+  if (!base64) return null;
+  const out = await post<{ text: string }>(
+    '/api/transcribe',
+    { audio: base64, mime },
+    VOICE_TIMEOUT_MS,
+  );
+  const text = out?.text?.trim();
+  return text ? text : null;
 }

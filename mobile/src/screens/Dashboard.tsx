@@ -13,6 +13,7 @@ import Svg, { Line, Path, Polyline, Rect } from 'react-native-svg';
 import type { Account } from '../auth';
 import { Ring } from '../components/Ring';
 import { todayLabel } from '../lib/date';
+import { pendingPrompts } from '../lib/prompts';
 import {
   nextMeeting,
   personalCompletion,
@@ -32,6 +33,7 @@ type Props = {
   onCapture: () => void;
   onOpenAccount: () => void;
   onOpenTimeline: () => void;
+  onCheckIn: () => void;
   loading: boolean;
 };
 
@@ -52,10 +54,13 @@ export function Dashboard({
   onCapture,
   onOpenAccount,
   onOpenTimeline,
+  onCheckIn,
   loading,
 }: Props) {
   const insets = useSafeAreaInsets();
   const state = useStore();
+  // What the check-in would ask right now — the count is the whole affordance.
+  const open = pendingPrompts(state).length;
 
   const night = todayNight(state);
   const emotions = todayEmotions(state);
@@ -80,8 +85,23 @@ export function Dashboard({
         >
           {/* Date stamp + global controls */}
           <View style={styles.topBar}>
-            <Text style={[type.label, styles.dim]}>{todayLabel()}</Text>
+            {/* Three controls plus a date stamp is a full row on a small
+                screen; the stamp is the part that can give way. */}
+            <Text style={[type.label, styles.dim, styles.stamp]} numberOfLines={1}>
+              {todayLabel()}
+            </Text>
             <View style={styles.topActions}>
+              {open > 0 && (
+                <Pressable
+                  onPress={onCheckIn}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Check in, ${open} question${open === 1 ? '' : 's'}`}
+                  style={styles.ghostBtn}
+                >
+                  <Text style={styles.ghostBtnText}>Check in · {open}</Text>
+                </Pressable>
+              )}
               <Pressable
                 onPress={onOpenTimeline}
                 hitSlop={10}
@@ -346,7 +366,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 24,
   },
-  topActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  stamp: { flexShrink: 1, marginRight: 10 },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   ghostBtn: {
     borderWidth: 1,
     borderColor: 'rgba(252,252,252,0.5)',

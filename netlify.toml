@@ -25,6 +25,12 @@
   status = 200
   force = true
 
+[[redirects]]
+  from = "/api/transcribe"
+  to = "/.netlify/functions/transcribe"
+  status = 200
+  force = true
+
 # ── SPA ───────────────────────────────────────────────────────────────
 # Expo's web export is a single-page app; every route serves index.html.
 [[redirects]]

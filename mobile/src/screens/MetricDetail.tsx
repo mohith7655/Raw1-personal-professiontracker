@@ -17,7 +17,7 @@ import {
 } from '../lib/metrics';
 import { deepRatio } from '../lib/sleep';
 import { monthDays, monthLabel } from '../lib/month';
-import { emotionsFor, entryCountFor, mealsFor, useStore } from '../store';
+import { emotionsFor, entryCountFor, mealsFor, peopleFor, useStore } from '../store';
 import { color, hairline, type } from '../theme';
 import type { Domain, State } from '../types';
 
@@ -67,6 +67,8 @@ export function MetricDetail({ domain, metric, year, month, onBack, onOpenDay }:
           <MealBody state={state} days={days} onOpenDay={onOpenDay} />
         ) : metric === 'moodDays' ? (
           <MoodBody state={state} days={days} onOpenDay={onOpenDay} />
+        ) : metric === 'people' ? (
+          <PeopleBody state={state} days={days} onOpenDay={onOpenDay} />
         ) : metric === 'activeDays' ? (
           <ActiveDaysBody state={state} days={days} onOpenDay={onOpenDay} />
         ) : (
@@ -231,6 +233,55 @@ function MoodBody({
               </View>
             ))}
           </View>
+        </View>
+      ))}
+    </>
+  );
+}
+
+// ── people ──────────────────────────────────────────────────────────────
+
+function PeopleBody({
+  state,
+  days,
+  onOpenDay,
+}: {
+  state: State;
+  days: string[];
+  onOpenDay: (d: string) => void;
+}) {
+  const people = days.flatMap((d) => peopleFor(state, d));
+  const groups = groupByDay(people, (p) => p.date);
+
+  if (!groups.length) {
+    return (
+      <Card style={styles.pad}>
+        <EmptyState>No one new this month.</EmptyState>
+      </Card>
+    );
+  }
+
+  return (
+    <>
+      {groups.map((day) => (
+        <View key={day.key} style={styles.dayBlock}>
+          <Pressable onPress={() => onOpenDay(day.key)}>
+            <DayHeading label={day.label} count={day.items.length} />
+          </Pressable>
+          <Card>
+            {day.items.map((person, i) => (
+              <View key={person.id} style={[styles.row, i > 0 && styles.divider]}>
+                <Text style={styles.rowTime}>{person.time}</Text>
+                <View style={styles.rowBody}>
+                  <Text style={type.body}>{person.name}</Text>
+                  <Text style={styles.kind} numberOfLines={2}>
+                    {person.note}
+                  </Text>
+                </View>
+                {person.followedUp && <Text style={styles.rowMeta}>✓</Text>}
+              </View>
+            ))}
+          </Card>
         </View>
       ))}
     </>

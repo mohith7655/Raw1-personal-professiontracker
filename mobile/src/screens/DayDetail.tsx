@@ -13,6 +13,7 @@ import {
   mealsFor,
   meetingsFor,
   nightFor,
+  peopleFor,
   tasksFor,
   useStore,
 } from '../store';
@@ -56,6 +57,7 @@ function PersonalDay({ state, date }: { state: ReturnType<typeof useStore>; date
   const night = nightFor(state, date);
   const emotions = emotionsFor(state, date);
   const meals = mealsFor(state, date);
+  const people = peopleFor(state, date);
 
   return (
     <>
@@ -110,6 +112,28 @@ function PersonalDay({ state, date }: { state: ReturnType<typeof useStore>; date
             <View key={meal.id} style={[styles.row, i > 0 && styles.divider]}>
               <Text style={styles.rowTime}>{meal.time}</Text>
               <Text style={styles.rowBody}>{meal.text}</Text>
+            </View>
+          ))
+        )}
+      </Card>
+
+      <SectionLabel style={styles.gap}>People</SectionLabel>
+      <Card>
+        {people.length === 0 ? (
+          <View style={styles.pad}>
+            <EmptyState>No one new.</EmptyState>
+          </View>
+        ) : (
+          people.map((person, i) => (
+            <View key={person.id} style={[styles.row, i > 0 && styles.divider]}>
+              <Text style={styles.rowTime}>{person.time}</Text>
+              <View style={styles.rowStack}>
+                <Text style={styles.rowBody}>{person.name}</Text>
+                <Text style={styles.caption} numberOfLines={2}>
+                  {person.note}
+                </Text>
+              </View>
+              {person.followedUp && <Text style={styles.check}>✓</Text>}
             </View>
           ))
         )}
@@ -208,6 +232,7 @@ const styles = StyleSheet.create({
   tagText: { ...type.label, color: color.textLight },
 
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, padding: 16 },
+  rowStack: { flex: 1 },
   rowTime: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.4)', marginTop: 3 },
   rowBody: { ...type.body, flex: 1 },
   mono: { ...type.dataSm, lineHeight: 22 },

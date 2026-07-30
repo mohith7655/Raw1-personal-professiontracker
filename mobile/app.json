@@ -24,7 +24,19 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-font"
+      "expo-font",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Dual Horizon uses the microphone only while you hold a journal entry down to speak it."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#2C363F"
+        }
+      ]
     ]
   }
 }

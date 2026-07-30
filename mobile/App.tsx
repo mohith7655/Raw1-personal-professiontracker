@@ -6,15 +6,19 @@ import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
 import { JetBrainsMono_300Light } from '@expo-google-fonts/jetbrains-mono/300Light';
 import { JetBrainsMono_400Regular } from '@expo-google-fonts/jetbrains-mono/400Regular';
 import { useFonts } from 'expo-font';
+import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
-import { Animated, BackHandler, Easing, StyleSheet, View } from 'react-native';
+import { Animated, AppState, BackHandler, Easing, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initAuth, useAuth } from './src/auth';
+import { CheckIn } from './src/components/CheckIn';
 import { ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { dayKey } from './src/lib/date';
 import type { MetricKey } from './src/lib/metrics';
+import { pendingPrompts, Prompt, shouldAutoOpen, slotOf, slotSeenId } from './src/lib/prompts';
+import { payloadOf, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
@@ -25,7 +29,7 @@ import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
-import { hydrate, unloadStore } from './src/store';
+import { actions, getState, hydrate, unloadStore } from './src/store';
 import { color, TRANSITION_MS } from './src/theme';
 import type { Domain } from './src/types';
 
@@ -63,6 +67,8 @@ export default function App() {
   const [hydrated, setHydrated] = React.useState(false);
   const [screen, setScreen] = React.useState<Screen>('dashboard');
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
+  // The check-in's queue, frozen for the duration of the check-in; null closed.
+  const [checkIn, setCheckIn] = React.useState<Prompt[] | null>(null);
   // Which horizon the calendar, day and metric views are reading.
   const [focus, setFocus] = React.useState<Domain>('personal');
   const [focusDay, setFocusDay] = React.useState<string>(dayKey());
@@ -82,11 +88,51 @@ export default function App() {
       setHydrated(false);
       setScreen('dashboard');
       setIntent(null);
+      setCheckIn(null);
       return;
     }
     setHydrated(false);
-    hydrate(account.id).then(() => setHydrated(true));
+    hydrate(account.id).then(() => {
+      setHydrated(true);
+      // A reinstall, or a grant that came later, leaves the journal describing
+      // follow-ups that nothing is scheduled for.
+      void resyncAll(getState());
+    });
   }, [account?.id]);
+
+  /**
+   * Raises the check-in. `force` is the manual way in — it asks whatever is
+   * still open even if this slot has already been seen today.
+   */
+  const openCheckIn = React.useCallback(
+    (force = false) => {
+      // Already asking. Handing the sheet a fresh queue mid-check-in would move
+      // the question out from under the answer being typed.
+      if (checkIn) return;
+      const state = getState();
+      if (!force && !shouldAutoOpen(state)) return;
+      const queue = pendingPrompts(state);
+      if (queue.length) setCheckIn(queue);
+    },
+    [checkIn],
+  );
+
+  const closeCheckIn = React.useCallback(() => {
+    // A due follow-up outranks the once-a-slot marker, so leaving one
+    // unanswered would raise the check-in again on the very next foreground.
+    // Dismissing it counts for today; tomorrow it is still open, and asks again.
+    const dismissed = (checkIn ?? []).filter((p) => p.personId).map((p) => p.id);
+    actions.markAnswered(slotSeenId(slotOf()), ...dismissed);
+    setCheckIn(null);
+  }, [checkIn]);
+
+  // On open: the whole point of the feature. Held back a beat so the dashboard
+  // is what the app resolves to, with the questions arriving over it.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    const timer = setTimeout(() => openCheckIn(), 450);
+    return () => clearTimeout(timer);
+  }, [hydrated, openCheckIn]);
 
   // 0 = dashboard fully exposed, 1 = detail screen seated.
   const anim = React.useRef(new Animated.Value(0)).current;
@@ -135,6 +181,10 @@ export default function App() {
         setIntent(null);
         return true;
       }
+      if (checkIn) {
+        closeCheckIn();
+        return true;
+      }
       if (screen === 'day') {
         go(dayOrigin);
         return true;
@@ -158,7 +208,29 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [dayOrigin, focus, go, intent, screen]);
+  }, [checkIn, closeCheckIn, dayOrigin, focus, go, intent, screen]);
+
+  // Returning to the app hours later is a new opening: a morning check-in
+  // answered at 08:00 should not stop the evening one at 21:00.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active' && !intent) openCheckIn();
+    });
+    return () => sub.remove();
+  }, [hydrated, intent, openCheckIn]);
+
+  // A tapped reminder lands on the question it was about.
+  React.useEffect(() => {
+    if (!REMINDERS_SUPPORTED || !hydrated) return;
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      if (!payloadOf(response)) return;
+      setIntent(null);
+      go('dashboard');
+      openCheckIn(true);
+    });
+    return () => sub.remove();
+  }, [go, hydrated, openCheckIn]);
 
   if (!fontsLoaded || auth.status === 'loading') return null;
 
@@ -186,6 +258,7 @@ export default function App() {
           onCapture={() => setIntent({ domain: 'personal' })}
           onOpenAccount={() => go('account')}
           onOpenTimeline={() => go('timeline')}
+          onCheckIn={() => openCheckIn(true)}
           loading={!hydrated}
         />
 
@@ -252,6 +325,10 @@ export default function App() {
             )}
           </Animated.View>
         )}
+
+        {/* Above the horizons, below the capture sheet: a question can send you
+            into Universal Capture, never the other way round. */}
+        {checkIn && <CheckIn prompts={checkIn} onClose={closeCheckIn} />}
 
         <UniversalCapture intent={intent} onClose={() => setIntent(null)} />
         <ToastHost />

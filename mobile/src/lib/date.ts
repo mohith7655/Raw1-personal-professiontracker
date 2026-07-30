@@ -29,6 +29,28 @@ export function todayLabel(d: Date = new Date()): string {
   return `${days[d.getDay()]} ${shortDate(dayKey(d))}`;
 }
 
+/**
+ * Epoch for `hhmm`, `days` from now — the clock time a nudge should land at.
+ * Never returns a moment in the past: a same-day time already gone rolls over.
+ */
+export function inDaysAt(days: number, hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  const at = new Date();
+  at.setDate(at.getDate() + days);
+  at.setHours(h, m, 0, 0);
+  if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1);
+  return at.getTime();
+}
+
+/** 4 -> "4 days ago"; 0 -> "today". */
+export function agoLabel(date: string): string {
+  const days = Math.round((Date.parse(dayKey()) - Date.parse(date)) / 86400e3);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 14) return `${days} days ago`;
+  return shortDate(date);
+}
+
 export function minutesOfDay(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;

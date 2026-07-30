@@ -1,0 +1,229 @@
+import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
+import { agoLabel, minutesOfDay } from './lib/date';
+import { SLOT_GREETING } from './lib/prompts';
+import { actions } from './store';
+import type { Person, Reminders, State } from './types';
+
+/**
+ * Local notifications — the app's only voice outside itself.
+ *
+ * Two kinds, and deliberately only two:
+ *
+ * - **Check-in** — one in the morning, one in the evening, repeating daily.
+ *   They say nothing about your data; they only open the door to the question
+ *   the app was going to ask anyway.
+ * - **Follow-up** — a one-off, days after you record meeting someone. This is
+ *   the only reminder tied to a specific record, because it is the only record
+ *   that decays: a name you do not act on is a name you lose.
+ *
+ * Everything here is best-effort. Permission may be refused, the platform may
+ * not support scheduling (web), and none of that is allowed to break a save.
+ */
+
+export const REMINDERS_SUPPORTED = Platform.OS !== 'web';
+
+/** Tags our own notifications so cancelling never touches anyone else's. */
+type Payload =
+  | { kind: 'check-in'; slot: 'morning' | 'evening' }
+  | { kind: 'follow-up'; personId: string };
+
+const CHANNEL = 'dual-horizon-reminders';
+
+// Registered at import time, per the platform contract: a notification can
+// arrive while the app is foregrounded, and by default it would be swallowed.
+if (REMINDERS_SUPPORTED) {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldPlaySound: false,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  });
+}
+
+/** Android needs a channel before anything will surface. Safe to re-run. */
+export async function configureNotifications(): Promise<void> {
+  if (!REMINDERS_SUPPORTED || Platform.OS !== 'android') return;
+  try {
+    await Notifications.setNotificationChannelAsync(CHANNEL, {
+      name: 'Journal reminders',
+      importance: Notifications.AndroidImportance.DEFAULT,
+      sound: null,
+      enableVibrate: true,
+    });
+  } catch {
+    /* an absent channel only costs the reminder, not the app */
+  }
+}
+
+/**
+ * Current permission, asking only if the user has not been asked before.
+ * `getPermissionsAsync` first keeps a re-entry from re-prompting.
+ */
+export async function ensurePermission(): Promise<boolean> {
+  if (!REMINDERS_SUPPORTED) return false;
+  try {
+    const existing = await Notifications.getPermissionsAsync();
+    if (existing.granted) return true;
+    if (!existing.canAskAgain) return false;
+    const asked = await Notifications.requestPermissionsAsync();
+    return asked.granted;
+  } catch {
+    return false;
+  }
+}
+
+// ── daily check-ins ─────────────────────────────────────────────────────
+
+/**
+ * Rewrites the two daily check-ins to match the current settings.
+ *
+ * Scheduling is declarative rather than incremental: ours are cancelled and
+ * re-created every time. Two notifications is cheap, and it means a changed
+ * time can never leave a stale one behind.
+ */
+export async function syncDailyReminders(reminders: Reminders): Promise<void> {
+  if (!REMINDERS_SUPPORTED) return;
+  try {
+    await cancelKind('check-in');
+    if (!reminders.enabled) return;
+    if (!(await ensurePermission())) return;
+
+    await schedule(
+      { kind: 'check-in', slot: 'morning' },
+      SLOT_GREETING.morning,
+      'How did you sleep, and how are you arriving today?',
+      dailyTrigger(reminders.morning),
+    );
+    await schedule(
+      { kind: 'check-in', slot: 'evening' },
+      SLOT_GREETING.night,
+      'Two minutes on how today landed.',
+      dailyTrigger(reminders.evening),
+    );
+  } catch {
+    /* leaves the app usable without reminders */
+  }
+}
+
+function dailyTrigger(hhmm: string): Notifications.DailyTriggerInput {
+  const minutes = minutesOfDay(hhmm);
+  return {
+    type: Notifications.SchedulableTriggerInputTypes.DAILY,
+    hour: Math.floor(minutes / 60),
+    minute: minutes % 60,
+    channelId: CHANNEL,
+  };
+}
+
+// ── people follow-ups ───────────────────────────────────────────────────
+
+/**
+ * Schedules the nudge for someone just recorded, and files its id against the
+ * person so closing the follow-up can cancel it.
+ */
+export async function armFollowUp(person: Person): Promise<void> {
+  if (!REMINDERS_SUPPORTED || person.followUpAt === null || person.followedUp) return;
+  try {
+    const id = await schedule(
+      { kind: 'follow-up', personId: person.id },
+      `Follow up with ${person.name}?`,
+      `Met ${agoLabel(person.date)} · ${person.note}`.slice(0, 140),
+      {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(person.followUpAt),
+        channelId: CHANNEL,
+      },
+    );
+    if (id) actions.attachReminder(person.id, id);
+  } catch {
+    /* the follow-up still shows in-app; only the push is lost */
+  }
+}
+
+/** Drops a nudge whose follow-up has been answered or pushed out. */
+export async function cancelFollowUp(reminderId: string | null | undefined): Promise<void> {
+  if (!REMINDERS_SUPPORTED || !reminderId) return;
+  try {
+    await Notifications.cancelScheduledNotificationAsync(reminderId);
+  } catch {
+    /* already fired or already gone */
+  }
+}
+
+/**
+ * Brings the schedule in line with the journal.
+ *
+ * Run on sign-in and whenever reminders are switched on: a device that was
+ * reinstalled, or an account whose notifications were never granted, has state
+ * describing follow-ups that nothing is scheduled for.
+ */
+export async function resyncAll(state: State): Promise<void> {
+  if (!REMINDERS_SUPPORTED) return;
+  await configureNotifications();
+  await syncDailyReminders(state.reminders);
+  if (!state.reminders.enabled) {
+    await cancelKind('follow-up');
+    return;
+  }
+  if (!(await ensurePermission())) return;
+
+  const scheduled = new Set(await idsOfKind('follow-up'));
+  for (const person of state.people) {
+    if (person.followedUp || person.followUpAt === null) continue;
+    // A nudge already in the past is answered in-app by the check-in queue.
+    if (person.followUpAt <= Date.now()) continue;
+    if (person.reminderId && scheduled.has(person.reminderId)) continue;
+    await armFollowUp(person);
+  }
+}
+
+/** Turns reminders off completely, including anything already queued. */
+export async function disableAll(): Promise<void> {
+  if (!REMINDERS_SUPPORTED) return;
+  try {
+    await cancelKind('check-in');
+    await cancelKind('follow-up');
+  } catch {
+    /* nothing to undo */
+  }
+}
+
+// ── plumbing ────────────────────────────────────────────────────────────
+
+async function schedule(
+  data: Payload,
+  title: string,
+  body: string,
+  trigger: Notifications.NotificationTriggerInput,
+): Promise<string | null> {
+  try {
+    return await Notifications.scheduleNotificationAsync({
+      content: { title, body, data, sound: false },
+      trigger,
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function idsOfKind(kind: Payload['kind']): Promise<string[]> {
+  const all = await Notifications.getAllScheduledNotificationsAsync();
+  return all
+    .filter((request) => (request.content.data as Payload | undefined)?.kind === kind)
+    .map((request) => request.identifier);
+}
+
+async function cancelKind(kind: Payload['kind']): Promise<void> {
+  for (const id of await idsOfKind(kind)) {
+    await Notifications.cancelScheduledNotificationAsync(id);
+  }
+}
+
+/** What a tapped notification should open. */
+export function payloadOf(response: Notifications.NotificationResponse): Payload | null {
+  const data = response.notification.request.content.data as Payload | undefined;
+  return data?.kind ? data : null;
+}

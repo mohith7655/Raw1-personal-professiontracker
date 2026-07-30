@@ -1,15 +1,16 @@
 export type Domain = 'personal' | 'professional';
 
 /** Everything the Universal Capture sheet knows how to file. */
-export type EntryType = 'emotion' | 'meal' | 'sleep' | 'idea' | 'task' | 'meeting';
+export type EntryType = 'emotion' | 'meal' | 'sleep' | 'person' | 'idea' | 'task' | 'meeting';
 
-export const PERSONAL_TYPES: EntryType[] = ['emotion', 'meal', 'sleep'];
+export const PERSONAL_TYPES: EntryType[] = ['emotion', 'meal', 'sleep', 'person'];
 export const PROFESSIONAL_TYPES: EntryType[] = ['idea', 'task', 'meeting'];
 
 export const TYPE_LABEL: Record<EntryType, string> = {
   emotion: 'Emotion',
   meal: 'Meal',
   sleep: 'Sleep',
+  person: 'Person',
   idea: 'Idea',
   task: 'Task',
   meeting: 'Meeting',
@@ -35,6 +36,25 @@ export type Night = {
 };
 
 export type Meal = { id: string; date: string; time: string; text: string };
+
+/**
+ * Someone you met. The only record in the journal that expects to be revisited:
+ * `followUpAt` is when the app should ask whether you followed up.
+ */
+export type Person = {
+  id: string;
+  date: string; // yyyy-mm-dd met
+  time: string; // HH:MM
+  name: string;
+  /** The capture as written, kept whole — the name is only an index into it. */
+  note: string;
+  /** Epoch of the nudge, or null once it has been answered. */
+  followUpAt: number | null;
+  followedUp: boolean;
+  /** Local notification id, so closing a follow-up can cancel its reminder. */
+  reminderId?: string | null;
+};
+
 export type Idea = { id: string; ts: number; text: string };
 export type Task = { id: string; ts: number; text: string; done: boolean };
 export type Meeting = {
@@ -46,13 +66,37 @@ export type Meeting = {
 };
 export type Project = { id: string; name: string; progress: number };
 
+/** Local notification schedule. Times are HH:MM in the device's timezone. */
+export type Reminders = {
+  enabled: boolean;
+  morning: string;
+  evening: string;
+  /** Days between meeting someone and being asked whether you followed up. */
+  followUpDays: number;
+};
+
+export const DEFAULT_REMINDERS: Reminders = {
+  enabled: false,
+  morning: '08:30',
+  evening: '21:00',
+  followUpDays: 3,
+};
+
 export type State = {
   nights: Night[];
   /** date -> active emotion tags */
   emotions: Record<string, string[]>;
   meals: Meal[];
+  people: Person[];
   ideas: Idea[];
   tasks: Task[];
   meetings: Meeting[];
   projects: Project[];
+  reminders: Reminders;
+  /**
+   * date -> prompt ids already dealt with. Holds skips and the marker for a
+   * check-in that has been shown, so opening the app twice in one morning
+   * does not re-ask.
+   */
+  answered: Record<string, string[]>;
 };

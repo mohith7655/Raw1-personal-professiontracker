@@ -5,7 +5,7 @@ import { Card, DayHeading, EmptyState, Rule } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { daysAgo } from '../lib/date';
 import { groupByDay } from '../lib/group';
-import { buildTimeline, TimelineEvent, TimelineKind, totalsOf } from '../lib/timeline';
+import { buildTimeline, KIND_DOMAIN, TimelineEvent, TimelineKind, totalsOf } from '../lib/timeline';
 import { useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 
@@ -17,7 +17,15 @@ const RANGES: { value: Range; label: string }[] = [
   { value: 0, label: 'All' },
 ];
 
-const KIND_ORDER: TimelineKind[] = ['Sleep', 'Emotion', 'Meal', 'Meeting', 'Task', 'Idea'];
+const KIND_ORDER: TimelineKind[] = [
+  'Sleep',
+  'Emotion',
+  'Meal',
+  'Person',
+  'Meeting',
+  'Task',
+  'Idea',
+];
 
 /**
  * One chronology across both horizons.
@@ -96,9 +104,7 @@ export function TimelineScreen({ onBack }: { onBack: () => void }) {
                       styles.dot,
                       {
                         backgroundColor:
-                          kind === 'Sleep' || kind === 'Emotion' || kind === 'Meal'
-                            ? color.personal
-                            : color.professional,
+                          KIND_DOMAIN[kind] === 'personal' ? color.personal : color.professional,
                       },
                     ]}
                   />

@@ -33,12 +33,74 @@ The app finds the proxy automatically: it reuses the LAN host the Metro bundler
 is already serving on and swaps in port `5173`, so a physical device hits the
 same machine. Override with `EXPO_PUBLIC_API_URL` if the proxy lives elsewhere.
 
-The proxy is optional. With it stopped the app is fully usable — the AI
-features simply render nothing.
+The proxy is optional. With it stopped the app is fully usable — Smart Tags and
+the sleep note render nothing, and the microphone reports that it could not
+transcribe rather than losing what you had typed.
+
+Expo Go carries both native modules, so the microphone and the local reminders
+work there; only *push* notifications need a development build, and this app
+never sends any.
+
+## The check-in
+
+The app asks rather than waits. Opening it raises at most **three** questions,
+chosen by the hour and by what today's journal is still missing — so a day you
+have already filled in is silent.
+
+| Opened | Asks, if still missing |
+| --- | --- |
+| 04:00–10:59 | How did you sleep? · How are you arriving today? · What has to happen today? |
+| 11:00–15:59 | What have you eaten so far? · How is the day sitting? |
+| 16:00–20:59 | Anything worth keeping from today? · What did you eat? · How did today land? |
+| 21:00–03:59 | How did today land? · Anything to carry into tomorrow? |
+
+Each question gets the input its answer needs: two numeric fields for sleep, the
+eight-tag grid for a mood, a line of text otherwise — and a microphone in every
+case. **Skip** carries the same weight as **Save** and is remembered for the
+rest of the day.
+
+The check-in raises itself once per slot per day, on launch and on returning to
+the foreground; the marker is written on every exit, including the back button.
+A due follow-up overrides that, since a nudge that has come due should not wait
+for the next slot. `Check in · n` in the dashboard's top-left is the way back in
+whenever a slot has already been seen. Nothing here needs the network.
+
+## People, and being reminded of them
+
+`met Priya at the design meetup` files a **person** — the one record in the
+journal that expects to be revisited, because a name you do not act on is a name
+you lose. The name is parsed out of the text (the verb phrase is stripped, then
+the leading run of capitalised words taken), and the note is kept whole, since
+getting the label slightly wrong costs a label and not a record.
+
+Three days later — configurable, and at 10:00 rather than the same clock minute —
+the check-in asks whether you followed up: **Yes, followed up** closes it,
+**Remind me later** pushes it out two days, **Let it go** closes it unanswered.
+People appear in the Personal Horizon, in a day's detail, on the timeline, and
+as a *People met* row in the month summary.
+
+## Reminders
+
+Local notifications only, and deliberately just two kinds:
+
+- **Daily check-in**, morning and night, repeating. They say nothing about your
+  data — they only open the door to the question the app was going to ask.
+- **Follow-up**, one-off, per person.
+
+Off by default; the switch is under **Account → Reminders**, along with the two
+times and the follow-up delay. Permission is requested at the moment you switch
+them on, not at launch. Scheduling is declarative — ours are cancelled and
+rewritten on every change, so a changed time cannot leave a stale notification
+behind — and `resyncAll` on sign-in re-arms follow-ups that a reinstall or a
+late-granted permission left with nothing scheduled. Tapping a notification
+opens the check-in on the question it was about.
+
+Web has no scheduling; the card says so, and the in-app check-in still works.
 
 ## Where the AI is
 
-Two places, both built so that "say nothing" is a valid outcome.
+Three places. The first two are built so that "say nothing" is a valid outcome;
+the third is the one place the app admits to waiting.
 
 **Smart Tags** (`POST /api/classify`) — while you type in Universal Capture, the
 text is classified into a domain and entry type. The model is prompted to score
@@ -58,14 +120,37 @@ non-obvious: a real trend, a drift in deep sleep, unusual variance. Flat or
 healthy data returns `show: false` and the screen stays clean. There is no
 spinner and no placeholder card, because most days there is nothing to say.
 
+**Voice capture** (`POST /api/transcribe`) — the microphone in Universal Capture
+and in every check-in question. Recording is `expo-audio` (60s ceiling, counted
+down on the button); the clip is read to base64 and posted as JSON rather than
+multipart, which is what lets the zero-dependency Node proxy and the Netlify
+function share one payload shape. The transcript is *appended to the draft*, not
+committed — so the chips, Smart Tags and editing all behave as if it were typed.
+This is the one call with a long timeout, because the user is waiting on it.
+
 Verified against the live API:
 
 ```
 "ate a grain bowl and iced tea for lunch"    → meal / personal      (0.90, shown)
 "redesign the onboarding flow"               → idea / professional  (0.90, shown)
+"met Priya at the design meetup, she runs
+ the systems team"                           → person / personal    (0.90, shown)
+"send the Atlas deck to Priya before Friday" → task / professional  (0.90, shown)
 "hmm not sure about that thing"              → 0.40, suppressed
 14 flat nights at 7.4h                       → show: false
 deep sleep 2.4h → 0.8h over 10 nights        → "Deep sleep has decreased from 2.4h to 0.8h over ten nights."
+```
+
+A person named inside a work action stays a task — that disambiguation is in the
+prompt, and the two rows above are the check that it holds.
+
+Voice, end to end (spoken clip → proxy → classifier):
+
+```
+spoken   : "Met Priya at the design meetup, she runs the systems team at Kite."
+proxy    : "Met Priya at the design meetup. She runs the systems team at Kite."
+classify : person / personal (0.90)
+name     : "Priya"
 ```
 
 ## Accounts
@@ -92,8 +177,10 @@ dashboard's top-right corner.
 - **Horizon Dashboard** — 50/50 vertical split, sage above, slate below,
   56px capture FAB centred exactly on the dividing line. Tapping the top half
   rises upward into Personal; the bottom half descends into Professional.
+- **Check-in** — one question per screen in 32px serif, progress squares, and a
+  microphone on each. Raised on open; `Check in · n` reopens it.
 - **Personal Horizon** — sleep bars, an 8-tag emotion grid that saves on tap,
-  meal log.
+  a people list with its follow-up state, meal log.
 - **Professional Horizon** — semi-circle productivity gauge, project bars,
   meetings (swipe a row left to mark attended), tasks, and an editable ideas log.
 - **Universal Capture** — 60%-height bottom sheet, 32px serif input, context
@@ -112,8 +199,9 @@ dashboard's top-right corner.
   thing. Swap the five entries in `useFonts` in `mobile/App.tsx` if you license
   the originals.
 - State persists to AsyncStorage. A cold install seeds two weeks of plausible
-  sleep so the charts are legible on first launch; clear app data to see the
-  empty states.
+  sleep so the charts are legible on first launch, plus two people — one
+  follow-up already due, one closed — so the People section and the nudge queue
+  read as designed. Clear app data to see the empty states.
 
 ## Deploying
 
@@ -145,6 +233,7 @@ Then **Site configuration → Environment variables**:
 | --- | --- |
 | `OPENAI_API_KEY` | your OpenAI key |
 | `OPENAI_MODEL` | `gpt-4o-mini` (optional) |
+| `OPENAI_TRANSCRIBE_MODEL` | `gpt-4o-mini-transcribe` (optional) |
 | `EXPO_PUBLIC_SUPABASE_URL` | `https://YOUR-PROJECT-REF.supabase.co` |
 | `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_…` |
 | `SUPABASE_SECRET_KEY` | `sb_secret_…` — only if a function needs to bypass RLS |

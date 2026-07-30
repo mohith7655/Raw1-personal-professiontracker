@@ -24,8 +24,13 @@ loadEnv();
 
 const PORT = Number(process.env.PORT) || 5173;
 const MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe';
 const KEY = process.env.OPENAI_API_KEY || '';
 const PUBLIC = path.join(__dirname, 'public');
+
+/** Text bodies are tiny; a base64 voice clip is not. */
+const MAX_BODY = 1e5;
+const MAX_AUDIO_BODY = 5e6;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -74,18 +79,23 @@ async function askJSON(system, user, maxTokens = 220) {
 const CLASSIFY_SYSTEM = `You categorise short journal captures for a two-domain journal app.
 
 Return ONLY JSON:
-{"domain":"personal"|"professional","type":"emotion"|"meal"|"sleep"|"idea"|"task"|"meeting","confidence":0.0-1.0}
+{"domain":"personal"|"professional","type":"emotion"|"meal"|"sleep"|"person"|"idea"|"task"|"meeting","confidence":0.0-1.0}
 
 Type meanings:
 - emotion: a feeling or mood state ("feeling wired", "anxious about nothing")
 - meal: something eaten or drunk ("ate a grain bowl", "skipped lunch")
 - sleep: rest, bedtime, or sleep quality ("slept badly", "7 hours, woke twice")
+- person: someone newly met, worth remembering ("met Priya at the design meetup")
 - idea: an unassigned work thought or proposal ("redesign onboarding flow")
 - task: a work action with an implied doer ("send the Atlas deck to Priya")
 - meeting: a scheduled work conversation ("sync with design at 4")
 
-'emotion', 'meal' and 'sleep' are always domain personal.
+'emotion', 'meal', 'sleep' and 'person' are always domain personal.
 'idea', 'task' and 'meeting' are always domain professional.
+
+'person' is for an encounter with someone new. A named person inside a work
+action is still a task ("send the deck to Priya"), and a scheduled conversation
+is still a meeting.
 
 Confidence rules — be strict:
 - 0.9+ only when the type is unmistakable.
@@ -98,8 +108,8 @@ async function classify(body) {
   if (text.length < 6) return { ok: true, show: false };
 
   const out = await askJSON(CLASSIFY_SYSTEM, text, 80);
-  const types = ['emotion', 'meal', 'sleep', 'idea', 'task', 'meeting'];
-  const personal = ['emotion', 'meal', 'sleep'];
+  const types = ['emotion', 'meal', 'sleep', 'person', 'idea', 'task', 'meeting'];
+  const personal = ['emotion', 'meal', 'sleep', 'person'];
   if (!types.includes(out.type)) return { ok: true, show: false };
 
   const confidence = Number(out.confidence) || 0;
@@ -140,13 +150,58 @@ async function sleepInsight(body) {
   return { ok: true, show: out.show === true && text.length > 0, text };
 }
 
+/**
+ * Voice capture. Audio arrives base64-encoded in JSON so this stays a
+ * zero-dependency server — parsing multipart by hand buys nothing here.
+ */
+async function transcribe(body) {
+  if (!KEY) throw new Error('OPENAI_API_KEY missing');
+
+  const bytes = Buffer.from(String(body.audio || ''), 'base64');
+  if (!bytes.length) return { ok: true, text: '' };
+
+  const mime = String(body.mime || 'audio/m4a');
+  const ext = mime.includes('webm')
+    ? 'webm'
+    : mime.includes('ogg')
+      ? 'ogg'
+      : mime.includes('wav')
+        ? 'wav'
+        : mime.includes('mpeg') || mime.includes('mp3')
+          ? 'mp3'
+          : 'm4a';
+
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: mime }), `capture.${ext}`);
+  form.append('model', TRANSCRIBE_MODEL);
+  form.append('response_format', 'json');
+  // A journal is short phrases, not prose. Naming the domain keeps proper
+  // nouns intact instead of coming back as near-homophones.
+  form.append(
+    'prompt',
+    'Short personal journal note. May mention sleep hours, meals, moods, people met, work tasks, ideas or meetings.',
+  );
+
+  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${KEY}` },
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(`openai ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  }
+
+  const data = await res.json();
+  return { ok: true, text: String(data.text || '').trim() };
+}
+
 // --- http --------------------------------------------------------------
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (c) => {
       raw += c;
-      if (raw.length > 1e5) reject(new Error('body too large'));
+      if (raw.length > limit) reject(new Error('body too large'));
     });
     req.on('end', () => {
       try {
@@ -189,15 +244,17 @@ function serveStatic(req, res) {
 const server = http.createServer(async (req, res) => {
   if (req.url.startsWith('/api/')) {
     if (req.method !== 'POST') return json(res, 405, { ok: false });
+    const audio = req.url === '/api/transcribe';
     try {
-      const body = await readBody(req);
+      const body = await readBody(req, audio ? MAX_AUDIO_BODY : MAX_BODY);
       if (req.url === '/api/classify') return json(res, 200, await classify(body));
       if (req.url === '/api/sleep-insight') return json(res, 200, await sleepInsight(body));
+      if (audio) return json(res, 200, await transcribe(body));
       return json(res, 404, { ok: false });
     } catch (err) {
       console.error('[ai]', err.message);
       // The UI treats any failure as "nothing to suggest" and stays quiet.
-      return json(res, 200, { ok: false, show: false });
+      return json(res, 200, { ok: false, show: false, text: '' });
     }
   }
   serveStatic(req, res);
@@ -206,6 +263,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`\n  Dual Horizon  →  http://localhost:${PORT}`);
   console.log(`  AI model      →  ${MODEL}`);
+  console.log(`  Voice model   →  ${TRANSCRIBE_MODEL}`);
   if (!KEY) console.log('  ⚠ OPENAI_API_KEY not set — AI suggestions will stay hidden.\n');
   else console.log('  AI key        →  loaded from .env\n');
 });

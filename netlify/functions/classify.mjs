@@ -1,7 +1,7 @@
 import { askJSON, CLASSIFY_SYSTEM, quiet } from './lib/ai.mjs';
 
-const TYPES = ['emotion', 'meal', 'sleep', 'idea', 'task', 'meeting'];
-const PERSONAL = ['emotion', 'meal', 'sleep'];
+const TYPES = ['emotion', 'meal', 'sleep', 'person', 'idea', 'task', 'meeting'];
+const PERSONAL = ['emotion', 'meal', 'sleep', 'person'];
 
 /** Smart Tags — POST { text } → { show, type, domain, confidence } */
 export default async (req) => {
