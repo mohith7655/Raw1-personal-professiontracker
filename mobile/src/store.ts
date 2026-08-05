@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useSyncExternalStore } from 'react';
 import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
+import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { DEFAULT_REMINDERS, type Meal, type MealKind, type Meeting, type Night, type Person, type Project, type Reminders, type State } from './types';
 
@@ -314,6 +315,105 @@ export const actions = {
       ...state,
       meetings: state.meetings.map((m) => (m.id === meetingId ? { ...m, attended: true } : m)),
     });
+  },
+
+  /**
+   * Files a whole spoken paragraph at once.
+   *
+   * One commit rather than a loop over the single-entry actions: each of those
+   * reads `state`, so seven of them in a row would each build on a snapshot the
+   * previous one had already replaced, and only the last would survive. It also
+   * means a spoken day is one write to disk and one re-render.
+   *
+   * Returns the people it created so the caller can arm their follow-ups —
+   * scheduling a notification is not the store's job.
+   */
+  saveSpoken(entries: SpokenEntry[]): Person[] {
+    if (entries.length === 0) return [];
+
+    let next = state;
+    const met: Person[] = [];
+
+    for (const entry of entries) {
+      switch (entry.type) {
+        case 'sleep': {
+          const bedMin = 23 * 60 + 15;
+          const night: Night = {
+            date: entry.date,
+            total: entry.total,
+            deep: entry.deep,
+            bed: fromMinutes(bedMin),
+            wake: fromMinutes(bedMin + entry.total * 60),
+          };
+          const nights = next.nights
+            .filter((n) => n.date !== entry.date)
+            .concat(night)
+            .sort((a, b) => a.date.localeCompare(b.date));
+          next = { ...next, nights: nights.slice(-60) };
+          break;
+        }
+
+        case 'emotion': {
+          // Merged, never toggled: a mood said aloud in the evening must not
+          // unset the same tag the morning's check-in already recorded.
+          const merged = [...new Set([...(next.emotions[entry.date] ?? []), ...entry.tags])];
+          next = { ...next, emotions: { ...next.emotions, [entry.date]: merged } };
+          break;
+        }
+
+        case 'meal': {
+          const meal: Meal = {
+            id: id(),
+            date: entry.date,
+            time: entry.time,
+            text: entry.text,
+            kind: entry.kind,
+          };
+          next = { ...next, meals: [...next.meals, meal] };
+          break;
+        }
+
+        case 'person': {
+          const days = next.reminders.followUpDays;
+          const person: Person = {
+            id: id(),
+            date: entry.date,
+            time: entry.time,
+            name: personName(entry.text),
+            note: entry.text,
+            followUpAt: days > 0 ? inDaysAt(days, '10:00') : null,
+            followedUp: false,
+            reminderId: null,
+          };
+          met.push(person);
+          next = { ...next, people: [person, ...next.people] };
+          break;
+        }
+
+        case 'idea':
+          next = { ...next, ideas: [{ id: id(), ts: entry.ts, text: entry.text }, ...next.ideas] };
+          break;
+
+        case 'task':
+          next = {
+            ...next,
+            tasks: [{ id: id(), ts: entry.ts, text: entry.text, done: false }, ...next.tasks],
+          };
+          break;
+
+        case 'meeting': {
+          const meetings = [
+            ...next.meetings,
+            { id: id(), date: entry.date, time: entry.time, title: entry.text, attended: false },
+          ].sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+          next = { ...next, meetings };
+          break;
+        }
+      }
+    }
+
+    commit(next);
+    return met;
   },
 
   setReminders(patch: Partial<Reminders>) {

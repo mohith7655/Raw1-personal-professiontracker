@@ -123,6 +123,85 @@ async function classify(body) {
 }
 
 /**
+ * Spoken day → entries. Splits one dictated paragraph into the separate
+ * records it contains, so "I ate X, I feel Y, I slept Z" files three times.
+ *
+ * Only the entry type is checked here; every other field is re-derived on the
+ * client, which is the one that has to survive a malformed reply.
+ */
+const EXTRACT_SYSTEM = `You split ONE spoken journal note into the separate entries it contains.
+
+Return ONLY JSON: {"entries":[ ... ]}
+
+Each entry:
+{"type":"emotion"|"meal"|"sleep"|"person"|"idea"|"task"|"meeting",
+ "text":"the speaker's own words for this one fact",
+ "dayOffset":0,
+ "confidence":0.0-1.0,
+ "total":number,"deep":number,          // sleep only, in hours
+ "tags":["CALM"],                       // emotion only
+ "kind":"breakfast"|"lunch"|"snack"|"dinner",   // meal only, omit if not said
+ "time":"HH:MM"}                        // only if a clock time was actually said
+
+One entry per distinct fact. "I had a grain bowl, I'm exhausted, and I slept about
+six hours" is three entries: meal, emotion, sleep. Never merge two facts into one
+entry, and never split one fact into two.
+
+Type meanings:
+- emotion: a feeling or mood state
+- meal: something eaten or drunk
+- sleep: hours slept, or how the night went
+- person: someone newly met, worth remembering
+- idea: an unassigned work thought or proposal
+- task: a work action with an implied doer
+- meeting: a scheduled work conversation the speaker attends
+
+A named person inside a work action is still a task ("send the deck to Priya"),
+and a scheduled conversation is still a meeting. But the event where someone was
+met is part of that person's entry, not a meeting of its own — "met Priya at the
+design meetup" is one entry, never two.
+
+text: the speaker's wording for that fact alone, trimmed of filler and of the
+leading "I ate" / "I had" / "I'm feeling" — "grain bowl and iced tea", not "I
+ate a grain bowl". Do not invent words they did not say.
+
+For a person, text is the whole encounter, not just the name: who they are and
+where you met them, exactly as said. That sentence is the record; the name is
+only an index into it.
+
+dayOffset: 0 unless the speaker places the fact on an earlier day — "yesterday"
+is -1, "the day before" is -2. Never positive: a note is a report, not a plan.
+Sleep spoken today describes last night and stays at 0.
+
+tags: prefer JOY, CALM, FOCUS, GRATEFUL, ANXIETY, TIRED, RESTLESS, LOW. Add a
+single uppercase word only when none of those fit. Two feelings at once are two
+tags in one entry, not two entries.
+
+sleep: total is hours slept. Include deep only if a figure for deep or good
+sleep was actually said. "About six" is 6, "six and a half" is 6.5.
+
+Confidence rules — be strict:
+- 0.9+ only when the fact and its type are unmistakable.
+- 0.7-0.85 when it is likely but the wording is loose.
+- Below 0.5 for anything vague, fragmentary, or fitting two types equally.
+Never guess to be helpful, and never pad the list. If the note holds nothing a
+journal would file, return {"entries":[]}.`;
+
+async function extract(body) {
+  const text = String(body.text || '').slice(0, 1500).trim();
+  if (text.length < 4) return { ok: true, entries: [] };
+
+  const out = await askJSON(EXTRACT_SYSTEM, text, 700);
+  const types = ['emotion', 'meal', 'sleep', 'person', 'idea', 'task', 'meeting'];
+  const entries = Array.isArray(out.entries) ? out.entries : [];
+
+  return {
+    ok: true,
+    entries: entries.filter((e) => e && types.includes(e.type)).slice(0, 8),
+  };
+}
+
+/**
  * Sleep Insights note. Deliberately allowed to return nothing — the screen
  * stays clean unless the recent pattern is genuinely worth a sentence.
  */
@@ -249,12 +328,13 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req, audio ? MAX_AUDIO_BODY : MAX_BODY);
       if (req.url === '/api/classify') return json(res, 200, await classify(body));
       if (req.url === '/api/sleep-insight') return json(res, 200, await sleepInsight(body));
+      if (req.url === '/api/extract') return json(res, 200, await extract(body));
       if (audio) return json(res, 200, await transcribe(body));
       return json(res, 404, { ok: false });
     } catch (err) {
       console.error('[ai]', err.message);
       // The UI treats any failure as "nothing to suggest" and stays quiet.
-      return json(res, 200, { ok: false, show: false, text: '' });
+      return json(res, 200, { ok: false, show: false, text: '', entries: [] });
     }
   }
   serveStatic(req, res);

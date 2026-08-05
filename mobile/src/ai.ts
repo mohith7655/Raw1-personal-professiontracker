@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
+import { normaliseExtraction, type SpokenEntry } from './lib/extract';
 import type { Domain, EntryType, Night } from './types';
 
 /**
@@ -15,6 +16,8 @@ const PORT = 5173;
 const TIMEOUT_MS = 3500;
 /** Transcription uploads a file and is worth waiting for; suggestions are not. */
 const VOICE_TIMEOUT_MS = 20000;
+/** Splitting a spoken day is text-only, but the user is still watching it. */
+const EXTRACT_TIMEOUT_MS = 15000;
 
 function apiBase(): string {
   const explicit = process.env.EXPO_PUBLIC_API_URL;
@@ -88,4 +91,18 @@ export async function transcribe(base64: string, mime: string): Promise<string |
   );
   const text = out?.text?.trim();
   return text ? text : null;
+}
+
+/**
+ * Splits one spoken paragraph into the entries it contains.
+ *
+ * Returns an empty list — never a throw — when the proxy is down or the model
+ * found nothing filable. The caller treats that as "hand the words back to the
+ * user", because a transcript the app cannot sort is still a transcript they
+ * said out loud.
+ */
+export async function extractEntries(text: string): Promise<SpokenEntry[]> {
+  if (text.trim().length < 4) return [];
+  const out = await post<{ entries: unknown }>('/api/extract', { text }, EXTRACT_TIMEOUT_MS);
+  return normaliseExtraction(out?.entries);
 }

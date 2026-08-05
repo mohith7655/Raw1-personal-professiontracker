@@ -15,6 +15,7 @@ import { initAuth, useAuth } from './src/auth';
 import { CheckIn } from './src/components/CheckIn';
 import { ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
+import { VoiceEntry } from './src/components/VoiceEntry';
 import { dayKey } from './src/lib/date';
 import type { MetricKey } from './src/lib/metrics';
 import { pendingPrompts, Prompt, shouldAutoOpen, slotOf, slotSeenId } from './src/lib/prompts';
@@ -67,6 +68,10 @@ export default function App() {
   const [hydrated, setHydrated] = React.useState(false);
   const [screen, setScreen] = React.useState<Screen>('dashboard');
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
+  // The capture button opens the microphone, not the keyboard; the typed sheet
+  // is what it falls back to. Mounted only while open so leaving it stops the
+  // recorder through the component's own cleanup.
+  const [speaking, setSpeaking] = React.useState(false);
   // The check-in's queue, frozen for the duration of the check-in; null closed.
   const [checkIn, setCheckIn] = React.useState<Prompt[] | null>(null);
   // Which horizon the calendar, day and metric views are reading.
@@ -88,6 +93,7 @@ export default function App() {
       setHydrated(false);
       setScreen('dashboard');
       setIntent(null);
+      setSpeaking(false);
       setCheckIn(null);
       return;
     }
@@ -184,6 +190,10 @@ export default function App() {
         setIntent(null);
         return true;
       }
+      if (speaking) {
+        setSpeaking(false);
+        return true;
+      }
       if (checkIn) {
         closeCheckIn();
         return true;
@@ -211,17 +221,19 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [checkIn, closeCheckIn, dayOrigin, focus, go, intent, screen]);
+  }, [checkIn, closeCheckIn, dayOrigin, focus, go, intent, screen, speaking]);
 
   // Returning to the app hours later is a new opening: a morning check-in
   // answered at 08:00 should not stop the evening one at 21:00.
   React.useEffect(() => {
     if (!hydrated) return;
     const sub = AppState.addEventListener('change', (next) => {
-      if (next === 'active' && !intent) openCheckIn();
+      // Never over an open capture — a question raised mid-sentence would take
+      // the screen away from a recording that is still running.
+      if (next === 'active' && !intent && !speaking) openCheckIn();
     });
     return () => sub.remove();
-  }, [hydrated, intent, openCheckIn]);
+  }, [hydrated, intent, openCheckIn, speaking]);
 
   // A tapped reminder lands on the question it was about.
   React.useEffect(() => {
@@ -229,6 +241,7 @@ export default function App() {
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       if (!payloadOf(response)) return;
       setIntent(null);
+      setSpeaking(false);
       go('dashboard');
       openCheckIn(true);
     });
@@ -258,7 +271,7 @@ export default function App() {
         <Dashboard
           account={account}
           onOpen={(domain: Domain) => go(domain)}
-          onCapture={() => setIntent({ domain: 'personal' })}
+          onCapture={() => setSpeaking(true)}
           onOpenAccount={() => go('account')}
           onOpenTimeline={() => go('timeline')}
           onCheckIn={() => openCheckIn(true)}
@@ -332,6 +345,18 @@ export default function App() {
         {/* Above the horizons, below the capture sheet: a question can send you
             into Universal Capture, never the other way round. */}
         {checkIn && <CheckIn prompts={checkIn} onClose={closeCheckIn} />}
+
+        {/* Speaking is the way in; typing is where it lands when the words
+            cannot be sorted, so the voice screen sits under the sheet. */}
+        {speaking && (
+          <VoiceEntry
+            onClose={() => setSpeaking(false)}
+            onType={(draft) => {
+              setSpeaking(false);
+              setIntent({ domain: 'personal', draft });
+            }}
+          />
+        )}
 
         <UniversalCapture intent={intent} onClose={() => setIntent(null)} />
         <ToastHost />

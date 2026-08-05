@@ -16,6 +16,23 @@ export function clockNow(d: Date = new Date()): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * The day an offset refers to: 0 is today, -1 yesterday.
+ *
+ * Clamped at today because a spoken note is always a report, never a plan —
+ * "tomorrow I'll sleep better" is not a night the journal can hold.
+ */
+export function dayAt(offset: number): string {
+  return daysAgo(Math.max(0, -Math.trunc(offset || 0)));
+}
+
+/** Epoch for a clock time on a given day — what ideas and tasks are stamped with. */
+export function epochAt(date: string, hhmm: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  const [h, min] = hhmm.split(':').map(Number);
+  return new Date(y, m - 1, d, h, min, 0, 0).getTime();
+}
+
 /** "2026-07-27" -> "27 JUL" */
 export function shortDate(key: string): string {
   const [, m, d] = key.split('-').map(Number);

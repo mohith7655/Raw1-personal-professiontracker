@@ -35,11 +35,55 @@ same machine. Override with `EXPO_PUBLIC_API_URL` if the proxy lives elsewhere.
 
 The proxy is optional. With it stopped the app is fully usable — Smart Tags and
 the sleep note render nothing, and the microphone reports that it could not
-transcribe rather than losing what you had typed.
+transcribe rather than losing what you had typed. Speaking an entry falls back
+to the typed sheet with the transcript already in it.
 
 Expo Go carries both native modules, so the microphone and the local reminders
 work there; only *push* notifications need a development build, and this app
 never sends any.
+
+## Speaking an entry
+
+The capture button opens a microphone, not a keyboard. It starts recording on
+open — pressing **+** is the consent to speak, and a second tap on a mic would
+put a button between you and a sentence you already have ready.
+
+One clip carries the whole day. It is transcribed, split into separate entries,
+and each one is filed under its own type and its own day without another tap:
+
+```
+spoken   : "Hey, today I ate a grain bowl and iced tea for lunch, and I'm
+            feeling pretty exhausted, and I slept about six and a half hours."
+filed    : Lunch    grain bowl and iced tea    13:00
+           Emotion  TIRED                      today
+           Sleep    6.5h                       today
+```
+
+Days are read out of the speech, so `yesterday I only slept five hours with
+maybe an hour of deep sleep, and I skipped dinner` files the night on yesterday
+and the meal on today. Offsets are clamped at today — a spoken note is a report,
+never a plan.
+
+The list of what was filed is shown **afterwards**, as a receipt. Nothing is
+confirmed first, because the promise is that speaking is enough; a wrong entry
+is fixed in the horizon it landed in, the same as a typed one.
+
+Meals with a named sitting get that sitting's clock time rather than the moment
+you spoke, so a day dictated at 21:00 still reads breakfast → lunch → dinner in
+the meal log. People keep the whole encounter as their note — `met Priya at the
+design meetup, she runs the systems team` — since the name is only an index into
+it, and the follow-up nudge arms exactly as it does for a typed person.
+
+Everything the model returns is re-derived on the device before it is written:
+unknown types, missing sleep hours, a 25-hour night, a `99:99` clock and a
+future day are all dropped or clamped there, so a malformed reply costs entries
+rather than the journal. A spoken day is one write and one re-render — the batch
+commits once, not seven times.
+
+Two ways out. **Type it instead** hands the sheet over at any point before the
+clip is sent. And when the words come back but nothing filable is in them —
+offline, or a minute of thinking aloud — the transcript opens the typed sheet
+already holding it, rather than being thrown away.
 
 ## The check-in
 
@@ -118,8 +162,8 @@ Web has no scheduling; the card says so, and the in-app check-in still works.
 
 ## Where the AI is
 
-Three places. The first two are built so that "say nothing" is a valid outcome;
-the third is the one place the app admits to waiting.
+Four places. The first two are built so that "say nothing" is a valid outcome;
+the last two are where the app admits to waiting.
 
 **Smart Tags** (`POST /api/classify`) — while you type in Universal Capture, the
 text is classified into a domain and entry type. The model is prompted to score
@@ -141,11 +185,20 @@ spinner and no placeholder card, because most days there is nothing to say.
 
 **Voice capture** (`POST /api/transcribe`) — the microphone in Universal Capture
 and in every check-in question. Recording is `expo-audio` (60s ceiling, counted
-down on the button); the clip is read to base64 and posted as JSON rather than
-multipart, which is what lets the zero-dependency Node proxy and the Netlify
-function share one payload shape. The transcript is *appended to the draft*, not
-committed — so the chips, Smart Tags and editing all behave as if it were typed.
-This is the one call with a long timeout, because the user is waiting on it.
+down on the button; 120s when the whole day is being spoken at once); the clip
+is read to base64 and posted as JSON rather than multipart, which is what lets
+the zero-dependency Node proxy and the Netlify function share one payload shape.
+Here the transcript is *appended to the draft*, not committed — so the chips,
+Smart Tags and editing all behave as if it were typed. This call has a long
+timeout, because the user is waiting on it.
+
+**Spoken day** (`POST /api/extract`) — the split behind the capture button. One
+transcript in, a list of entries out, each with a type, the speaker's own words
+for that one fact, a day offset, and the numbers a type needs (sleep hours,
+emotion tags, meal sitting, a clock time only when one was actually said). The
+prompt is strict in the same way the classifier is: never merge two facts, never
+pad the list, and `{"entries":[]}` is the right answer for a minute of nothing.
+The server checks only the type; every other field is re-derived on the device.
 
 Verified against the live API:
 
@@ -162,6 +215,36 @@ deep sleep 2.4h → 0.8h over 10 nights        → "Deep sleep has decreased fro
 
 A person named inside a work action stays a task — that disambiguation is in the
 prompt, and the two rows above are the check that it holds.
+
+The splitter, same run:
+
+```
+"this morning I had eggs on toast, met Priya at
+ the design meetup, she runs the systems team,
+ and I need to send the Atlas deck to her
+ before Friday"
+   → meal / breakfast  "eggs on toast"
+     person            "met Priya at the design meetup, she runs the systems team"
+     task              "send the Atlas deck to her before Friday"
+
+"yesterday I only slept five hours with maybe one
+ hour of deep sleep, and I skipped dinner. Today
+ I'm calm but a bit restless"
+   → sleep   5.0h / 1.0h deep, dayOffset −1
+     meal    "skipped dinner", today
+     emotion CALM · RESTLESS, today
+
+"design review at 16:30, and I keep thinking we
+ should drop step two of the signup form entirely"
+   → meeting "Design review" at 16:30
+     idea    "we should drop step two of the signup form entirely"
+
+"um yeah so anyway"                              → no entries
+```
+
+The meetup in row one is *not* filed as a meeting: the event where someone was
+met belongs to that person's entry, and splitting it into two would put a
+phantom appointment in the professional horizon.
 
 Voice, end to end (spoken clip → proxy → classifier):
 
@@ -196,6 +279,8 @@ dashboard's top-right corner.
 - **Horizon Dashboard** — 50/50 vertical split, sage above, slate below,
   56px capture FAB centred exactly on the dividing line. Tapping the top half
   rises upward into Personal; the bottom half descends into Professional.
+- **Speak an entry** — what the FAB opens: recording already running, a countdown
+  from 2:00, one Stop-and-save button, and a receipt of what was filed.
 - **Check-in** — one question per screen in 32px serif, progress squares, and a
   microphone on each. Raised on every open; `Check in · n` reopens it.
 - **Personal Horizon** — sleep bars, an 8-tag emotion grid that saves on tap,
@@ -203,7 +288,8 @@ dashboard's top-right corner.
 - **Professional Horizon** — semi-circle productivity gauge, project bars,
   meetings (swipe a row left to mark attended), tasks, and an editable ideas log.
 - **Universal Capture** — 60%-height bottom sheet, 32px serif input, context
-  tabs, numeric fields when the entry is sleep. Swipe down to dismiss.
+  tabs, numeric fields when the entry is sleep. Swipe down to dismiss. Reached
+  by typing instead of speaking, or by a transcript that could not be split.
 - **Sleep Insights** — a stepped chronogram from lights-out to waking, with deep
   runs outlined in sage, plus a 14-night comparison.
 

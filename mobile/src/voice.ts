@@ -12,6 +12,15 @@ import { Platform } from 'react-native';
 /** Recordings are journal fragments. A minute is already generous. */
 export const MAX_SECONDS = 60;
 
+/**
+ * The ceiling when the whole day is being spoken at once.
+ *
+ * Longer than a fragment because this one clip is meant to carry the meals,
+ * the mood and the night together — but still bounded, because the base64
+ * body has to fit inside a Netlify function's 6MB request.
+ */
+export const MAX_STORY_SECONDS = 120;
+
 export type Clip = { base64: string; mime: string };
 
 /**

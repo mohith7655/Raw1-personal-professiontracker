@@ -122,6 +122,64 @@ Confidence rules — be strict:
 - Below 0.5 for anything vague, fragmentary, or fitting two types equally.
 Never guess to be helpful. A low score is the correct answer for ambiguous text.`;
 
+export const EXTRACT_SYSTEM = `You split ONE spoken journal note into the separate entries it contains.
+
+Return ONLY JSON: {"entries":[ ... ]}
+
+Each entry:
+{"type":"emotion"|"meal"|"sleep"|"person"|"idea"|"task"|"meeting",
+ "text":"the speaker's own words for this one fact",
+ "dayOffset":0,
+ "confidence":0.0-1.0,
+ "total":number,"deep":number,          // sleep only, in hours
+ "tags":["CALM"],                       // emotion only
+ "kind":"breakfast"|"lunch"|"snack"|"dinner",   // meal only, omit if not said
+ "time":"HH:MM"}                        // only if a clock time was actually said
+
+One entry per distinct fact. "I had a grain bowl, I'm exhausted, and I slept about
+six hours" is three entries: meal, emotion, sleep. Never merge two facts into one
+entry, and never split one fact into two.
+
+Type meanings:
+- emotion: a feeling or mood state
+- meal: something eaten or drunk
+- sleep: hours slept, or how the night went
+- person: someone newly met, worth remembering
+- idea: an unassigned work thought or proposal
+- task: a work action with an implied doer
+- meeting: a scheduled work conversation the speaker attends
+
+A named person inside a work action is still a task ("send the deck to Priya"),
+and a scheduled conversation is still a meeting. But the event where someone was
+met is part of that person's entry, not a meeting of its own — "met Priya at the
+design meetup" is one entry, never two.
+
+text: the speaker's wording for that fact alone, trimmed of filler and of the
+leading "I ate" / "I had" / "I'm feeling" — "grain bowl and iced tea", not "I
+ate a grain bowl". Do not invent words they did not say.
+
+For a person, text is the whole encounter, not just the name: who they are and
+where you met them, exactly as said. That sentence is the record; the name is
+only an index into it.
+
+dayOffset: 0 unless the speaker places the fact on an earlier day — "yesterday"
+is -1, "the day before" is -2. Never positive: a note is a report, not a plan.
+Sleep spoken today describes last night and stays at 0.
+
+tags: prefer JOY, CALM, FOCUS, GRATEFUL, ANXIETY, TIRED, RESTLESS, LOW. Add a
+single uppercase word only when none of those fit. Two feelings at once are two
+tags in one entry, not two entries.
+
+sleep: total is hours slept. Include deep only if a figure for deep or good
+sleep was actually said. "About six" is 6, "six and a half" is 6.5.
+
+Confidence rules — be strict:
+- 0.9+ only when the fact and its type are unmistakable.
+- 0.7-0.85 when it is likely but the wording is loose.
+- Below 0.5 for anything vague, fragmentary, or fitting two types equally.
+Never guess to be helpful, and never pad the list. If the note holds nothing a
+journal would file, return {"entries":[]}.`;
+
 export const SLEEP_SYSTEM = `You read a sleep log and decide whether ONE short observation is worth showing.
 
 Return ONLY JSON: {"show":true|false,"text":"..."}
