@@ -58,7 +58,7 @@ export function AuthScreen() {
           <View style={[styles.mark, { backgroundColor: color.professional }]} />
         </View>
         <Text style={[type.label, styles.kicker]}>Two horizons, one record</Text>
-        <Text style={[type.h1, styles.title]}>Dual Horizon</Text>
+        <Text style={[type.h1, styles.title]}>Personal Tracker</Text>
 
         <Rule style={styles.rule} />
 

@@ -1,5 +1,5 @@
 /**
- * Dual Horizon — static host + AI proxy.
+ * Personal Tracker — static host + AI proxy.
  *
  * Zero dependencies (Node 18+). Serves ./public and exposes two narrow AI
  * endpoints. The OpenAI key is read from .env and never leaves this process.
@@ -341,9 +341,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`\n  Dual Horizon  →  http://localhost:${PORT}`);
-  console.log(`  AI model      →  ${MODEL}`);
-  console.log(`  Voice model   →  ${TRANSCRIBE_MODEL}`);
+  console.log(`\n  Personal Tracker  →  http://localhost:${PORT}`);
+  console.log(`  AI model          →  ${MODEL}`);
+  console.log(`  Voice model       →  ${TRANSCRIBE_MODEL}`);
   if (!KEY) console.log('  ⚠ OPENAI_API_KEY not set — AI suggestions will stay hidden.\n');
-  else console.log('  AI key        →  loaded from .env\n');
+  else console.log('  AI key            →  loaded from .env\n');
 });

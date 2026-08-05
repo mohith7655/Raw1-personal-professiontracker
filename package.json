@@ -1,8 +1,8 @@
 {
-  "name": "dual-horizon",
+  "name": "personal-tracker",
   "version": "1.0.0",
   "private": true,
-  "description": "Dual Horizon — a journaling utility that separates personal well-being from professional output.",
+  "description": "Personal Tracker — a journaling utility that separates personal well-being from professional output.",
   "scripts": {
     "build": "npm --prefix mobile ci && npm --prefix mobile run build:web",
     "app": "npm --prefix mobile start",

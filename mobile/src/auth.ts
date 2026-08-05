@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 import { isSupabaseConfigured, supabase } from './supabase';
 
+/** Kept at the pre-rename key: changing it signs every local-mode user out. */
 const LOCAL_FLAG = 'dual-horizon:local-mode';
 
 export type Account = {

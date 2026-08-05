@@ -1,4 +1,4 @@
-# Dual Horizon
+# Personal Tracker
 
 A journaling utility that keeps personal well-being and professional output on
 two separate horizons — so work stress never bleeds into wellness data.
@@ -269,6 +269,11 @@ Supabase Auth, with three ways in:
 Journals are namespaced per account (`dual-horizon:v1:<user-id>`), so signing in
 as someone else swaps the whole data set. Sign-out is under the initial in the
 dashboard's top-right corner.
+
+That prefix, the local-mode flag and the Android notification channel all still
+carry the app's old name on purpose. They are addresses, not labels: renaming
+the storage key would leave every existing journal on disk with nothing reading
+it, and renaming the channel would register a second one beside the first.
 
 > Auth is live; **table sync is not**. Entries still live in AsyncStorage under
 > the signed-in account. The schema in `supabase/schema.sql` is ready for it,

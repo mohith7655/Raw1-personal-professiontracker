@@ -5,7 +5,13 @@ import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { DEFAULT_REMINDERS, type Meal, type MealKind, type Meeting, type Night, type Person, type Project, type Reminders, type State } from './types';
 
-/** Journals are namespaced per account, so switching users swaps the data. */
+/**
+ * Journals are namespaced per account, so switching users swaps the data.
+ *
+ * The prefix predates the app's rename and deliberately keeps the old word:
+ * it is the address every existing journal is already stored under, and
+ * renaming it would leave those entries on disk with nothing reading them.
+ */
 const keyFor = (scope: string) => `dual-horizon:v1:${scope}`;
 
 const EMPTY: State = {

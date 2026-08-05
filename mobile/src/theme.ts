@@ -1,7 +1,7 @@
 import { StyleSheet, TextStyle } from 'react-native';
 
 /**
- * Dual Horizon design tokens.
+ * Personal Tracker design tokens.
  *
  * Larken and Switzer are licensed faces, so Fraunces and Inter stand in at the
  * same optical weights — the hierarchy holds without the paid files.

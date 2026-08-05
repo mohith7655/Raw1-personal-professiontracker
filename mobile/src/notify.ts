@@ -28,6 +28,11 @@ type Payload =
   | { kind: 'check-in'; slot: 'morning' | 'evening' }
   | { kind: 'follow-up'; personId: string };
 
+/**
+ * Kept at the pre-rename id. Android never shows it — the user sees the
+ * channel's `name` below — and a new id would register a second channel
+ * beside the old one, which only an uninstall clears.
+ */
 const CHANNEL = 'dual-horizon-reminders';
 
 // Registered at import time, per the platform contract: a notification can

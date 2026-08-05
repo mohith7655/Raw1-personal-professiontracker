@@ -1,5 +1,5 @@
 -- ════════════════════════════════════════════════════════════════════════
---  Dual Horizon — Supabase schema
+--  Personal Tracker — Supabase schema
 --
 --  Run this in the Supabase SQL Editor (Dashboard → SQL Editor → New query).
 --  Safe to re-run: everything is idempotent.
