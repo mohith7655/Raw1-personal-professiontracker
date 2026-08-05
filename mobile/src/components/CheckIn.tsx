@@ -29,21 +29,33 @@ type Props = {
   onClose: () => void;
 };
 
+/** One question's working answer, held by the page until it is filed. */
+type Draft = { text: string; total: string; deep: string; tags: string[] };
+
+const EMPTY: Draft = { text: '', total: '', deep: '', tags: [] };
+
 /**
  * The check-in — what the app asks when you open it.
  *
- * One question per screen, in the same 32px serif as Universal Capture, with
- * the input the answer actually needs: numbers for sleep, the emotion grid for
- * a mood, two buttons for a follow-up, a line of text for everything else.
+ * Every question on one page, stacked and scrollable, rather than a stack of
+ * sheets to tap through. The check-in asks for four things at most, which fits
+ * a page; paging them one at a time turned four questions into four dismissals
+ * and hid how much was left.
  *
- * Skip is a first-class answer and sits at the same weight as Save. A skip is
- * remembered for the rest of the day, so refusing a question is respected
- * rather than re-asked at the next launch.
+ * Answers are drafted on the page and filed together by Done at the bottom.
+ * A question left blank is a skip, and Done records it as such — refusing a
+ * question is respected for the rest of the day rather than re-asked at the
+ * next launch. Not now, at the top, walks away without recording anything but
+ * the slot itself. Follow-ups are the exception: their three outcomes are
+ * decisions rather than drafts, so they resolve where they are tapped.
  */
 export function CheckIn({ prompts, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const state = useStore();
-  const [index, setIndex] = React.useState(0);
+  const [drafts, setDrafts] = React.useState<Record<string, Draft>>({});
+  // Follow-ups act on tap. Their id lands here and the row collapses to what
+  // was chosen, so the page shows the decision rather than re-offering it.
+  const [resolved, setResolved] = React.useState<Record<string, string>>({});
 
   const enter = React.useRef(new Animated.Value(0)).current;
   React.useEffect(() => {
@@ -55,34 +67,52 @@ export function CheckIn({ prompts, onClose }: Props) {
     }).start();
   }, [enter]);
 
-  // The queue is captured on open. Answering a question changes the state the
-  // queue was derived from, and a list that reshuffled mid-check-in would move
-  // the question out from under the answer being typed.
-  const prompt = prompts[index];
   const slot = slotOf();
+
+  const patch = React.useCallback((id: string, part: Partial<Draft>) => {
+    setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY), ...part } }));
+  }, []);
 
   const finish = React.useCallback(() => {
     Keyboard.dismiss();
     onClose();
   }, [onClose]);
 
-  const advance = React.useCallback(() => {
-    if (index + 1 < prompts.length) setIndex(index + 1);
-    else finish();
-  }, [finish, index, prompts.length]);
+  /**
+   * Files every drafted answer, then closes.
+   *
+   * Each question is marked answered whether or not it was filled in: the page
+   * asked it, and a blank left behind is the same refusal the old per-question
+   * Skip recorded. Follow-ups are skipped here — tapping one already committed
+   * it, and leaving one untouched should let it come due again.
+   */
+  const commit = React.useCallback(() => {
+    for (const prompt of prompts) {
+      if (prompt.personId) continue;
 
-  const skip = React.useCallback(() => {
-    if (prompt) actions.markAnswered(prompt.id);
-    advance();
-  }, [advance, prompt]);
+      const draft = drafts[prompt.id] ?? EMPTY;
 
-  // Should the queue ever shrink under the cursor, close rather than render an
-  // empty sheet the user cannot get out of.
-  React.useEffect(() => {
-    if (index >= prompts.length) finish();
-  }, [finish, index, prompts.length]);
+      if (prompt.type === 'sleep') {
+        const hours = Number(draft.total);
+        if (Number.isFinite(hours) && hours > 0) {
+          actions.logSleep(hours, Math.min(Number(draft.deep) || 0, hours));
+        }
+      } else {
+        const trimmed = draft.text.trim();
+        if (trimmed) fileEntry(prompt, trimmed);
+      }
 
-  if (!prompt) return null;
+      if (draft.tags.length) actions.addEmotions(draft.tags);
+      actions.markAnswered(prompt.id);
+    }
+    finish();
+  }, [drafts, finish, prompts]);
+
+  if (prompts.length === 0) return null;
+
+  const answered = prompts.filter((p) =>
+    p.personId ? resolved[p.id] !== undefined : hasAnswer(p, drafts[p.id] ?? EMPTY),
+  ).length;
 
   return (
     <Animated.View
@@ -98,75 +128,104 @@ export function CheckIn({ prompts, onClose }: Props) {
     >
       <View style={[styles.head, { paddingTop: insets.top + 20 }]}>
         <Text style={[type.label, styles.greeting]}>{SLOT_GREETING[slot]}</Text>
-        <View style={styles.headRight}>
-          <Dots count={prompts.length} active={index} />
-          <Pressable onPress={finish} hitSlop={12} accessibilityLabel="Close check-in">
-            <Text style={styles.dismiss}>Not now</Text>
-          </Pressable>
-        </View>
+        <Pressable onPress={finish} hitSlop={12} accessibilityLabel="Close check-in">
+          <Text style={styles.dismiss}>Not now</Text>
+        </Pressable>
       </View>
 
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.question}>{prompt.question}</Text>
-        {prompt.hint && (
-          <Text style={styles.hint} numberOfLines={3}>
-            {prompt.hint}
-          </Text>
-        )}
-
-        {/* A fresh Answer per question: remounting clears the previous draft. */}
-        <Answer key={prompt.id} prompt={prompt} state={state} onDone={advance} onSkip={skip} />
+        {prompts.map((prompt, i) => (
+          <View key={prompt.id} style={[styles.block, i > 0 && styles.blockRule]}>
+            <Text style={styles.question}>{prompt.question}</Text>
+            {prompt.hint && (
+              <Text style={styles.hint} numberOfLines={3}>
+                {prompt.hint}
+              </Text>
+            )}
+            <Answer
+              prompt={prompt}
+              state={state}
+              draft={drafts[prompt.id] ?? EMPTY}
+              onChange={(part) => patch(prompt.id, part)}
+              resolution={resolved[prompt.id]}
+              onResolve={(label) => setResolved((prev) => ({ ...prev, [prompt.id]: label }))}
+            />
+          </View>
+        ))}
       </ScrollView>
 
       <View style={[styles.foot, { paddingBottom: insets.bottom + 20 }]}>
         <Text style={styles.footNote}>
-          {index + 1} of {prompts.length}
+          {answered} of {prompts.length} answered
         </Text>
+        <Pressable style={styles.primary} onPress={commit}>
+          <Text style={styles.primaryText}>Done</Text>
+        </Pressable>
       </View>
     </Animated.View>
   );
 }
 
-/** The input for one question, plus its own Skip / Save pair. */
+/** Whether a draft holds anything worth filing — drives the footer count. */
+function hasAnswer(prompt: Prompt, draft: Draft): boolean {
+  if (draft.tags.length > 0) return true;
+  if (prompt.type === 'sleep') return Number(draft.total) > 0;
+  return draft.text.trim().length > 0;
+}
+
+/** The input for one question. Everything it collects lives in the page's draft. */
 function Answer({
   prompt,
   state,
-  onDone,
-  onSkip,
+  draft,
+  onChange,
+  resolution,
+  onResolve,
 }: {
   prompt: Prompt;
   state: ReturnType<typeof useStore>;
-  onDone: () => void;
-  onSkip: () => void;
+  draft: Draft;
+  onChange: (part: Partial<Draft>) => void;
+  resolution?: string;
+  onResolve: (label: string) => void;
 }) {
-  const [text, setText] = React.useState('');
-  const [total, setTotal] = React.useState('');
-  const [deep, setDeep] = React.useState('');
-  const [tags, setTags] = React.useState<string[]>([]);
-
-  const speak = (spoken: string) => setText((prev) => joinDraft(prev, spoken));
+  const speak = (spoken: string) => onChange({ text: joinDraft(draft.text, spoken) });
   const toggleTag = (tag: string) =>
-    setTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]));
+    onChange({
+      tags: draft.tags.includes(tag)
+        ? draft.tags.filter((t) => t !== tag)
+        : [...draft.tags, tag],
+    });
 
-  // ── a due follow-up: three plain outcomes, no text required ──
+  // ── a due follow-up: three plain outcomes, committed on tap ──
   if (prompt.type === 'person' && prompt.personId) {
+    if (resolution) {
+      return (
+        <View style={styles.answer}>
+          <Text style={styles.resolved}>{resolution}</Text>
+        </View>
+      );
+    }
+
     const person = state.people.find((p) => p.id === prompt.personId);
-    const close = (followedUp: boolean) => {
+    const close = (followedUp: boolean, label: string) => {
       if (person) {
         void cancelFollowUp(person.reminderId);
         actions.closeFollowUp(person.id, followedUp);
       }
-      onDone();
+      actions.markAnswered(prompt.id);
+      onResolve(label);
     };
 
     return (
       <View style={styles.answer}>
-        <Pressable style={styles.primary} onPress={() => close(true)}>
+        <Pressable style={styles.primary} onPress={() => close(true, 'Followed up')}>
           <Text style={styles.primaryText}>Yes, followed up</Text>
         </Pressable>
         <View style={styles.pairRow}>
@@ -177,12 +236,13 @@ function Answer({
                 void cancelFollowUp(person.reminderId);
                 actions.snoozeFollowUp(person.id);
               }
-              onDone();
+              actions.markAnswered(prompt.id);
+              onResolve('Reminding you later');
             }}
           >
             <Text style={styles.ghostText}>Remind me later</Text>
           </Pressable>
-          <Pressable style={styles.ghost} onPress={() => close(false)}>
+          <Pressable style={styles.ghost} onPress={() => close(false, 'Let go')}>
             <Text style={styles.ghostText}>Let it go</Text>
           </Pressable>
         </View>
@@ -192,30 +252,28 @@ function Answer({
 
   // ── sleep: two numbers, the same fields the capture sheet uses ──
   if (prompt.type === 'sleep') {
-    const hours = Number(total);
-    const canSave = Number.isFinite(hours) && hours > 0;
     return (
       <View style={styles.answer}>
         <View style={styles.numRow}>
-          <NumField label="Hours" value={total} onChange={setTotal} placeholder="7.5" />
+          <NumField
+            label="Hours"
+            value={draft.total}
+            onChange={(total) => onChange({ total })}
+            placeholder="7.5"
+          />
           <View style={styles.numDivider} />
-          <NumField label="Deep" value={deep} onChange={setDeep} placeholder="2.0" />
+          <NumField
+            label="Deep"
+            value={draft.deep}
+            onChange={(deep) => onChange({ deep })}
+            placeholder="2.0"
+          />
         </View>
         {prompt.withEmotion && (
           <Aside label="And how rested?">
-            <EmotionGrid tags={tags} onToggle={toggleTag} />
+            <EmotionGrid tags={draft.tags} onToggle={toggleTag} />
           </Aside>
         )}
-        <Actions
-          canSave={canSave}
-          onSkip={onSkip}
-          onSave={() => {
-            actions.logSleep(hours, Math.min(Number(deep) || 0, hours));
-            actions.addEmotions(tags);
-            actions.markAnswered(prompt.id);
-            onDone();
-          }}
-        />
       </View>
     );
   }
@@ -224,16 +282,7 @@ function Answer({
   if (prompt.type === 'emotion') {
     return (
       <View style={styles.answer}>
-        <EmotionGrid tags={tags} onToggle={toggleTag} />
-        <Actions
-          canSave={tags.length > 0}
-          onSkip={onSkip}
-          onSave={() => {
-            actions.addEmotions(tags);
-            actions.markAnswered(prompt.id);
-            onDone();
-          }}
-        />
+        <EmotionGrid tags={draft.tags} onToggle={toggleTag} />
       </View>
     );
   }
@@ -241,19 +290,15 @@ function Answer({
   // ── everything else: one line, spoken or typed ──
   //
   // A meal question carries the grid too: what you ate and how you felt eating
-  // it are one moment, and splitting them into two screens gets the second one
-  // skipped. Either half alone is still a saveable answer.
-  const trimmed = text.trim();
-  const canSave = trimmed.length > 0 || (prompt.withEmotion === true && tags.length > 0);
+  // it are one moment. Either half alone is still a saveable answer.
   return (
     <View style={styles.answer}>
       <TextInput
-        value={text}
-        onChangeText={setText}
+        value={draft.text}
+        onChangeText={(text) => onChange({ text })}
         placeholder="…"
         placeholderTextColor={color.muted}
         multiline
-        autoFocus
         style={styles.input}
       />
       <View style={styles.micRow}>
@@ -261,19 +306,9 @@ function Answer({
       </View>
       {prompt.withEmotion && (
         <Aside label="And how did it sit?">
-          <EmotionGrid tags={tags} onToggle={toggleTag} />
+          <EmotionGrid tags={draft.tags} onToggle={toggleTag} />
         </Aside>
       )}
-      <Actions
-        canSave={canSave}
-        onSkip={onSkip}
-        onSave={() => {
-          if (trimmed) fileEntry(prompt, trimmed);
-          actions.addEmotions(tags);
-          actions.markAnswered(prompt.id);
-          onDone();
-        }}
-      />
     </View>
   );
 }
@@ -331,31 +366,6 @@ function Aside({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function Actions({
-  canSave,
-  onSave,
-  onSkip,
-}: {
-  canSave: boolean;
-  onSave: () => void;
-  onSkip: () => void;
-}) {
-  return (
-    <View style={styles.pairRow}>
-      <Pressable style={styles.ghost} onPress={onSkip}>
-        <Text style={styles.ghostText}>Skip</Text>
-      </Pressable>
-      <Pressable
-        style={[styles.primary, styles.primaryHalf, !canSave && styles.primaryOff]}
-        disabled={!canSave}
-        onPress={onSave}
-      >
-        <Text style={styles.primaryText}>Save</Text>
-      </Pressable>
-    </View>
-  );
-}
-
 function NumField({
   label,
   value,
@@ -382,17 +392,6 @@ function NumField({
   );
 }
 
-/** Progress as filled squares — sharp corners, like everything else. */
-function Dots({ count, active }: { count: number; active: number }) {
-  return (
-    <View style={styles.dots}>
-      {Array.from({ length: count }, (_, i) => (
-        <View key={i} style={[styles.dot, i <= active && styles.dotOn]} />
-      ))}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   root: {
     position: 'absolute',
@@ -414,30 +413,33 @@ const styles = StyleSheet.create({
     borderBottomColor: color.muted,
   },
   greeting: { fontSize: 10, color: 'rgba(26,29,32,0.45)' },
-  headRight: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   dismiss: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.45)' },
-  dots: { flexDirection: 'row', gap: 4 },
-  dot: { width: 6, height: 6, borderWidth: 1, borderColor: color.muted },
-  dotOn: { backgroundColor: color.primary, borderColor: color.primary },
 
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 40 },
-  question: { ...type.h2, fontSize: 32, lineHeight: 38 },
-  hint: { ...type.body, fontSize: 14, lineHeight: 21, color: 'rgba(26,29,32,0.55)', marginTop: 12 },
+  content: { paddingHorizontal: 16, paddingBottom: 24 },
 
-  answer: { marginTop: 32 },
+  // One question and its answer. The rule sits on top of every block but the
+  // first, so the page reads as a list rather than a run of boxes.
+  block: { paddingTop: 32, paddingBottom: 8 },
+  blockRule: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+
+  question: { ...type.h2, fontSize: 24, lineHeight: 30 },
+  hint: { ...type.body, fontSize: 14, lineHeight: 21, color: 'rgba(26,29,32,0.55)', marginTop: 10 },
+
+  answer: { marginTop: 20 },
+  resolved: { ...type.label, fontSize: 11, color: 'rgba(26,29,32,0.45)' },
   input: {
     fontFamily: 'Larken',
-    fontSize: 24,
-    lineHeight: 32,
+    fontSize: 20,
+    lineHeight: 28,
     color: color.textDark,
     padding: 0,
-    minHeight: 64,
+    minHeight: 32,
     textAlignVertical: 'top',
   },
-  micRow: { flexDirection: 'row', marginTop: 20 },
+  micRow: { flexDirection: 'row', marginTop: 16 },
 
-  aside: { marginTop: 28 },
+  aside: { marginTop: 24 },
   asideLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)', marginBottom: 12 },
 
   numRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.muted },
@@ -457,15 +459,13 @@ const styles = StyleSheet.create({
   tagText: { ...type.label, color: 'rgba(26,29,32,0.6)' },
   tagTextOn: { color: color.textLight },
 
-  pairRow: { flexDirection: 'row', gap: 10, marginTop: 28 },
+  pairRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
   primary: {
     backgroundColor: color.primary,
     borderRadius: radius.sm,
     paddingVertical: 16,
     alignItems: 'center',
   },
-  primaryHalf: { flex: 1 },
-  primaryOff: { backgroundColor: color.muted },
   primaryText: { ...type.button, color: color.textLight },
   ghost: {
     flex: 1,
@@ -480,6 +480,7 @@ const styles = StyleSheet.create({
   foot: {
     paddingHorizontal: 16,
     paddingTop: 12,
+    gap: 12,
     borderTopWidth: hairline.borderWidth,
     borderTopColor: color.muted,
   },

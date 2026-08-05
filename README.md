@@ -113,20 +113,28 @@ below is asked once, and stops once it has an answer.
 | 19:00–21:59 | Dinner? · How did today land? |
 | 22:00–03:59 | Dinner? · How did today land? · Anything to carry into tomorrow? |
 
+All of it arrives on **one page**, stacked and scrollable, rather than a run of
+sheets to tap through. Four questions fit a page, and paging them one at a time
+turned four questions into four dismissals while hiding how much was left.
+
 Each question gets the input its answer needs: two numeric fields for sleep, the
 eight-tag grid for a mood, a line of text otherwise — and a microphone in every
 case. The four meal questions and the sleep question carry the emotion grid
 under their own input, because what you ate and how it sat are one moment, and
-splitting them into two screens gets the second one skipped. Sleep asks it as
-*And how rested?* — which is where `TIRED` comes from. Either half alone still
-saves.
+separating them gets the second one skipped. Sleep asks it as *And how rested?*
+— which is where `TIRED` comes from. Either half alone still saves.
 
-**Skip** carries the same weight as **Save** and is remembered for the rest of
-the day. The check-in raises itself on every launch, and on returning to the
-foreground once per slot per day — a marker written on every exit, including the
-back button. A due follow-up overrides even that. `Check in · n` in the
-dashboard's top-left is the way back in at any time. Nothing here needs the
-network.
+**Done** at the foot files every answer at once. A question left blank is a
+skip, and Done records it as one, so it is not re-asked for the rest of the day.
+**Not now** at the top walks away without recording anything but the fact that
+the app asked. Follow-ups are the exception to both: their three outcomes are
+decisions rather than drafts, so they commit where they are tapped and the row
+collapses to what was chosen.
+
+The check-in raises itself on every launch, and on returning to the foreground
+once per slot per day — a marker written on every exit, including the back
+button. A due follow-up overrides even that. `Check in · n` in the dashboard's
+top-left is the way back in at any time. Nothing here needs the network.
 
 ## People, and being reminded of them
 
@@ -286,8 +294,9 @@ it, and renaming the channel would register a second one beside the first.
   rises upward into Personal; the bottom half descends into Professional.
 - **Speak an entry** — what the FAB opens: recording already running, a countdown
   from 2:00, one Stop-and-save button, and a receipt of what was filed.
-- **Check-in** — one question per screen in 32px serif, progress squares, and a
-  microphone on each. Raised on every open; `Check in · n` reopens it.
+- **Check-in** — every question on one scrollable page, 24px serif, hairline-
+  ruled between them, a microphone on each, and one Done at the foot. Raised on
+  every open; `Check in · n` reopens it.
 - **Personal Horizon** — sleep bars, an 8-tag emotion grid that saves on tap,
   a people list with its follow-up state, meal log.
 - **Professional Horizon** — semi-circle productivity gauge, project bars,

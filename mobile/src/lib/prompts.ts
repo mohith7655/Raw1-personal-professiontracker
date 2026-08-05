@@ -30,7 +30,7 @@ export type Prompt = {
   personId?: string;
   /** Set on a meal question: which sitting it is about. */
   mealKind?: MealKind;
-  /** The answer screen carries the emotion grid under its own input. */
+  /** The answer carries the emotion grid under its own input. */
   withEmotion?: boolean;
 };
 
