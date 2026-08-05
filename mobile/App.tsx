@@ -109,19 +109,24 @@ export default function App() {
   /**
    * Raises the check-in. `force` is the manual way in — it asks whatever is
    * still open even if this slot has already been seen today.
+   *
+   * The open queue is read inside the updater rather than from the closure, so
+   * this callback keeps one identity for the life of the app. It is a
+   * dependency of the launch effect below, and an identity that changed on
+   * close would re-arm that effect's timer — reopening, forced, the check-in
+   * that had just been dismissed, on a loop.
    */
-  const openCheckIn = React.useCallback(
-    (force = false) => {
+  const openCheckIn = React.useCallback((force = false) => {
+    setCheckIn((current) => {
       // Already asking. Handing the sheet a fresh queue mid-check-in would move
       // the question out from under the answer being typed.
-      if (checkIn) return;
+      if (current) return current;
       const state = getState();
-      if (!force && !shouldAutoOpen(state)) return;
+      if (!force && !shouldAutoOpen(state)) return null;
       const queue = pendingPrompts(state);
-      if (queue.length) setCheckIn(queue);
-    },
-    [checkIn],
-  );
+      return queue.length ? queue : null;
+    });
+  }, []);
 
   const closeCheckIn = React.useCallback(() => {
     // A due follow-up outranks the once-a-slot marker, so leaving one
