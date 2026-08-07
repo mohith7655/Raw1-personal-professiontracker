@@ -46,8 +46,9 @@ const EMPTY: Draft = { text: '', total: '', deep: '', tags: [] };
  * A question left blank is a skip, and Done records it as such — refusing a
  * question is respected for the rest of the day rather than re-asked at the
  * next launch. Not now, at the top, walks away without recording anything but
- * the slot itself. Follow-ups are the exception: their three outcomes are
- * decisions rather than drafts, so they resolve where they are tapped.
+ * the slot itself, which is enough to end the asking until the next part of the
+ * day. Follow-ups are the exception: their three outcomes are decisions rather
+ * than drafts, so they resolve where they are tapped.
  */
 export function CheckIn({ prompts, onClose }: Props) {
   const insets = useSafeAreaInsets();

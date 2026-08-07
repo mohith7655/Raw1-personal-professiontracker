@@ -5,15 +5,20 @@ import { agoLabel, dayKey } from './date';
 /**
  * Time-of-day check-in.
  *
- * The app asks rather than waits, and what it asks comes from two places:
+ * The app asks rather than waits, and what it asks comes from three places:
  *
- * - **Every open**, without exception, the two questions in `ALWAYS`.
+ * - **Due follow-ups**, capped — see `MAX_FOLLOW_UP_PROMPTS`.
  * - **This slot's** questions, from `CANDIDATES`, for whatever today is still
  *   missing — a question you already answered is noise.
+ * - **Every check-in ends with** the two questions in `ALWAYS`.
  *
  * Slot questions are derived from state, so answering one removes it, and a
  * skip is recorded per day (`state.answered`) rather than re-asked at the next
  * launch. The always-asked pair is deliberately exempt from both.
+ *
+ * The whole check-in is raised at most once per slot: every question here is
+ * one the app can ask again in a few hours, so a dismissal costs nothing and
+ * being asked twice in one sitting costs the feature its welcome.
  */
 
 export type Slot = 'morning' | 'midday' | 'afternoon' | 'evening' | 'night';
@@ -35,13 +40,29 @@ export type Prompt = {
 };
 
 /**
- * How many of the time-of-day questions one check-in may ask.
+ * How many questions one check-in may ask before `ALWAYS` — a budget a due
+ * follow-up draws from first.
  *
  * Two, not three, because `ALWAYS` adds two more on top of every check-in and
  * four questions is already the ceiling of what gets answered rather than
- * dismissed.
+ * dismissed. Nothing is dropped by the cap, only deferred: what does not fit
+ * is still missing at the next check-in, which is where it gets asked.
  */
 export const MAX_SLOT_PROMPTS = 2;
+
+/**
+ * How many due follow-ups one check-in may carry.
+ *
+ * One, because follow-ups accumulate while the app is closed — a few days away
+ * and every name filed that week comes due at once, which is the one way this
+ * check-in turns into a form. The oldest is asked and the rest keep waiting:
+ * they stay due, so the next slot takes the next one, and a backlog drains a
+ * question at a time instead of arriving as a page nobody reads.
+ *
+ * It spends from the same budget as the slot asks below, so a check-in carrying
+ * a follow-up asks one fewer question about today rather than one more overall.
+ */
+export const MAX_FOLLOW_UP_PROMPTS = 1;
 
 const SLOT_BOUNDS: [Slot, number, number][] = [
   ['morning', 4, 11],
@@ -194,8 +215,9 @@ const CANDIDATES: Candidate[] = [
  * The questions worth asking right now.
  *
  * Due follow-ups lead: they are the only prompt tied to a moment that has
- * already passed, and they expire in usefulness. This slot's asks come next,
- * capped. `ALWAYS` closes every check-in, unfiltered — so the queue is never
+ * already passed, and they expire in usefulness. This slot's asks come next.
+ * Both are capped, so a long absence lengthens the backlog rather than the
+ * page. `ALWAYS` closes every check-in, unfiltered — so the queue is never
  * empty, and a day already filled in still gets asked those two.
  */
 export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
@@ -204,6 +226,8 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
   const skipped = new Set(answeredToday(state));
 
   const followUps: Prompt[] = dueFollowUps(state, now.getTime())
+    .filter((person) => !skipped.has(`follow-up:${person.id}`))
+    .slice(0, MAX_FOLLOW_UP_PROMPTS)
     .map((person) => ({
       id: `follow-up:${person.id}`,
       question: `Did you follow up with ${person.name}?`,
@@ -211,31 +235,35 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       domain: 'personal' as Domain,
       type: 'person' as EntryType,
       personId: person.id,
-    }))
-    .filter((p) => !skipped.has(p.id));
+    }));
 
   const asks: Prompt[] = CANDIDATES.filter(
     (c) => c.slots.includes(slot) && c.missing(state, date),
   )
     .map(({ slots: _slots, missing: _missing, ...prompt }) => prompt)
     .filter((p) => !skipped.has(p.id))
-    .slice(0, MAX_SLOT_PROMPTS);
+    // Math.max, because a negative end index would slice from the tail — the
+    // one way this budget could hand back more questions than it allows.
+    .slice(0, Math.max(0, MAX_SLOT_PROMPTS - followUps.length));
 
   return [...followUps, ...asks, ...ALWAYS];
 }
 
 /**
- * Whether *returning* to the app should raise the check-in unprompted.
+ * Whether opening the app should raise the check-in unprompted.
  *
- * Launching the app always raises it — that is what "asked on every open"
- * means, and App.tsx forces it. This governs the softer case: coming back from
- * the background, where once per slot per day is the rule and a marker written
- * on close is what enforces it. Follow-ups override even that, since a nudge
- * that has come due should not wait for the next slot.
+ * Once per slot per day, whether the app was launched cold or came back from
+ * the background, and a marker written on close is what enforces it. Nothing
+ * overrides it — not even a follow-up that has just come due, which has its own
+ * notification to carry the urgency and this slot's successor to be asked in.
+ * The dashboard's check-in button is the way back in before then.
+ *
+ * That marker is written whether the check-in was answered or dismissed: "Not
+ * now" is an answer about the moment, and re-asking a minute later — because
+ * the app was reopened, or something came due — is how a check-in becomes a
+ * thing to get past rather than a thing to use.
  */
 export function shouldAutoOpen(state: State, now: Date = new Date()): boolean {
-  const prompts = pendingPrompts(state, now);
-  if (prompts.length === 0) return false;
-  if (prompts.some((p) => p.personId)) return true;
+  if (pendingPrompts(state, now).length === 0) return false;
   return !answeredToday(state).includes(slotSeenId(slotOf(now)));
 }

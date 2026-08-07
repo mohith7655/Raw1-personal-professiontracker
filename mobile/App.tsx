@@ -107,14 +107,15 @@ export default function App() {
   }, [account?.id]);
 
   /**
-   * Raises the check-in. `force` is the manual way in — it asks whatever is
-   * still open even if this slot has already been seen today.
+   * Raises the check-in. `force` is for the two ways in that are a request
+   * rather than a guess — the dashboard's own button and a tapped reminder —
+   * and asks whatever is still open even if this slot has been seen today.
    *
    * The open queue is read inside the updater rather than from the closure, so
    * this callback keeps one identity for the life of the app. It is a
    * dependency of the launch effect below, and an identity that changed on
-   * close would re-arm that effect's timer — reopening, forced, the check-in
-   * that had just been dismissed, on a loop.
+   * close would re-arm that effect's timer, reopening the check-in that had
+   * just been dismissed, on a loop.
    */
   const openCheckIn = React.useCallback((force = false) => {
     setCheckIn((current) => {
@@ -129,22 +130,23 @@ export default function App() {
   }, []);
 
   const closeCheckIn = React.useCallback(() => {
-    // A due follow-up outranks the once-a-slot marker, so leaving one
-    // unanswered would raise the check-in again on the very next foreground.
-    // Dismissing it counts for today; tomorrow it is still open, and asks again.
+    // The marker that makes this the last check-in of the slot, plus every
+    // follow-up that was on the page: a name already asked about and walked
+    // past is done for today, so the later slots ask about the ones still
+    // queued behind it instead. Tomorrow it is still open, and asks again.
     const dismissed = (checkIn ?? []).filter((p) => p.personId).map((p) => p.id);
     actions.markAnswered(slotSeenId(slotOf()), ...dismissed);
     setCheckIn(null);
   }, [checkIn]);
 
-  // On open: the whole point of the feature, and forced — launching the app is
-  // the one moment the check-in is guaranteed to run, slot marker or not, so
-  // "did you meet someone?" and "any idea?" are asked every single time. Held
-  // back a beat so the dashboard is what the app resolves to, with the
-  // questions arriving over it.
+  // On open: the whole point of the feature — but on the same once-a-slot terms
+  // as returning from the background, not forced past them. A launch minutes
+  // after a dismissal is the same slot of the same day, and the app already has
+  // its answer for now. Held back a beat so the dashboard is what the app
+  // resolves to, with the questions arriving over it.
   React.useEffect(() => {
     if (!hydrated) return;
-    const timer = setTimeout(() => openCheckIn(true), 450);
+    const timer = setTimeout(() => openCheckIn(), 450);
     return () => clearTimeout(timer);
   }, [hydrated, openCheckIn]);
 
