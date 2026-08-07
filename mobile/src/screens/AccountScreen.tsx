@@ -6,6 +6,7 @@ import { Card, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { toast } from '../components/Toast';
 import { minutesOfDay } from '../lib/date';
+import { silencingIds } from '../lib/prompts';
 import { disableAll, ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '../notify';
 import { actions, getState, openFollowUps, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
@@ -44,6 +45,9 @@ export function AccountScreen({ account, onBack }: Props) {
           )}
         </Card>
 
+        <SectionLabel style={styles.gap}>Check-in</SectionLabel>
+        <CheckInCard />
+
         <SectionLabel style={styles.gap}>Reminders</SectionLabel>
         <RemindersCard />
 
@@ -71,6 +75,43 @@ export function AccountScreen({ account, onBack }: Props) {
         </Pressable>
       </ScrollView>
     </View>
+  );
+}
+
+/**
+ * The switch behind the check-in's "Stop asking me these" button.
+ *
+ * Off is a real off — the app never raises the questions itself again — so this
+ * is the one place that undoes it, and turning it back on also clears today's
+ * dismissal. Without that, a switch flipped to on would sit there doing nothing
+ * visible until tomorrow, which reads as a switch that does not work.
+ */
+function CheckInCard() {
+  const { autoCheckIn } = useStore();
+
+  const toggle = (next: boolean) => {
+    actions.setAutoCheckIn(next);
+    if (next) actions.clearAnswered(...silencingIds());
+  };
+
+  return (
+    <Card style={styles.card}>
+      <View style={styles.switchRow}>
+        <View style={styles.switchText}>
+          <Text style={type.body}>Ask when I open the app</Text>
+          <Text style={styles.note}>
+            Four questions at most, once per part of the day, and never again the same day once
+            you dismiss one. Off, the check-in only opens when you tap it on the dashboard.
+          </Text>
+        </View>
+        <Switch
+          value={autoCheckIn}
+          onValueChange={toggle}
+          trackColor={{ true: color.personal, false: color.muted }}
+          thumbColor={color.surface}
+        />
+      </View>
+    </Card>
   );
 }
 

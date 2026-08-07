@@ -13,12 +13,19 @@ import { Animated, AppState, BackHandler, Easing, StyleSheet, View } from 'react
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initAuth, useAuth } from './src/auth';
 import { CheckIn } from './src/components/CheckIn';
-import { ToastHost } from './src/components/Toast';
+import { toast, ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
 import { dayKey } from './src/lib/date';
 import type { MetricKey } from './src/lib/metrics';
-import { pendingPrompts, Prompt, shouldAutoOpen, slotOf, slotSeenId } from './src/lib/prompts';
+import {
+  DISMISSED_ID,
+  pendingPrompts,
+  Prompt,
+  shouldAutoOpen,
+  slotOf,
+  slotSeenId,
+} from './src/lib/prompts';
 import { payloadOf, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
@@ -129,15 +136,34 @@ export default function App() {
     });
   }, []);
 
-  const closeCheckIn = React.useCallback(() => {
-    // The marker that makes this the last check-in of the slot, plus every
-    // follow-up that was on the page: a name already asked about and walked
-    // past is done for today, so the later slots ask about the ones still
-    // queued behind it instead. Tomorrow it is still open, and asks again.
-    const dismissed = (checkIn ?? []).filter((p) => p.personId).map((p) => p.id);
-    actions.markAnswered(slotSeenId(slotOf()), ...dismissed);
+  /**
+   * Closes the check-in and records how far the refusal reaches.
+   *
+   * Always: the marker that makes this the last check-in of the slot, plus
+   * every follow-up that was on the page — a name already asked about and
+   * walked past is done for today, so the later slots ask about the ones still
+   * queued behind it instead. Tomorrow it is still open, and asks again.
+   *
+   * `'today'` adds the dismissal marker, which is Not now's whole point: the
+   * app was told no, and no more check-ins open by themselves until tomorrow.
+   */
+  const closeCheckIn = React.useCallback(
+    (reach: 'slot' | 'today') => {
+      const followUps = (checkIn ?? []).filter((p) => p.personId).map((p) => p.id);
+      const dismissal = reach === 'today' ? [DISMISSED_ID] : [];
+      actions.markAnswered(slotSeenId(slotOf()), ...followUps, ...dismissal);
+      setCheckIn(null);
+    },
+    [checkIn],
+  );
+
+  // The whole feature, off. Nothing is deleted and nothing is lost: the
+  // questions are still on the dashboard button, which is what the toast says.
+  const stopAsking = React.useCallback(() => {
+    actions.setAutoCheckIn(false);
     setCheckIn(null);
-  }, [checkIn]);
+    toast('Check-ins off. Turn them back on in Account.');
+  }, []);
 
   // On open: the whole point of the feature — but on the same once-a-slot terms
   // as returning from the background, not forced past them. A launch minutes
@@ -202,7 +228,8 @@ export default function App() {
         return true;
       }
       if (checkIn) {
-        closeCheckIn();
+        // Backing out of a question is refusing it, same as Not now.
+        closeCheckIn('today');
         return true;
       }
       if (screen === 'day') {
@@ -351,7 +378,14 @@ export default function App() {
 
         {/* Above the horizons, below the capture sheet: a question can send you
             into Universal Capture, never the other way round. */}
-        {checkIn && <CheckIn prompts={checkIn} onClose={closeCheckIn} />}
+        {checkIn && (
+          <CheckIn
+            prompts={checkIn}
+            onDone={() => closeCheckIn('slot')}
+            onDismiss={() => closeCheckIn('today')}
+            onStopAsking={stopAsking}
+          />
+        )}
 
         {/* Speaking is the way in; typing is where it lands when the words
             cannot be sorted, so the voice screen sits under the sheet. */}

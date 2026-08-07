@@ -21,12 +21,12 @@ import { MicButton } from './MicButton';
 
 type Props = {
   prompts: Prompt[];
-  /**
-   * Every exit runs through here, including the hardware back button, and the
-   * host marks the slot seen — the app asked, which is the once-a-slot
-   * contract whether or not every question got an answer.
-   */
-  onClose: () => void;
+  /** Done: the answers are filed, and this slot's check-in has run. */
+  onDone: () => void;
+  /** Not now, and the hardware back button: nothing more today. */
+  onDismiss: () => void;
+  /** Stop asking: no check-in opens on its own again until Account says so. */
+  onStopAsking: () => void;
 };
 
 /** One question's working answer, held by the page until it is filed. */
@@ -43,14 +43,17 @@ const EMPTY: Draft = { text: '', total: '', deep: '', tags: [] };
  * and hid how much was left.
  *
  * Answers are drafted on the page and filed together by Done at the bottom.
- * A question left blank is a skip, and Done records it as such — refusing a
- * question is respected for the rest of the day rather than re-asked at the
- * next launch. Not now, at the top, walks away without recording anything but
- * the slot itself, which is enough to end the asking until the next part of the
- * day. Follow-ups are the exception: their three outcomes are decisions rather
- * than drafts, so they resolve where they are tapped.
+ * There are three ways out, and they differ in how long they last. Done files
+ * the answers and counts a blank as a skip — refusing a question is respected
+ * for the rest of the day rather than re-asked at the next launch. Not now
+ * walks away and takes the rest of the day with it. Stop asking turns the
+ * automatic check-in off entirely, for the user who does not want to be asked
+ * at all; the dashboard button still opens it, so nothing is lost by tapping.
+ *
+ * Follow-ups are the exception to the drafting: their three outcomes are
+ * decisions rather than drafts, so they resolve where they are tapped.
  */
-export function CheckIn({ prompts, onClose }: Props) {
+export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
   const insets = useSafeAreaInsets();
   const state = useStore();
   const [drafts, setDrafts] = React.useState<Record<string, Draft>>({});
@@ -74,10 +77,12 @@ export function CheckIn({ prompts, onClose }: Props) {
     setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY), ...part } }));
   }, []);
 
-  const finish = React.useCallback(() => {
+  // Leaving by any door drops the keyboard first, so the page is not animating
+  // out from under a raised keyboard.
+  const leave = React.useCallback((exit: () => void) => {
     Keyboard.dismiss();
-    onClose();
-  }, [onClose]);
+    exit();
+  }, []);
 
   /**
    * Files every drafted answer, then closes.
@@ -106,8 +111,8 @@ export function CheckIn({ prompts, onClose }: Props) {
       if (draft.tags.length) actions.addEmotions(draft.tags);
       actions.markAnswered(prompt.id);
     }
-    finish();
-  }, [drafts, finish, prompts]);
+    leave(onDone);
+  }, [drafts, leave, onDone, prompts]);
 
   if (prompts.length === 0) return null;
 
@@ -129,7 +134,13 @@ export function CheckIn({ prompts, onClose }: Props) {
     >
       <View style={[styles.head, { paddingTop: insets.top + 20 }]}>
         <Text style={[type.label, styles.greeting]}>{SLOT_GREETING[slot]}</Text>
-        <Pressable onPress={finish} hitSlop={12} accessibilityLabel="Close check-in">
+        <Pressable
+          onPress={() => leave(onDismiss)}
+          hitSlop={12}
+          accessibilityRole="button"
+          accessibilityLabel="Not now"
+          accessibilityHint="Closes the check-in and stops it opening again today"
+        >
           <Text style={styles.dismiss}>Not now</Text>
         </Pressable>
       </View>
@@ -167,6 +178,18 @@ export function CheckIn({ prompts, onClose }: Props) {
         </Text>
         <Pressable style={styles.primary} onPress={commit}>
           <Text style={styles.primaryText}>Done</Text>
+        </Pressable>
+        {/* The way out for someone who does not want a check-in at all, rather
+            than not this one. Plainly labelled and plainly reversible — the
+            toast on the way out says where it lives now. */}
+        <Pressable
+          style={styles.stop}
+          onPress={() => leave(onStopAsking)}
+          accessibilityRole="button"
+          accessibilityLabel="Stop asking me these questions"
+          accessibilityHint="Turns off the automatic check-in. You can turn it back on in Account"
+        >
+          <Text style={styles.stopText}>Stop asking me these</Text>
         </Pressable>
       </View>
     </Animated.View>
@@ -468,6 +491,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   primaryText: { ...type.button, color: color.textLight },
+  // `ghost` is half of the follow-up's two-up row, hence the flex; the footer's
+  // way out is full width in a column, where that flex would fight the layout.
   ghost: {
     flex: 1,
     borderWidth: hairline.borderWidth,
@@ -477,6 +502,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   ghostText: { ...type.button, color: color.textDark },
+
+  stop: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.muted,
+    borderRadius: radius.sm,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  // Quieter than Done: a way out that is easy to find and hard to hit by
+  // accident, which is the whole difference between the two.
+  stopText: { ...type.button, color: 'rgba(26,29,32,0.55)' },
 
   foot: {
     paddingHorizontal: 16,

@@ -24,6 +24,7 @@ const EMPTY: State = {
   meetings: [],
   projects: [],
   reminders: DEFAULT_REMINDERS,
+  autoCheckIn: true,
   answered: {},
 };
 
@@ -131,6 +132,7 @@ function seed(): State {
     meetings,
     projects,
     reminders: DEFAULT_REMINDERS,
+    autoCheckIn: true,
     answered: {},
   };
 }
@@ -441,6 +443,29 @@ export const actions = {
       .sort((a, b) => b[0].localeCompare(a[0]));
 
     commit({ ...state, answered: Object.fromEntries(recent) });
+  },
+
+  /**
+   * Undoes `markAnswered` for today. Turning the check-in back on runs through
+   * here: the markers that were keeping it down are what "off" left behind, and
+   * a switch flipped to on that visibly does nothing until tomorrow reads as a
+   * broken switch.
+   */
+  clearAnswered(...promptIds: string[]) {
+    const today = dayKey();
+    const seen = state.answered[today];
+    if (!seen) return;
+
+    const drop = new Set(promptIds);
+    commit({
+      ...state,
+      answered: { ...state.answered, [today]: seen.filter((seenId) => !drop.has(seenId)) },
+    });
+  },
+
+  /** Whether opening the app may raise the check-in unprompted. */
+  setAutoCheckIn(on: boolean) {
+    commit({ ...state, autoCheckIn: on });
   },
 };
 

@@ -89,6 +89,24 @@ export const SLOT_GREETING: Record<Slot, string> = {
 /** Marker recorded once a slot's check-in has been shown and closed. */
 export const slotSeenId = (slot: Slot) => `slot:${slot}`;
 
+/**
+ * Marker for "Not now" — a check-in raised and walked away from.
+ *
+ * Distinct from the slot marker, and stronger: closing a check-in you answered
+ * means "ask me again this evening", while dismissing one means "not today".
+ * Reading a dismissal as anything less is what makes an app feel like it is
+ * arguing with you.
+ */
+export const DISMISSED_ID = 'check-in:dismissed';
+
+const SLOTS: Slot[] = ['morning', 'midday', 'afternoon', 'evening', 'night'];
+
+/**
+ * Every marker that keeps the check-in down today — what turning it back on
+ * has to clear to mean anything before tomorrow.
+ */
+export const silencingIds = (): string[] => [DISMISSED_ID, ...SLOTS.map(slotSeenId)];
+
 // ── asked every time ────────────────────────────────────────────────────
 
 /**
@@ -252,18 +270,22 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
 /**
  * Whether opening the app should raise the check-in unprompted.
  *
- * Once per slot per day, whether the app was launched cold or came back from
- * the background, and a marker written on close is what enforces it. Nothing
- * overrides it — not even a follow-up that has just come due, which has its own
- * notification to carry the urgency and this slot's successor to be asked in.
- * The dashboard's check-in button is the way back in before then.
+ * Three ways the answer is no, in the order the user asked for them:
  *
- * That marker is written whether the check-in was answered or dismissed: "Not
- * now" is an answer about the moment, and re-asking a minute later — because
- * the app was reopened, or something came due — is how a check-in becomes a
- * thing to get past rather than a thing to use.
+ * - **Stop asking** turned the automatic check-in off for good.
+ * - **Not now** dismissed one today, which stands for the rest of the day.
+ * - This slot's check-in already ran, answered and closed.
+ *
+ * Nothing overrides any of them — not even a follow-up that has just come due,
+ * which has its own notification to carry the urgency. The dashboard's
+ * check-in button is the way in whenever the answer here is no.
  */
 export function shouldAutoOpen(state: State, now: Date = new Date()): boolean {
-  if (pendingPrompts(state, now).length === 0) return false;
-  return !answeredToday(state).includes(slotSeenId(slotOf(now)));
+  if (!state.autoCheckIn) return false;
+
+  const answered = answeredToday(state);
+  if (answered.includes(DISMISSED_ID)) return false;
+  if (answered.includes(slotSeenId(slotOf(now)))) return false;
+
+  return pendingPrompts(state, now).length > 0;
 }

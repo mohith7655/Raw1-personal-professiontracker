@@ -110,6 +110,15 @@ export type State = {
   projects: Project[];
   reminders: Reminders;
   /**
+   * Whether opening the app may raise the check-in on its own.
+   *
+   * Off, the questions are still there and the dashboard's check-in button
+   * still asks them — the app just stops bringing them up uninvited. This is
+   * what the check-in's own "Stop asking" button writes, and the Account screen
+   * is where it goes back on.
+   */
+  autoCheckIn: boolean;
+  /**
    * date -> prompt ids already dealt with. Holds skips and the marker for a
    * check-in that has been shown, so opening the app twice in one morning
    * does not re-ask.
