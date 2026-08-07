@@ -107,6 +107,24 @@ export type Meeting = {
 };
 export type Project = { id: string; name: string; progress: number };
 
+/**
+ * A question you set up yourself, asked at a time you chose.
+ *
+ * The built-in check-in asks what the app decided is worth asking, by slot.
+ * This is the other direction: your question, your clock time, filed wherever
+ * you say. It arrives as a notification and is waiting in the check-in whether
+ * or not the notification was tapped.
+ */
+export type Ask = {
+  id: string;
+  /** HH:MM in the device's timezone. */
+  time: string;
+  question: string;
+  /** Which record the answer becomes — the same set Universal Capture files. */
+  type: EntryType;
+  enabled: boolean;
+};
+
 /** Local notification schedule. Times are HH:MM in the device's timezone. */
 export type Reminders = {
   enabled: boolean;
@@ -134,6 +152,8 @@ export type State = {
   meetings: Meeting[];
   projects: Project[];
   reminders: Reminders;
+  /** Questions the user set up, in the order they run through the day. */
+  asks: Ask[];
   sleepSync: SleepSync;
   /**
    * Whether opening the app may raise the check-in on its own.

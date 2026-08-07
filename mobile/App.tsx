@@ -30,11 +30,12 @@ import { payloadOf, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
-import { Dashboard } from './src/screens/Dashboard';
 import { DayDetail } from './src/screens/DayDetail';
 import { MetricDetail } from './src/screens/MetricDetail';
+import { Overview } from './src/screens/Overview';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
+import { QuestionsScreen } from './src/screens/QuestionsScreen';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
 import { syncSleep } from './src/sleepSync';
@@ -51,7 +52,8 @@ type Screen =
   | 'calendar'
   | 'day'
   | 'metric'
-  | 'timeline';
+  | 'timeline'
+  | 'questions';
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -310,12 +312,17 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <View style={styles.root}>
-        <Dashboard
+        <Overview
           account={account}
           onOpen={(domain: Domain) => go(domain)}
           onCapture={() => setSpeaking(true)}
           onOpenAccount={() => go('account')}
           onOpenTimeline={() => go('timeline')}
+          onOpenCalendar={(domain: Domain) => {
+            setFocus(domain);
+            go('calendar');
+          }}
+          onOpenQuestions={() => go('questions')}
           onCheckIn={() => openCheckIn(true)}
           loading={!hydrated}
         />
@@ -378,6 +385,7 @@ export default function App() {
               <DayDetail domain={focus} date={focusDay} onBack={() => go(dayOrigin)} />
             )}
             {screen === 'timeline' && <TimelineScreen onBack={() => go('dashboard')} />}
+            {screen === 'questions' && <QuestionsScreen onBack={() => go('dashboard')} />}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />
             )}

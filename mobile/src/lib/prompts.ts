@@ -1,6 +1,6 @@
 import { answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
-import type { Domain, EntryType, MealKind, State } from '../types';
-import { agoLabel, dayKey } from './date';
+import { PERSONAL_TYPES, type Domain, type EntryType, type MealKind, type State } from '../types';
+import { agoLabel, dayKey, minutesOfDay } from './date';
 
 /**
  * Time-of-day check-in.
@@ -98,6 +98,9 @@ export const slotSeenId = (slot: Slot) => `slot:${slot}`;
  * arguing with you.
  */
 export const DISMISSED_ID = 'check-in:dismissed';
+
+/** Prompt id for one of the user's own timed questions. */
+export const askId = (id: string) => `ask:${id}`;
 
 const SLOTS: Slot[] = ['morning', 'midday', 'afternoon', 'evening', 'night'];
 
@@ -232,16 +235,30 @@ const CANDIDATES: Candidate[] = [
 /**
  * The questions worth asking right now.
  *
- * Due follow-ups lead: they are the only prompt tied to a moment that has
- * already passed, and they expire in usefulness. This slot's asks come next.
- * Both are capped, so a long absence lengthens the backlog rather than the
- * page. `ALWAYS` closes every check-in, unfiltered — so the queue is never
- * empty, and a day already filled in still gets asked those two.
+ * Priority, highest first: the user's own questions whose time has come, then
+ * due follow-ups, then whatever this slot would ask. They share one budget of
+ * `MAX_SLOT_PROMPTS`, so the page is the same length however busy the day is —
+ * what does not fit is not dropped, it is still due at the next check-in.
+ * `ALWAYS` closes every check-in, unfiltered — so the queue is never empty, and
+ * a day already filled in still gets asked those two.
  */
 export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
   const slot = slotOf(now);
   const date = dayKey(now);
   const skipped = new Set(answeredToday(state));
+  const clock = now.getHours() * 60 + now.getMinutes();
+
+  const timed: Prompt[] = state.asks
+    .filter((ask) => ask.enabled && minutesOfDay(ask.time) <= clock)
+    .map((ask) => ({
+      id: askId(ask.id),
+      question: ask.question,
+      hint: `You asked to be asked at ${ask.time}.`,
+      domain: PERSONAL_TYPES.includes(ask.type) ? ('personal' as Domain) : ('professional' as Domain),
+      type: ask.type,
+      withEmotion: ask.type === 'meal',
+    }))
+    .filter((p) => !skipped.has(p.id));
 
   const followUps: Prompt[] = dueFollowUps(state, now.getTime())
     .filter((person) => !skipped.has(`follow-up:${person.id}`))
@@ -255,16 +272,17 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       personId: person.id,
     }));
 
-  const asks: Prompt[] = CANDIDATES.filter(
+  const slotAsks: Prompt[] = CANDIDATES.filter(
     (c) => c.slots.includes(slot) && c.missing(state, date),
   )
     .map(({ slots: _slots, missing: _missing, ...prompt }) => prompt)
-    .filter((p) => !skipped.has(p.id))
-    // Math.max, because a negative end index would slice from the tail — the
-    // one way this budget could hand back more questions than it allows.
-    .slice(0, Math.max(0, MAX_SLOT_PROMPTS - followUps.length));
+    .filter((p) => !skipped.has(p.id));
 
-  return [...followUps, ...asks, ...ALWAYS];
+  // One budget, spent in priority order. Slicing the joined list rather than
+  // each part keeps the total fixed however the day is made up.
+  const budgeted = [...timed, ...followUps, ...slotAsks].slice(0, MAX_SLOT_PROMPTS);
+
+  return [...budgeted, ...ALWAYS];
 }
 
 /**

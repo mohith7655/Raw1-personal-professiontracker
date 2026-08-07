@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { agoLabel, minutesOfDay } from './lib/date';
 import { SLOT_GREETING } from './lib/prompts';
 import { actions } from './store';
-import type { Person, Reminders, State } from './types';
+import type { Ask, Person, Reminders, State } from './types';
 
 /**
  * Local notifications — the app's only voice outside itself.
@@ -26,7 +26,8 @@ export const REMINDERS_SUPPORTED = Platform.OS !== 'web';
 /** Tags our own notifications so cancelling never touches anyone else's. */
 type Payload =
   | { kind: 'check-in'; slot: 'morning' | 'evening' }
-  | { kind: 'follow-up'; personId: string };
+  | { kind: 'follow-up'; personId: string }
+  | { kind: 'ask'; askId: string };
 
 /**
  * Kept at the pre-rename id. Android never shows it — the user sees the
@@ -123,6 +124,39 @@ function dailyTrigger(hhmm: string): Notifications.DailyTriggerInput {
   };
 }
 
+// ── questions you set up yourself ───────────────────────────────────────
+
+/**
+ * Rewrites the user's own timed questions, one daily notification each.
+ *
+ * Cancel-and-recreate for the same reason the check-ins do it: a question whose
+ * time changed must not leave the old time behind, and a handful of daily
+ * triggers is cheap. Unlike the check-ins these do not wait on `reminders
+ * .enabled` — that switch governs the schedule the app decided on, and these
+ * are the ones the user asked for by name.
+ */
+export async function syncAsks(asks: Ask[]): Promise<void> {
+  if (!REMINDERS_SUPPORTED) return;
+  try {
+    await cancelKind('ask');
+
+    const live = asks.filter((ask) => ask.enabled && ask.question.trim().length > 0);
+    if (live.length === 0) return;
+    if (!(await ensurePermission())) return;
+
+    for (const ask of live) {
+      await schedule(
+        { kind: 'ask', askId: ask.id },
+        ask.question.slice(0, 60),
+        'Tap to answer.',
+        dailyTrigger(ask.time),
+      );
+    }
+  } catch {
+    /* the questions still appear in the check-in; only the push is lost */
+  }
+}
+
 // ── people follow-ups ───────────────────────────────────────────────────
 
 /**
@@ -169,6 +203,7 @@ export async function resyncAll(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   await configureNotifications();
   await syncDailyReminders(state.reminders);
+  await syncAsks(state.asks);
   if (!state.reminders.enabled) {
     await cancelKind('follow-up');
     return;
@@ -191,6 +226,7 @@ export async function disableAll(): Promise<void> {
   try {
     await cancelKind('check-in');
     await cancelKind('follow-up');
+    await cancelKind('ask');
   } catch {
     /* nothing to undo */
   }

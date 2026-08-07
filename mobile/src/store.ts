@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
-import { DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, type Meal, type MealKind, type Meeting, type Night, type Person, type Project, type Reminders, type SleepSync, type State } from './types';
+import { DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, type Ask, type EntryType, type Meal, type MealKind, type Meeting, type Night, type Person, type Project, type Reminders, type SleepSync, type State } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -24,6 +24,7 @@ const EMPTY: State = {
   meetings: [],
   projects: [],
   reminders: DEFAULT_REMINDERS,
+  asks: [],
   sleepSync: DEFAULT_SLEEP_SYNC,
   autoCheckIn: true,
   answered: {},
@@ -133,6 +134,7 @@ function seed(): State {
     meetings,
     projects,
     reminders: DEFAULT_REMINDERS,
+    asks: [],
     sleepSync: DEFAULT_SLEEP_SYNC,
     autoCheckIn: true,
     answered: {},
@@ -495,7 +497,27 @@ export const actions = {
   setAutoCheckIn(on: boolean) {
     commit({ ...state, autoCheckIn: on });
   },
+
+  // ── questions you set up yourself ─────────────────────────────────────
+
+  /** Kept sorted by time, which is the order the day asks them in. */
+  addAsk(question: string, time: string, type: EntryType): Ask {
+    const ask: Ask = { id: id(), question: question.trim(), time, type, enabled: true };
+    commit({ ...state, asks: sortAsks([...state.asks, ask]) });
+    return ask;
+  },
+
+  updateAsk(askId: string, patch: Partial<Omit<Ask, 'id'>>) {
+    const asks = state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a));
+    commit({ ...state, asks: sortAsks(asks) });
+  },
+
+  removeAsk(askId: string) {
+    commit({ ...state, asks: state.asks.filter((a) => a.id !== askId) });
+  },
 };
+
+const sortAsks = (asks: Ask[]) => [...asks].sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
 
 
 // ── derived ─────────────────────────────────────────────────────────────
