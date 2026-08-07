@@ -5,8 +5,16 @@ import { Account, signOut } from '../auth';
 import { Card, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { toast } from '../components/Toast';
-import { minutesOfDay } from '../lib/date';
+import {
+  connectSleepSync,
+  openHealthSettings,
+  SLEEP_SYNC_SUPPORTED,
+  sleepSyncStatus,
+  type SleepSyncStatus,
+} from '../health';
+import { clockNow, dayKey, minutesOfDay, shortDate } from '../lib/date';
 import { silencingIds } from '../lib/prompts';
+import { syncSleep } from '../sleepSync';
 import { disableAll, ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '../notify';
 import { actions, getState, openFollowUps, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
@@ -48,6 +56,9 @@ export function AccountScreen({ account, onBack }: Props) {
         <SectionLabel style={styles.gap}>Check-in</SectionLabel>
         <CheckInCard />
 
+        <SectionLabel style={styles.gap}>Sleep</SectionLabel>
+        <SleepSyncCard />
+
         <SectionLabel style={styles.gap}>Reminders</SectionLabel>
         <RemindersCard />
 
@@ -76,6 +87,124 @@ export function AccountScreen({ account, onBack }: Props) {
       </ScrollView>
     </View>
   );
+}
+
+/**
+ * Sleep sync: the watch's nights, read from Health Connect.
+ *
+ * Connecting is two grants and neither is ours to give — Health Connect must
+ * let this app read sleep, and Samsung Health must be writing it there in the
+ * first place. So the card states the chain plainly and hands off to Health
+ * Connect rather than pretending a single button settles it.
+ */
+function SleepSyncCard() {
+  const { sleepSync, nights } = useStore();
+  const [status, setStatus] = React.useState<SleepSyncStatus | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!SLEEP_SYNC_SUPPORTED) return;
+    void sleepSyncStatus().then(setStatus);
+  }, []);
+
+  if (!SLEEP_SYNC_SUPPORTED) {
+    return (
+      <Card style={styles.card}>
+        <Text style={styles.note}>
+          Reading sleep from Samsung Health needs the Android app — Health Connect is an Android
+          service, and a browser has no way to reach it. Nights typed in by hand work everywhere.
+        </Text>
+      </Card>
+    );
+  }
+
+  const imported = nights.filter((n) => n.source === 'health').length;
+
+  const connect = async () => {
+    setBusy(true);
+    try {
+      const next = await connectSleepSync();
+      setStatus(next);
+      if (next !== 'ready') {
+        toast(
+          next === 'no-provider'
+            ? 'Health Connect is not set up on this phone'
+            : 'Health Connect did not grant sleep access',
+        );
+        return;
+      }
+      actions.setSleepSync({ enabled: true });
+      const read = await syncSleep();
+      toast(read === 0 ? 'Connected. No nights to import yet.' : `Connected. ${read} nights read.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = () => {
+    // App-side only, deliberately: Health Connect does not apply a revoked
+    // permission until the process restarts, so revoking from here would look
+    // like it had failed. This stops the reading, which is what was asked.
+    actions.setSleepSync({ enabled: false });
+    toast('Sleep sync off. Revoke access in Health Connect to go further.');
+  };
+
+  return (
+    <Card style={styles.card}>
+      <View style={styles.switchRow}>
+        <View style={styles.switchText}>
+          <Text style={type.body}>Sync from Health Connect</Text>
+          <Text style={styles.note}>
+            Your watch syncs to Samsung Health, which writes into Health Connect. The app reads
+            last night from there when you open it, and stops asking how you slept.
+          </Text>
+        </View>
+        <Switch
+          value={sleepSync.enabled}
+          onValueChange={(next) => (next ? void connect() : disconnect())}
+          disabled={busy}
+          trackColor={{ true: color.personal, false: color.muted }}
+          thumbColor={color.surface}
+        />
+      </View>
+
+      {sleepSync.enabled && (
+        <>
+          <Rule style={styles.rule} />
+          <Text style={styles.footNote}>
+            {imported === 0
+              ? 'Nothing imported yet. Sleep appears the morning after the watch records it.'
+              : `${imported} night${imported === 1 ? '' : 's'} imported${
+                  sleepSync.lastAt ? ` · last checked ${agoClock(sleepSync.lastAt)}` : ''
+                }.`}
+          </Text>
+        </>
+      )}
+
+      {status === 'no-provider' && (
+        <>
+          <Rule style={styles.rule} />
+          <Text style={styles.note}>
+            Health Connect is missing or out of date. It is built into Android 14 and up, and on
+            the Play Store below that.
+          </Text>
+        </>
+      )}
+
+      {status !== null && status !== 'no-provider' && (
+        <Pressable onPress={openHealthSettings} style={styles.timeRow} accessibilityRole="button">
+          <Text style={styles.timeLabel}>Health Connect settings</Text>
+          <Text style={styles.timeValue}>Open</Text>
+        </Pressable>
+      )}
+    </Card>
+  );
+}
+
+/** "14:20" for today, otherwise the day — a last-checked stamp, not a duration. */
+function agoClock(at: number): string {
+  const when = new Date(at);
+  return dayKey(when) === dayKey() ? clockNow(when) : shortDate(dayKey(when));
 }
 
 /**

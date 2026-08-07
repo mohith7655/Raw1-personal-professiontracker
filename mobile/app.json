@@ -11,6 +11,10 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "us.raw1.personaltracker",
+      "permissions": [
+        "android.permission.health.READ_SLEEP"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#F7F7F4",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -35,6 +39,15 @@
         "expo-notifications",
         {
           "color": "#2C363F"
+        }
+      ],
+      "react-native-health-connect",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          }
         }
       ]
     ]

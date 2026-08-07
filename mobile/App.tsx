@@ -37,6 +37,7 @@ import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
+import { syncSleep } from './src/sleepSync';
 import { actions, getState, hydrate, unloadStore } from './src/store';
 import { color, TRANSITION_MS } from './src/theme';
 import type { Domain } from './src/types';
@@ -110,6 +111,9 @@ export default function App() {
       // A reinstall, or a grant that came later, leaves the journal describing
       // follow-ups that nothing is scheduled for.
       void resyncAll(getState());
+      // Ahead of the check-in below, which stops asking how you slept the
+      // moment the night it would ask about is already filed.
+      void syncSleep();
     });
   }, [account?.id]);
 
@@ -262,9 +266,13 @@ export default function App() {
   React.useEffect(() => {
     if (!hydrated) return;
     const sub = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') return;
+      // Coming back mid-morning is the most likely moment for the watch to have
+      // finished syncing what the phone did not have at launch.
+      void syncSleep();
       // Never over an open capture — a question raised mid-sentence would take
       // the screen away from a recording that is still running.
-      if (next === 'active' && !intent && !speaking) openCheckIn();
+      if (!intent && !speaking) openCheckIn();
     });
     return () => sub.remove();
   }, [hydrated, intent, openCheckIn, speaking]);

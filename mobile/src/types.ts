@@ -27,13 +27,38 @@ export const EMOTIONS = [
   'LOW',
 ] as const;
 
+/**
+ * Where a night came from. Absent on everything filed before sleep sync
+ * existed, which is why the import treats "no source" as hand-entered: a
+ * number someone typed is never worth overwriting with a guess.
+ */
+export type NightSource = 'manual' | 'health';
+
 export type Night = {
-  date: string; // yyyy-mm-dd
+  date: string; // yyyy-mm-dd the sleep ended on
   total: number; // hours
   deep: number; // hours
   bed: string; // HH:MM
   wake: string; // HH:MM
+  source?: NightSource;
 };
+
+/**
+ * Reading sleep from Health Connect, which is where Samsung Health files what
+ * the watch recorded.
+ *
+ * `enabled` is this app's own record of being connected, and the only thing the
+ * sync consults. Health Connect's permission is revoked in Health Connect, not
+ * here — the platform does not apply a revocation until the app restarts, so a
+ * switch that tried to do it would lie about having worked.
+ */
+export type SleepSync = {
+  enabled: boolean;
+  /** Epoch of the last successful read, or null before the first one. */
+  lastAt: number | null;
+};
+
+export const DEFAULT_SLEEP_SYNC: SleepSync = { enabled: false, lastAt: null };
 
 /** The four sittings the check-in asks about, in the order the day has them. */
 export const MEAL_KINDS = ['breakfast', 'lunch', 'snack', 'dinner'] as const;
@@ -109,6 +134,7 @@ export type State = {
   meetings: Meeting[];
   projects: Project[];
   reminders: Reminders;
+  sleepSync: SleepSync;
   /**
    * Whether opening the app may raise the check-in on its own.
    *

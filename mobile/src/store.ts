@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
-import { DEFAULT_REMINDERS, type Meal, type MealKind, type Meeting, type Night, type Person, type Project, type Reminders, type State } from './types';
+import { DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, type Meal, type MealKind, type Meeting, type Night, type Person, type Project, type Reminders, type SleepSync, type State } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -24,6 +24,7 @@ const EMPTY: State = {
   meetings: [],
   projects: [],
   reminders: DEFAULT_REMINDERS,
+  sleepSync: DEFAULT_SLEEP_SYNC,
   autoCheckIn: true,
   answered: {},
 };
@@ -132,6 +133,7 @@ function seed(): State {
     meetings,
     projects,
     reminders: DEFAULT_REMINDERS,
+    sleepSync: DEFAULT_SLEEP_SYNC,
     autoCheckIn: true,
     answered: {},
   };
@@ -199,10 +201,36 @@ export const actions = {
       deep: Math.min(deep, total),
       bed: fromMinutes(bedMin),
       wake: fromMinutes(bedMin + total * 60),
+      source: 'manual',
     };
     const nights = state.nights.filter((n) => n.date !== date).concat(night);
     nights.sort((a, b) => a.date.localeCompare(b.date));
     commit({ ...state, nights: nights.slice(-60) });
+  },
+
+  /**
+   * Files nights read from Health Connect.
+   *
+   * A day you already have a night for is left alone unless that night also
+   * came from Health Connect — an imported night may be corrected by a later
+   * read, but something typed by hand outranks anything a watch reports. Nights
+   * predating sleep sync carry no source at all, and count as typed.
+   */
+  importNights(incoming: Night[]) {
+    const mine = new Set(
+      state.nights.filter((n) => n.source !== 'health').map((n) => n.date),
+    );
+    const fresh = incoming.filter((n) => !mine.has(n.date));
+    if (fresh.length === 0) return;
+
+    const replaced = new Set(fresh.map((n) => n.date));
+    const nights = state.nights.filter((n) => !replaced.has(n.date)).concat(fresh);
+    nights.sort((a, b) => a.date.localeCompare(b.date));
+    commit({ ...state, nights: nights.slice(-60) });
+  },
+
+  setSleepSync(patch: Partial<SleepSync>) {
+    commit({ ...state, sleepSync: { ...state.sleepSync, ...patch } });
   },
 
   toggleEmotion(tag: string) {
