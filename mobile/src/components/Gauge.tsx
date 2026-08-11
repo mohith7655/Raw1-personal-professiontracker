@@ -44,5 +44,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   value: { ...type.data, fontSize: 36, lineHeight: 40 },
-  unit: { ...type.dataXs, color: 'rgba(26,29,32,0.45)', marginTop: 6, marginLeft: 2 },
+  unit: { ...type.dataXs, color: color.textMuted, marginTop: 6, marginLeft: 2 },
 });

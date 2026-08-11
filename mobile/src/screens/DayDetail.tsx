@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Chronogram } from '../components/Chronogram';
 import { Card, EmptyState, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { emotionLabel } from '../lib/emotion';
 import { clockNow, hoursLabel, shortDate } from '../lib/date';
 import { dayHeading } from '../lib/group';
 import { deepRatio } from '../lib/sleep';
@@ -95,7 +96,7 @@ function PersonalDay({ state, date }: { state: ReturnType<typeof useStore>; date
         <View style={styles.tagRow}>
           {emotions.map((tag) => (
             <View key={tag} style={styles.tag}>
-              <Text style={styles.tagText}>{tag}</Text>
+              <Text style={styles.tagText}>{emotionLabel(tag)}</Text>
             </View>
           ))}
         </View>
@@ -220,7 +221,7 @@ const styles = StyleSheet.create({
   headRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   alignEnd: { alignItems: 'flex-end' },
   chartWrap: { marginTop: 20 },
-  caption: { ...type.dataXs, color: 'rgba(26,29,32,0.45)', marginTop: 4 },
+  caption: { ...type.dataXs, color: color.textMuted, marginTop: 4 },
   statValue: { ...type.dataSm },
 
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -235,13 +236,13 @@ const styles = StyleSheet.create({
 
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, padding: 16 },
   rowStack: { flex: 1 },
-  rowTime: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.4)', marginTop: 3 },
+  rowTime: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
   rowBody: { ...type.body, flex: 1 },
   mono: { ...type.dataSm, lineHeight: 22 },
-  faded: { color: 'rgba(26,29,32,0.4)' },
-  struck: { color: 'rgba(26,29,32,0.4)', textDecorationLine: 'line-through' },
-  check: { ...type.dataXs, color: 'rgba(26,29,32,0.35)', marginTop: 3 },
+  faded: { color: color.textMuted },
+  struck: { color: color.textMuted, textDecorationLine: 'line-through' },
+  check: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
 
   footRule: { marginTop: 36 },
-  total: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.35)', marginTop: 14 },
+  total: { ...type.label, color: color.textMuted, marginTop: 14 },
 });

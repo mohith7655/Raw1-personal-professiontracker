@@ -1,4 +1,4 @@
-import { readRecentNights, SLEEP_SYNC_SUPPORTED } from './health';
+import { readDayMetrics, readRecentNights, SLEEP_SYNC_SUPPORTED } from './health';
 import { actions, getState } from './store';
 
 /**
@@ -32,10 +32,18 @@ export async function syncSleep(): Promise<number> {
   if (!getState().sleepSync.enabled) return 0;
 
   try {
-    const nights = await readRecentNights(WINDOW_DAYS);
-    actions.importNights(nights);
+    // Settled rather than all: steps and sleep are separate grants, and a
+    // refused one must not take the other down with it.
+    const [nights, metrics] = await Promise.allSettled([
+      readRecentNights(WINDOW_DAYS),
+      readDayMetrics(WINDOW_DAYS),
+    ]);
+
+    if (nights.status === 'fulfilled') actions.importNights(nights.value);
+    if (metrics.status === 'fulfilled') actions.importMetrics(metrics.value);
+
     actions.setSleepSync({ lastAt: Date.now() });
-    return nights.length;
+    return nights.status === 'fulfilled' ? nights.value.length : 0;
   } catch {
     return 0;
   }

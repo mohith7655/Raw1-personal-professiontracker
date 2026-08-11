@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { emotionLabel } from '../lib/emotion';
 import { Prompt, SLOT_GREETING, slotOf } from '../lib/prompts';
 import { armFollowUp, cancelFollowUp } from '../notify';
 import { actions, useStore } from '../store';
@@ -321,7 +322,7 @@ function Answer({
         value={draft.text}
         onChangeText={(text) => onChange({ text })}
         placeholder="…"
-        placeholderTextColor={color.muted}
+        placeholderTextColor={color.textMuted}
         multiline
         style={styles.input}
       />
@@ -372,7 +373,7 @@ function EmotionGrid({ tags, onToggle }: { tags: string[]; onToggle: (tag: strin
             onPress={() => onToggle(tag)}
             style={[styles.tag, on && styles.tagOn]}
           >
-            <Text style={[styles.tagText, on && styles.tagTextOn]}>{tag}</Text>
+            <Text style={[styles.tagText, on && styles.tagTextOn]}>{emotionLabel(tag)}</Text>
           </Pressable>
         );
       })}
@@ -408,7 +409,7 @@ function NumField({
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor={color.muted}
+        placeholderTextColor={color.textMuted}
         keyboardType="decimal-pad"
         style={styles.numInput}
       />
@@ -436,8 +437,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.muted,
   },
-  greeting: { fontSize: 10, color: 'rgba(26,29,32,0.45)' },
-  dismiss: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.45)' },
+  greeting: { color: color.textMuted },
+  dismiss: { ...type.label, color: color.textMuted },
 
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingBottom: 24 },
@@ -447,13 +448,12 @@ const styles = StyleSheet.create({
   block: { paddingTop: 32, paddingBottom: 8 },
   blockRule: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
 
-  question: { ...type.h2, fontSize: 24, lineHeight: 30 },
-  hint: { ...type.body, fontSize: 14, lineHeight: 21, color: 'rgba(26,29,32,0.55)', marginTop: 10 },
+  question: { ...type.h2 },
+  hint: { ...type.body, color: color.textMuted, marginTop: 10 },
 
   answer: { marginTop: 20 },
-  resolved: { ...type.label, fontSize: 11, color: 'rgba(26,29,32,0.45)' },
+  resolved: { ...type.label, color: color.textMuted },
   input: {
-    fontFamily: 'Larken',
     fontSize: 20,
     lineHeight: 28,
     color: color.textDark,
@@ -464,12 +464,12 @@ const styles = StyleSheet.create({
   micRow: { flexDirection: 'row', marginTop: 16 },
 
   aside: { marginTop: 24 },
-  asideLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)', marginBottom: 12 },
+  asideLabel: { ...type.label, color: color.textMuted, marginBottom: 12 },
 
   numRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.muted },
   numDivider: { width: hairline.borderWidth, backgroundColor: color.muted },
   numField: { flex: 1, paddingHorizontal: 16, paddingVertical: 12 },
-  numLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)' },
+  numLabel: { ...type.label, color: color.textMuted },
   numInput: { ...type.data, padding: 0, marginTop: 4 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -480,7 +480,7 @@ const styles = StyleSheet.create({
     borderColor: color.muted,
   },
   tagOn: { backgroundColor: color.personal, borderColor: color.personal },
-  tagText: { ...type.label, color: 'rgba(26,29,32,0.6)' },
+  tagText: { ...type.label, color: color.textMuted },
   tagTextOn: { color: color.textLight },
 
   pairRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
@@ -512,7 +512,7 @@ const styles = StyleSheet.create({
   },
   // Quieter than Done: a way out that is easy to find and hard to hit by
   // accident, which is the whole difference between the two.
-  stopText: { ...type.button, color: 'rgba(26,29,32,0.55)' },
+  stopText: { ...type.button, color: color.textMuted },
 
   foot: {
     paddingHorizontal: 16,
@@ -521,5 +521,5 @@ const styles = StyleSheet.create({
     borderTopWidth: hairline.borderWidth,
     borderTopColor: color.muted,
   },
-  footNote: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.35)' },
+  footNote: { ...type.dataXs, color: color.textMuted },
 });

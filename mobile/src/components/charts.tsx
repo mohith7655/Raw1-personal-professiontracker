@@ -3,7 +3,7 @@ import { LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Rect, Text as SvgText } from 'react-native-svg';
 import { fromMinutes } from '../lib/date';
 import type { MealPoint } from '../lib/range';
-import { color, font, hairline, type } from '../theme';
+import { color, hairline, type } from '../theme';
 
 /**
  * The overview's two charts.
@@ -164,9 +164,8 @@ export function MealClock({ points, days }: MealClockProps) {
                 x={x(hour * 60)}
                 y={height - 4}
                 textAnchor="middle"
-                fontFamily={font.mono}
-                fontSize={10}
-                fill="rgba(26,29,32,0.35)"
+                fontSize={13}
+                fill={color.textMuted}
               >
                 {fromMinutes(hour * 60)}
               </SvgText>
@@ -198,6 +197,6 @@ const styles = StyleSheet.create({
   swatch: { width: 9, height: 9 },
   swatchSolid: { backgroundColor: color.primary },
   swatchOutline: { borderWidth: hairline.borderWidth, borderColor: color.muted },
-  legendLabel: { ...type.dataXs, fontSize: 10, color: 'rgba(26,29,32,0.55)' },
-  legendNote: { ...type.dataXs, fontSize: 10, color: 'rgba(26,29,32,0.35)', marginLeft: 'auto' },
+  legendLabel: { ...type.dataXs, color: color.textMuted },
+  legendNote: { ...type.dataXs, color: color.textMuted, marginLeft: 'auto' },
 });

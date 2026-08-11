@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
-import { DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, type Ask, type EntryType, type Meal, type MealKind, type Meeting, type Night, type Person, type Project, type Reminders, type SleepSync, type State } from './types';
+import { DEFAULT_BREAKS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, type Ask, type BreakSchedule, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -16,6 +16,7 @@ const keyFor = (scope: string) => `dual-horizon:v1:${scope}`;
 
 const EMPTY: State = {
   nights: [],
+  metrics: {},
   emotions: {},
   meals: [],
   people: [],
@@ -24,6 +25,7 @@ const EMPTY: State = {
   meetings: [],
   projects: [],
   reminders: DEFAULT_REMINDERS,
+  breaks: DEFAULT_BREAKS,
   asks: [],
   sleepSync: DEFAULT_SLEEP_SYNC,
   autoCheckIn: true,
@@ -49,115 +51,28 @@ function commit(next: State) {
 
 const id = () => Math.random().toString(36).slice(2, 10);
 
-// ── seed ────────────────────────────────────────────────────────────────
-// A cold install with no history renders as a wall of empty states, which
-// says nothing about how the app reads. Two weeks of plausible sleep gives
-// the charts something to draw on first launch.
-
-function seed(): State {
-  const nights: Night[] = [];
-  for (let i = 13; i >= 0; i--) {
-    const wobble = Math.sin(i * 1.7) * 0.75 + Math.cos(i * 0.6) * 0.35;
-    const total = Math.round((7.1 + wobble) * 10) / 10;
-    const deepRatio = 0.24 + Math.sin(i * 0.9) * 0.05;
-    const deep = Math.round(total * deepRatio * 10) / 10;
-    const bedMin = 23 * 60 + 10 + Math.round(Math.sin(i * 2.1) * 35);
-    nights.push({
-      date: daysAgo(i),
-      total,
-      deep,
-      bed: fromMinutes(bedMin),
-      wake: fromMinutes(bedMin + total * 60),
-    });
-  }
-
-  const today = dayKey();
-  const yesterday = daysAgo(1);
-  const meetings: Meeting[] = [
-    { id: id(), date: yesterday, time: '09:30', title: 'Standup', attended: true },
-    { id: id(), date: yesterday, time: '15:00', title: 'Atlas checkpoint', attended: true },
-    { id: id(), date: today, time: '09:30', title: 'Standup', attended: true },
-    { id: id(), date: today, time: '14:00', title: 'Sync', attended: false },
-    { id: id(), date: today, time: '16:30', title: 'Design review', attended: false },
-  ];
-
-  const projects: Project[] = [
-    { id: id(), name: 'Atlas Migration', progress: 68 },
-    { id: id(), name: 'Onboarding V2', progress: 34 },
-    { id: id(), name: 'Q3 Roadmap', progress: 91 },
-  ];
-
-  // One follow-up already due, one already closed — enough for the People
-  // section and the nudge queue to read as designed on a cold install.
-  const people: Person[] = [
-    {
-      id: id(),
-      date: daysAgo(4),
-      time: '18:40',
-      name: 'Priya',
-      note: 'Met Priya at the design meetup — runs the systems team at Kite',
-      followUpAt: Date.now() - 3600e3 * 20,
-      followedUp: false,
-      reminderId: null,
-    },
-    {
-      id: id(),
-      date: daysAgo(9),
-      time: '11:05',
-      name: 'Daniel',
-      note: 'Daniel from the Atlas vendor call, owns their migration tooling',
-      followUpAt: null,
-      followedUp: true,
-      reminderId: null,
-    },
-  ];
-
-  return {
-    nights,
-    emotions: { [today]: ['CALM'] },
-    meals: [
-      { id: id(), date: today, time: '08:30', text: 'Oatmeal', kind: 'breakfast' },
-      { id: id(), date: today, time: '13:15', text: 'Grain bowl, iced tea', kind: 'lunch' },
-    ],
-    ideas: [
-      { id: id(), ts: Date.now() - 3600e3 * 5, text: 'Redesign onboarding flow' },
-      { id: id(), ts: Date.now() - 3600e3 * 26, text: 'Weekly digest instead of daily pings' },
-      { id: id(), ts: Date.now() - 3600e3 * 31, text: 'Drop step 2 of the signup form entirely' },
-      { id: id(), ts: Date.now() - 3600e3 * 54, text: 'Atlas migration needs a rollback story' },
-    ],
-    tasks: [
-      { id: id(), ts: Date.now() - 3600e3 * 2, text: 'Send Atlas deck to Priya', done: true },
-      { id: id(), ts: Date.now() - 3600e3 * 1, text: 'Draft Q3 scope memo', done: false },
-      { id: id(), ts: Date.now() - 3600e3 * 27, text: 'Review onboarding copy', done: true },
-    ],
-    people,
-    meetings,
-    projects,
-    reminders: DEFAULT_REMINDERS,
-    asks: [],
-    sleepSync: DEFAULT_SLEEP_SYNC,
-    autoCheckIn: true,
-    answered: {},
-  };
-}
-
 // ── hydration ───────────────────────────────────────────────────────────
 
 /**
  * Loads the journal for one account. Calling it with a new scope swaps the
  * data in place, which is what signing in or out amounts to.
+ *
+ * A journal that has never been written starts empty and stays empty. The app
+ * used to seed a cold install with two weeks of invented meetings, meals and
+ * contacts so the charts had something to draw; that made every screen a mix
+ * of the user's records and the app's fiction, with nothing marking which was
+ * which. An empty state that says "nothing yet" is honest, and the only thing
+ * this journal should ever show is what was actually put into it.
  */
 export async function hydrate(nextScope: string) {
   if (scope === nextScope) return;
   scope = nextScope;
 
-  const key = keyFor(nextScope);
   try {
-    const raw = await AsyncStorage.getItem(key);
-    state = raw ? { ...EMPTY, ...JSON.parse(raw) } : seed();
-    if (!raw) AsyncStorage.setItem(key, JSON.stringify(state)).catch(() => {});
+    const raw = await AsyncStorage.getItem(keyFor(nextScope));
+    state = raw ? { ...EMPTY, ...JSON.parse(raw) } : EMPTY;
   } catch {
-    state = seed();
+    state = EMPTY;
   }
   emit();
 }
@@ -229,6 +144,62 @@ export const actions = {
     const nights = state.nights.filter((n) => !replaced.has(n.date)).concat(fresh);
     nights.sort((a, b) => a.date.localeCompare(b.date));
     commit({ ...state, nights: nights.slice(-60) });
+  },
+
+  /**
+   * Files what the watch measured. Last read wins, per day.
+   *
+   * Unlike nights, there is nothing to protect here: none of these numbers can
+   * be entered by hand, so a fresh read is always the better copy of the same
+   * measurement — a day re-read after the watch finished syncing should replace
+   * the partial version, not be discarded as a duplicate.
+   */
+  importMetrics(incoming: DayMetrics[]) {
+    if (incoming.length === 0) return;
+    const metrics = { ...state.metrics };
+    for (const day of incoming) metrics[day.date] = day;
+
+    // The journal keeps two months of measurements, matching nights.
+    const kept = Object.keys(metrics).sort().slice(-60);
+    commit({
+      ...state,
+      metrics: Object.fromEntries(kept.map((date) => [date, metrics[date]])),
+    });
+  },
+
+  /** Whole-schedule write; the screen edits a copy and commits it. */
+  setBreaks(patch: Partial<BreakSchedule>) {
+    commit({ ...state, breaks: { ...state.breaks, ...patch } });
+  },
+
+  addBreakSlot(time: string, minutes: number, label: string) {
+    const slot: BreakSlot = { id: id(), time, minutes, label };
+    const slots = [...state.breaks.slots, slot].sort(
+      (a, b) => minutesOfDay(a.time) - minutesOfDay(b.time),
+    );
+    commit({ ...state, breaks: { ...state.breaks, slots } });
+  },
+
+  updateBreakSlot(slotId: string, patch: Partial<Omit<BreakSlot, 'id'>>) {
+    const slots = state.breaks.slots
+      .map((s) => (s.id === slotId ? { ...s, ...patch } : s))
+      .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+    commit({ ...state, breaks: { ...state.breaks, slots } });
+  },
+
+  removeBreakSlot(slotId: string) {
+    commit({
+      ...state,
+      breaks: { ...state.breaks, slots: state.breaks.slots.filter((s) => s.id !== slotId) },
+    });
+  },
+
+  /** Adds or removes one weekday from the schedule. */
+  toggleBreakDay(day: number) {
+    const days = state.breaks.days.includes(day)
+      ? state.breaks.days.filter((d) => d !== day)
+      : [...state.breaks.days, day].sort((a, b) => a - b);
+    commit({ ...state, breaks: { ...state.breaks, days } });
   },
 
   setSleepSync(patch: Partial<SleepSync>) {
@@ -528,6 +499,12 @@ const sortAsks = (asks: Ask[]) => [...asks].sort((a, b) => minutesOfDay(a.time) 
 export function nightFor(s: State, date: string): Night | undefined {
   return s.nights.find((n) => n.date === date);
 }
+
+export function metricsFor(s: State, date: string): DayMetrics | undefined {
+  return s.metrics[date];
+}
+
+export const todayMetrics = (s: State) => metricsFor(s, dayKey());
 
 export function emotionsFor(s: State, date: string): string[] {
   return s.emotions[date] ?? [];

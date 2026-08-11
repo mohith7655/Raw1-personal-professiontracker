@@ -44,6 +44,48 @@ export type Night = {
 };
 
 /**
+ * A day's worth of what the watch measured, as opposed to what you told the
+ * app. Every field is optional because Health Connect returns only what some
+ * provider actually wrote — a day with no watch on the wrist has none of it,
+ * and a zero would be a claim the data does not support.
+ *
+ * `source` is absent by design: unlike sleep, none of these are hand-enterable,
+ * so there is never a manual value to protect from being overwritten.
+ */
+export type DayMetrics = {
+  date: string; // yyyy-mm-dd
+  steps?: number;
+  /** Metres walked, as Health Connect reports it. */
+  distance?: number;
+  floors?: number;
+  /** Kilocalories. Active is movement only; total includes basal burn. */
+  activeCalories?: number;
+  totalCalories?: number;
+  /** Minutes of logged exercise. */
+  exerciseMinutes?: number;
+  restingHr?: number;
+  avgHr?: number;
+  minHr?: number;
+  maxHr?: number;
+  /**
+   * Heart-rate variability, RMSSD in milliseconds.
+   *
+   * This is the closest thing to the watch's stress score that leaves Samsung
+   * Health: stress itself is not a Health Connect record type and never
+   * reaches this app, but it is derived from exactly this measure — lower HRV
+   * is the physiological signature of higher stress.
+   */
+  hrv?: number;
+  spo2?: number;
+  /** Millilitres of water logged. */
+  hydration?: number;
+  /** Longest stretch of the waking day with no steps at all, in minutes. */
+  longestStill?: number;
+  /** Gaps of 45 minutes or more with no steps — the day's real breaks. */
+  breaks?: { start: string; end: string; minutes: number }[];
+};
+
+/**
  * Reading sleep from Health Connect, which is where Samsung Health files what
  * the watch recorded.
  *
@@ -125,6 +167,49 @@ export type Ask = {
   enabled: boolean;
 };
 
+/**
+ * One planned break: when it starts and how long it runs.
+ *
+ * Two nudges come out of each — one to stop at `time`, one to pick the work
+ * back up `minutes` later. A break you are not told the end of is a break you
+ * either cut short by watching the clock or lose the afternoon to.
+ */
+export type BreakSlot = {
+  id: string;
+  /** HH:MM in the device's timezone. */
+  time: string;
+  minutes: number;
+  label: string;
+};
+
+/**
+ * The working week's breaks.
+ *
+ * `days` uses the same numbering as `Date#getDay` — 0 is Sunday — because
+ * every other date calculation in the app already speaks it. The notification
+ * layer converts to Expo's 1-based weekday at the point of scheduling, which
+ * is the only place that needs to know the difference.
+ */
+export type BreakSchedule = {
+  enabled: boolean;
+  days: number[];
+  slots: BreakSlot[];
+};
+
+export const DEFAULT_BREAKS: BreakSchedule = {
+  enabled: false,
+  // Monday to Friday. A break reminder on a Sunday is noise, and someone who
+  // wants one can add the day.
+  days: [1, 2, 3, 4, 5],
+  slots: [
+    { id: 'morning', time: '11:00', minutes: 15, label: 'Morning break' },
+    { id: 'lunch', time: '13:00', minutes: 45, label: 'Lunch' },
+    { id: 'afternoon', time: '15:30', minutes: 15, label: 'Afternoon break' },
+  ],
+};
+
+export const WEEKDAY_LABEL = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
 /** Local notification schedule. Times are HH:MM in the device's timezone. */
 export type Reminders = {
   enabled: boolean;
@@ -143,6 +228,8 @@ export const DEFAULT_REMINDERS: Reminders = {
 
 export type State = {
   nights: Night[];
+  /** date -> what the watch measured that day. Read-only, from Health Connect. */
+  metrics: Record<string, DayMetrics>;
   /** date -> active emotion tags */
   emotions: Record<string, string[]>;
   meals: Meal[];
@@ -152,6 +239,8 @@ export type State = {
   meetings: Meeting[];
   projects: Project[];
   reminders: Reminders;
+  /** When to stop working and when to start again, by day of the week. */
+  breaks: BreakSchedule;
   /** Questions the user set up, in the order they run through the day. */
   asks: Ask[];
   sleepSync: SleepSync;

@@ -13,7 +13,7 @@ type Props = {
   right?: React.ReactNode;
 };
 
-/** Sticky screen header: back chevron, left-aligned Larken title, 1px rule. */
+/** Sticky screen header: back chevron, left-aligned title, 1px rule. */
 export function ScreenHeader({ title, onBack, compact, right }: Props) {
   const insets = useSafeAreaInsets();
 
@@ -24,7 +24,7 @@ export function ScreenHeader({ title, onBack, compact, right }: Props) {
           <Path d="M15 5l-7 7 7 7" stroke={color.textDark} strokeWidth={1.25} fill="none" />
         </Svg>
       </Pressable>
-      <Text style={[compact ? type.h3 : type.h1, styles.title]} numberOfLines={1}>
+      <Text style={[compact ? type.h3 : type.h2, styles.title]} numberOfLines={1}>
         {title}
       </Text>
       {right ? <View style={styles.right}>{right}</View> : null}
@@ -79,5 +79,5 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 10,
   },
-  calendarLabel: { ...type.label, fontSize: 10, color: color.textDark },
+  calendarLabel: { ...type.label, color: color.textDark },
 });

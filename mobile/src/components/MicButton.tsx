@@ -184,9 +184,9 @@ const styles = StyleSheet.create({
   },
   btnLive: { backgroundColor: color.primary, borderColor: color.primary },
   btnDim: { opacity: 0.55 },
-  label: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.65)' },
+  label: { ...type.label, color: color.textMuted },
   labelLive: { color: color.textLight },
 
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  hint: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.35)' },
+  hint: { ...type.dataXs, color: color.textMuted },
 });

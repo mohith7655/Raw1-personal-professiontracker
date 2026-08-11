@@ -165,7 +165,7 @@ function Field({
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor={color.muted}
+        placeholderTextColor={color.textMuted}
         secureTextEntry={secure}
         keyboardType={keyboardType}
         autoComplete={autoComplete}
@@ -183,12 +183,12 @@ const styles = StyleSheet.create({
 
   marks: { flexDirection: 'row', gap: 4, marginBottom: 28 },
   mark: { width: 28, height: 4 },
-  kicker: { color: 'rgba(26,29,32,0.4)' },
+  kicker: { color: color.textMuted },
   title: { marginTop: 10 },
   rule: { marginVertical: 36 },
 
   field: { marginBottom: 20 },
-  fieldLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.45)', marginBottom: 8 },
+  fieldLabel: { ...type.label, color: color.textMuted, marginBottom: 8 },
   input: {
     ...type.body,
     borderWidth: hairline.borderWidth,
@@ -198,7 +198,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
 
-  error: { ...type.dataXs, color: '#8C3B3B', marginBottom: 16, lineHeight: 18 },
+  error: { ...type.dataXs, color: '#8C3B3B', marginBottom: 16, lineHeight: 22 },
 
   primary: {
     backgroundColor: color.primary,
@@ -207,15 +207,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 8,
   },
-  primaryOff: { backgroundColor: color.muted },
+  primaryOff: { backgroundColor: color.disabled },
   primaryText: { ...type.button, color: color.textLight },
 
   switchBtn: { paddingVertical: 16, alignItems: 'center' },
-  switchText: { ...type.button, color: 'rgba(26,29,32,0.55)' },
+  switchText: { ...type.button, color: color.textMuted },
 
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 8 },
   dividerLine: { flex: 1, height: hairline.borderWidth, backgroundColor: color.muted },
-  dividerLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.35)' },
+  dividerLabel: { ...type.label, color: color.textMuted },
 
   secondary: {
     borderWidth: hairline.borderWidth,
@@ -227,6 +227,6 @@ const styles = StyleSheet.create({
   },
   secondaryText: { ...type.button, color: color.textDark },
 
-  notice: { ...type.body, color: 'rgba(26,29,32,0.7)', marginBottom: 12 },
-  noticeHint: { ...type.dataXs, color: 'rgba(26,29,32,0.4)', lineHeight: 18, marginBottom: 28 },
+  notice: { ...type.body, color: color.textMuted, marginBottom: 12 },
+  noticeHint: { ...type.dataXs, color: color.textMuted, lineHeight: 22, marginBottom: 28 },
 });

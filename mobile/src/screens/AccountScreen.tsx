@@ -382,9 +382,9 @@ const styles = StyleSheet.create({
   card: { padding: 16 },
   gap: { marginTop: 40 },
   rule: { marginVertical: 14 },
-  metaLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)', marginBottom: 6 },
-  mono: { ...type.dataXs, color: 'rgba(26,29,32,0.7)' },
-  note: { ...type.body, fontSize: 14, lineHeight: 21, color: 'rgba(26,29,32,0.7)' },
+  metaLabel: { ...type.label, color: color.textMuted, marginBottom: 6 },
+  mono: { ...type.dataXs, color: color.textMuted },
+  note: { ...type.body, color: color.textMuted },
   warnCard: { marginTop: 16, borderLeftWidth: 2, borderLeftColor: color.professional },
 
   switchRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
@@ -397,9 +397,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.muted,
   },
-  timeLabel: { ...type.body, fontSize: 14 },
+  timeLabel: { ...type.body },
   timeValue: { ...type.dataSm, color: color.primary },
-  footNote: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.4)', marginTop: 14 },
+  footNote: { ...type.dataXs, color: color.textMuted, marginTop: 14 },
 
   signOut: {
     marginTop: 40,

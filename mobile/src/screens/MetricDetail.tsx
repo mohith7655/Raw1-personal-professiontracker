@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, DayHeading, EmptyState, Rule } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SleepBars } from '../components/SleepBars';
+import { emotionLabel } from '../lib/emotion';
 import { hoursLabel, shortDate } from '../lib/date';
 import { groupByDay } from '../lib/group';
 import {
@@ -229,7 +230,7 @@ function MoodBody({
           <View style={styles.tagRow}>
             {day.tags.map((tag) => (
               <View key={tag} style={styles.tag}>
-                <Text style={styles.tagText}>{tag}</Text>
+                <Text style={styles.tagText}>{emotionLabel(tag)}</Text>
               </View>
             ))}
           </View>
@@ -402,24 +403,24 @@ const styles = StyleSheet.create({
   divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
 
   headline: { padding: 20, marginBottom: 28 },
-  headlineMonth: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)' },
+  headlineMonth: { ...type.label, color: color.textMuted },
   headlineValue: { ...type.data, fontSize: 40, lineHeight: 46, marginTop: 8 },
-  headlineCaption: { ...type.body, fontSize: 14, color: 'rgba(26,29,32,0.6)', marginTop: 6 },
+  headlineCaption: { ...type.body, color: color.textMuted, marginTop: 6 },
 
   statRow: { flexDirection: 'row', gap: 28, paddingTop: 16 },
   stat: {},
-  statLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)' },
+  statLabel: { ...type.label, color: color.textMuted },
   statValue: { ...type.dataSm, marginTop: 4 },
 
-  listLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)', marginTop: 32, marginBottom: 10 },
+  listLabel: { ...type.label, color: color.textMuted, marginTop: 32, marginBottom: 10 },
 
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, padding: 16 },
-  rowDate: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.55)', width: 52, marginTop: 3 },
-  rowTime: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.4)', marginTop: 3 },
+  rowDate: { ...type.dataXs, color: color.textMuted, width: 64, marginTop: 3 },
+  rowTime: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
   rowBody: { ...type.body, flex: 1 },
-  rowMeta: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.45)', marginTop: 3 },
-  struck: { color: 'rgba(26,29,32,0.4)', textDecorationLine: 'line-through' },
-  kind: { ...type.label, fontSize: 9, color: 'rgba(26,29,32,0.35)', marginTop: 4 },
+  rowMeta: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
+  struck: { color: color.textMuted, textDecorationLine: 'line-through' },
+  kind: { ...type.label, color: color.textMuted, marginTop: 4 },
 
   barTrack: { flex: 1, height: 6, backgroundColor: 'rgba(26,29,32,0.08)', marginTop: 7 },
   barFill: { height: 6, backgroundColor: color.professional },

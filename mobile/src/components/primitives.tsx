@@ -70,7 +70,7 @@ const styles = StyleSheet.create({
     ...hairline,
   },
   sectionLabel: {
-    color: 'rgba(26,29,32,0.45)',
+    color: color.textMuted,
     marginBottom: 12,
   },
   rule: {
@@ -78,12 +78,12 @@ const styles = StyleSheet.create({
     backgroundColor: color.muted,
   },
   dayHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
-  dayLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.45)' },
+  dayLabel: { ...type.label, color: color.textMuted },
   dayRule: { flex: 1, height: hairline.borderWidth, backgroundColor: color.muted },
-  dayCount: { ...type.dataXs, fontSize: 10, color: 'rgba(26,29,32,0.35)' },
+  dayCount: { ...type.dataXs, color: color.textMuted },
   empty: {
     ...type.dataXs,
-    color: 'rgba(26,29,32,0.45)',
+    color: color.textMuted,
   },
   skeleton: {
     ...hairline,

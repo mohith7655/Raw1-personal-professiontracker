@@ -1,4 +1,5 @@
 import {
+  aggregateGroupByPeriod,
   getGrantedPermissions,
   getSdkStatus,
   initialize,
@@ -7,26 +8,63 @@ import {
   requestPermission,
   SdkAvailabilityStatus,
 } from 'react-native-health-connect';
-import type { Night } from '../types';
+import { dayKey } from '../lib/date';
+import type { DayMetrics, Night } from '../types';
+import { breaksFor, compact, meanOf, type StepSpan } from './derive';
 import { nightsFromSessions } from './map';
 
 /**
- * Sleep sync on Android, through Health Connect.
+ * Reading the watch, through Health Connect.
  *
  * The watch syncs to Samsung Health, Samsung Health writes into Health Connect,
  * and this reads from there — so nothing here talks to Samsung directly, and
- * any other app writing sleep works the same way. Health Connect is built into
- * Android 14 and up, and installable from Play below that.
+ * any other app writing the same records works identically. Health Connect is
+ * built into Android 14 and up, and installable from Play below that.
  *
  * Reads are pull-only: Health Connect has nothing to push with, so the app asks
- * when it opens. Sleep from last night is not urgent enough to want more.
+ * when it opens.
+ *
+ * ── What Samsung measures but this cannot read ──────────────────────────
+ * Stress. Samsung's watches score it and Samsung Health displays it, but it is
+ * not a Health Connect record type, so it never crosses into any third-party
+ * app through this route. Reading it would mean the Samsung Health Data SDK,
+ * which is Samsung-native and gated behind a partner agreement. What this does
+ * read instead is HRV (RMSSD), which is the measure Samsung's own stress score
+ * is computed from, alongside resting heart rate.
  */
 
 export type SleepSyncStatus = 'unsupported' | 'no-provider' | 'needs-permission' | 'ready';
 
 export const SLEEP_SYNC_SUPPORTED = true;
 
-const SLEEP_PERMISSION = { accessType: 'read', recordType: 'SleepSession' } as const;
+/**
+ * Everything worth asking for, in one grant.
+ *
+ * Health Connect shows a single dialog listing all of these, so asking for the
+ * lot once is less intrusive than returning to the user each time a new chart
+ * needs a new record. Any of them may be refused individually, and a refusal
+ * simply means that field stays absent.
+ */
+const READ_TYPES = [
+  'SleepSession',
+  'Steps',
+  'Distance',
+  'FloorsClimbed',
+  'TotalCaloriesBurned',
+  'ActiveCaloriesBurned',
+  'ExerciseSession',
+  'HeartRate',
+  'RestingHeartRate',
+  'HeartRateVariabilityRmssd',
+  'OxygenSaturation',
+  'Hydration',
+] as const;
+
+type ReadType = (typeof READ_TYPES)[number];
+
+const PERMISSIONS = READ_TYPES.map(
+  (recordType) => ({ accessType: 'read', recordType }) as const,
+);
 
 /** `initialize` is idempotent but not free; one result is enough per launch. */
 let ready: Promise<boolean> | null = null;
@@ -36,14 +74,17 @@ function start(): Promise<boolean> {
   return ready;
 }
 
-async function hasSleepPermission(): Promise<boolean> {
+async function grantedTypes(): Promise<Set<string>> {
   const granted = await getGrantedPermissions();
-  return granted.some(
-    (permission) =>
-      'recordType' in permission &&
-      permission.recordType === 'SleepSession' &&
-      permission.accessType === 'read',
+  return new Set(
+    granted
+      .filter((p) => 'recordType' in p && p.accessType === 'read')
+      .map((p) => (p as { recordType: string }).recordType),
   );
+}
+
+async function hasSleepPermission(): Promise<boolean> {
+  return (await grantedTypes()).has('SleepSession');
 }
 
 export async function sleepSyncStatus(): Promise<SleepSyncStatus> {
@@ -57,7 +98,7 @@ export async function sleepSyncStatus(): Promise<SleepSyncStatus> {
 }
 
 /**
- * Asks for sleep, if it has not been granted already.
+ * Asks for everything, if sleep has not been granted already.
  *
  * Health Connect shows its own dialog, and a refusal comes back as the same
  * `needs-permission` the app started from — there is no separate "denied", and
@@ -68,11 +109,23 @@ export async function connectSleepSync(): Promise<SleepSyncStatus> {
   if (status !== 'needs-permission') return status;
 
   try {
-    await requestPermission([SLEEP_PERMISSION]);
+    await requestPermission([...PERMISSIONS]);
   } catch {
     return 'needs-permission';
   }
   return (await hasSleepPermission()) ? 'ready' : 'needs-permission';
+}
+
+function windowOf(days: number) {
+  const end = new Date();
+  const start = new Date(end.getTime() - days * 86400e3);
+  return {
+    timeRangeFilter: {
+      operator: 'between',
+      startTime: start.toISOString(),
+      endTime: end.toISOString(),
+    },
+  } as const;
 }
 
 /**
@@ -85,19 +138,158 @@ export async function connectSleepSync(): Promise<SleepSyncStatus> {
  */
 export async function readRecentNights(days: number): Promise<Night[]> {
   if ((await sleepSyncStatus()) !== 'ready') return [];
-
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 86400e3);
-
-  const { records } = await readRecords('SleepSession', {
-    timeRangeFilter: {
-      operator: 'between',
-      startTime: start.toISOString(),
-      endTime: end.toISOString(),
-    },
-  });
-
+  const { records } = await readRecords('SleepSession', windowOf(days));
   return nightsFromSessions(records);
+}
+
+/**
+ * One aggregate, bucketed by day, as a date -> number map.
+ *
+ * Every call is individually guarded. A record type the user declined, or one
+ * no provider on the phone has ever written, throws rather than returning
+ * empty — and one missing measure must not cost the caller the other eleven.
+ */
+async function daily<T extends 'Steps' | 'Distance' | 'FloorsClimbed' | 'TotalCaloriesBurned' | 'ActiveCaloriesBurned' | 'ExerciseSession' | 'HeartRate' | 'RestingHeartRate' | 'Hydration'>(
+  recordType: T,
+  days: number,
+  pick: (result: Record<string, never>) => number | undefined,
+  granted: Set<string>,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (!granted.has(recordType)) return out;
+
+  try {
+    const groups = await aggregateGroupByPeriod({
+      recordType,
+      ...windowOf(days),
+      timeRangeSlicer: { period: 'DAYS', length: 1 },
+    });
+
+    for (const group of groups) {
+      const value = pick(group.result as never);
+      if (value === undefined || Number.isNaN(value)) continue;
+      out.set(dayKey(new Date(group.startTime)), value);
+    }
+  } catch {
+    /* declined, unsupported, or nothing has ever written it */
+  }
+  return out;
+}
+
+/** Raw records averaged per day — for the measures with no aggregate. */
+async function dailyMean(
+  recordType: 'HeartRateVariabilityRmssd' | 'OxygenSaturation',
+  days: number,
+  pick: (record: Record<string, never>) => number | undefined,
+  granted: Set<string>,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number[]>();
+  if (!granted.has(recordType)) return new Map();
+
+  try {
+    const { records } = await readRecords(recordType, windowOf(days));
+    for (const record of records) {
+      const at = (record as { time?: string; startTime?: string }).time
+        ?? (record as { startTime?: string }).startTime;
+      const value = pick(record as never);
+      if (!at || value === undefined || Number.isNaN(value)) continue;
+      const key = dayKey(new Date(at));
+      out.set(key, [...(out.get(key) ?? []), value]);
+    }
+  } catch {
+    /* as above */
+  }
+
+  return new Map([...out].map(([date, values]) => [date, meanOf(values) as number]));
+}
+
+/**
+ * Everything the watch recorded, one entry per day that has anything at all.
+ *
+ * Each measure is fetched independently and merged at the end, so a day with
+ * steps but no HRV is a day with steps — the shape of the result follows what
+ * the phone actually holds rather than a fixed schema of nulls.
+ */
+export async function readDayMetrics(days: number): Promise<DayMetrics[]> {
+  if ((await sleepSyncStatus()) !== 'ready') return [];
+  const granted = await grantedTypes();
+
+  const [
+    steps,
+    distance,
+    floors,
+    totalCalories,
+    activeCalories,
+    exerciseSeconds,
+    avgHr,
+    minHr,
+    maxHr,
+    restingHr,
+    hydration,
+    hrv,
+    spo2,
+    stepSpans,
+  ] = await Promise.all([
+    daily('Steps', days, (r) => (r as { COUNT_TOTAL?: number }).COUNT_TOTAL, granted),
+    daily('Distance', days, (r) => (r as { DISTANCE?: { inMeters: number } }).DISTANCE?.inMeters, granted),
+    daily('FloorsClimbed', days, (r) => (r as { FLOORS_CLIMBED_TOTAL?: number }).FLOORS_CLIMBED_TOTAL, granted),
+    daily('TotalCaloriesBurned', days, (r) => (r as { ENERGY_TOTAL?: { inKilocalories: number } }).ENERGY_TOTAL?.inKilocalories, granted),
+    daily('ActiveCaloriesBurned', days, (r) => (r as { ACTIVE_CALORIES_TOTAL?: { inKilocalories: number } }).ACTIVE_CALORIES_TOTAL?.inKilocalories, granted),
+    daily('ExerciseSession', days, (r) => (r as { EXERCISE_DURATION_TOTAL?: { inSeconds: number } }).EXERCISE_DURATION_TOTAL?.inSeconds, granted),
+    daily('HeartRate', days, (r) => (r as { BPM_AVG?: number }).BPM_AVG, granted),
+    daily('HeartRate', days, (r) => (r as { BPM_MIN?: number }).BPM_MIN, granted),
+    daily('HeartRate', days, (r) => (r as { BPM_MAX?: number }).BPM_MAX, granted),
+    daily('RestingHeartRate', days, (r) => (r as { BPM_AVG?: number }).BPM_AVG, granted),
+    daily('Hydration', days, (r) => (r as { VOLUME_TOTAL?: { inMilliliters: number } }).VOLUME_TOTAL?.inMilliliters, granted),
+    dailyMean('HeartRateVariabilityRmssd', days, (r) => (r as { heartRateVariabilityMillis?: number }).heartRateVariabilityMillis, granted),
+    dailyMean('OxygenSaturation', days, (r) => (r as { percentage?: number }).percentage, granted),
+    readStepSpans(days, granted),
+  ]);
+
+  const dates = new Set<string>([
+    ...steps.keys(), ...distance.keys(), ...floors.keys(),
+    ...totalCalories.keys(), ...activeCalories.keys(), ...exerciseSeconds.keys(),
+    ...avgHr.keys(), ...restingHr.keys(), ...hydration.keys(),
+    ...hrv.keys(), ...spo2.keys(),
+  ]);
+
+  const round = (n: number | undefined, places = 0) =>
+    n === undefined ? undefined : Number(n.toFixed(places));
+
+  return [...dates].sort().map((date) => {
+    const { breaks, longestStill } = breaksFor(stepSpans, date);
+    const seconds = exerciseSeconds.get(date);
+
+    return compact<DayMetrics>({
+      date,
+      steps: round(steps.get(date)),
+      distance: round(distance.get(date)),
+      floors: round(floors.get(date)),
+      totalCalories: round(totalCalories.get(date)),
+      activeCalories: round(activeCalories.get(date)),
+      exerciseMinutes: seconds === undefined ? undefined : Math.round(seconds / 60),
+      avgHr: round(avgHr.get(date)),
+      minHr: round(minHr.get(date)),
+      maxHr: round(maxHr.get(date)),
+      restingHr: round(restingHr.get(date)),
+      hrv: round(hrv.get(date), 1),
+      spo2: round(spo2.get(date), 1),
+      hydration: round(hydration.get(date)),
+      longestStill: longestStill || undefined,
+      breaks,
+    });
+  });
+}
+
+/** Raw step intervals, which is what a break has to be inferred from. */
+async function readStepSpans(days: number, granted: Set<string>): Promise<StepSpan[]> {
+  if (!granted.has('Steps')) return [];
+  try {
+    const { records } = await readRecords('Steps', windowOf(days));
+    return records as unknown as StepSpan[];
+  } catch {
+    return [];
+  }
 }
 
 export function openHealthSettings(): void {

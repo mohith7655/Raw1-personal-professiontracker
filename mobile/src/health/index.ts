@@ -1,4 +1,4 @@
-import type { Night } from '../types';
+import type { DayMetrics, Night } from '../types';
 
 /**
  * Sleep sync, on the platforms that cannot have it.
@@ -29,6 +29,10 @@ export async function connectSleepSync(): Promise<SleepSyncStatus> {
 }
 
 export async function readRecentNights(_days: number): Promise<Night[]> {
+  return [];
+}
+
+export async function readDayMetrics(_days: number): Promise<DayMetrics[]> {
   return [];
 }
 

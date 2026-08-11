@@ -234,11 +234,11 @@ const styles = StyleSheet.create({
   divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
 
   gaugeCard: { paddingVertical: 24, alignItems: 'center' },
-  gaugeCaption: { ...type.label, color: 'rgba(26,29,32,0.35)', marginTop: 16, fontSize: 10 },
+  gaugeCaption: { ...type.label, color: color.textMuted, marginTop: 16 },
 
   projectBlock: { marginBottom: 20 },
   projectHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  projectPct: { ...type.dataXs, color: 'rgba(26,29,32,0.55)' },
+  projectPct: { ...type.dataXs, color: color.textMuted },
   projectTrack: {
     height: 24,
     borderWidth: hairline.borderWidth,
@@ -248,22 +248,22 @@ const styles = StyleSheet.create({
   projectFill: { height: '100%', backgroundColor: color.professional },
 
   meetingList: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
-  hint: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.3)', marginTop: 4 },
+  hint: { ...type.label, color: color.textMuted, marginTop: 4 },
 
   taskRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   checkbox: {
-    width: 16,
-    height: 16,
+    width: 22,
+    height: 22,
     borderWidth: hairline.borderWidth,
     borderColor: color.muted,
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkboxOn: { backgroundColor: color.professional, borderColor: color.professional },
-  checkmark: { color: color.textLight, fontSize: 10, lineHeight: 12 },
+  checkmark: { color: color.textLight, fontSize: 14, lineHeight: 16 },
   taskText: { flex: 1 },
-  taskDone: { color: 'rgba(26,29,32,0.35)', textDecorationLine: 'line-through' },
-  rowTime: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.4)' },
+  taskDone: { color: color.textMuted, textDecorationLine: 'line-through' },
+  rowTime: { ...type.dataXs, color: color.textMuted },
   // Nudged onto the first baseline of a wrapping idea.
   ideaTime: { marginTop: 3 },
 

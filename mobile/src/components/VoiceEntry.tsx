@@ -363,23 +363,20 @@ const styles = StyleSheet.create({
   },
 
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  eyebrow: { fontSize: 10, color: 'rgba(26,29,32,0.45)' },
-  dismiss: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.55)' },
+  eyebrow: { ...type.label, color: color.textMuted },
+  dismiss: { ...type.label, color: color.textMuted },
 
   scroll: { flex: 1 },
   content: { paddingTop: 48, paddingBottom: 24 },
-  headline: { ...type.h2, fontSize: 32, lineHeight: 38 },
+  headline: { ...type.h2 },
   note: {
     ...type.body,
-    fontSize: 14,
-    lineHeight: 21,
-    color: 'rgba(26,29,32,0.55)',
+    color: color.textMuted,
     marginTop: 18,
   },
   transcript: {
     ...type.dataXs,
-    lineHeight: 19,
-    color: 'rgba(26,29,32,0.5)',
+    color: color.textMuted,
     marginTop: 24,
     borderLeftWidth: 1,
     borderLeftColor: color.muted,
@@ -395,9 +392,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.muted,
   },
-  rowLabel: { fontSize: 9, width: 74, color: 'rgba(26,29,32,0.45)' },
-  rowDetail: { ...type.body, fontSize: 15, flex: 1 },
-  rowWhen: { ...type.dataXs, fontSize: 11, color: 'rgba(26,29,32,0.45)' },
+  rowLabel: { ...type.label, width: 74, color: color.textMuted },
+  rowDetail: { ...type.body, flex: 1 },
+  rowWhen: { ...type.dataXs, color: color.textMuted },
 
   foot: { gap: 16, alignItems: 'center' },
   stop: {
@@ -420,8 +417,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingVertical: 18,
   },
-  waitText: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.5)' },
+  waitText: { ...type.label, color: color.textMuted },
 
   typeLink: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  typeLinkText: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.55)' },
+  typeLinkText: { ...type.label, color: color.textMuted },
 });

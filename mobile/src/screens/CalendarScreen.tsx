@@ -220,14 +220,13 @@ const styles = StyleSheet.create({
   cellSlot: { flex: 1 },
   weekday: {
     ...type.label,
-    fontSize: 9,
     textAlign: 'center',
-    color: 'rgba(26,29,32,0.35)',
+    color: color.textMuted,
     marginBottom: 6,
   },
 
   cell: {
-    height: 60,
+    height: 72,
     paddingTop: 5,
     paddingHorizontal: 4,
     paddingBottom: 5,
@@ -238,15 +237,15 @@ const styles = StyleSheet.create({
   cellFilled: { borderColor: color.muted, backgroundColor: color.surface },
   cellFuture: { opacity: 0.35 },
 
-  day: { ...type.dataXs, fontSize: 10, color: 'rgba(26,29,32,0.45)' },
-  dayToday: { color: color.primary, fontFamily: 'JetBrainsMonoMedium' },
-  value: { ...type.dataSm, fontSize: 13, color: color.textDark },
-  valueEmpty: { color: 'rgba(26,29,32,0.2)' },
+  day: { ...type.dataXs, color: color.textMuted },
+  dayToday: { color: color.primary, fontWeight: '700' },
+  value: { ...type.dataSm, color: color.textDark },
+  valueEmpty: { color: color.textMuted },
 
   barTrack: { height: 2, backgroundColor: 'rgba(26,29,32,0.08)' },
   barFill: { height: 2 },
 
-  legend: { ...type.label, fontSize: 9, color: 'rgba(26,29,32,0.35)', marginTop: 14 },
+  legend: { ...type.label, color: color.textMuted, marginTop: 14 },
 
   summaryLabel: { marginTop: 36 },
   summaryRow: {
@@ -257,6 +256,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   summaryDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
-  summaryKey: { ...type.body, fontSize: 14, color: 'rgba(26,29,32,0.65)', flex: 1 },
+  summaryKey: { ...type.body, color: color.textMuted, flex: 1 },
   summaryValue: { ...type.dataSm },
 });

@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { agoLabel, minutesOfDay } from './lib/date';
 import { SLOT_GREETING } from './lib/prompts';
 import { actions } from './store';
-import type { Ask, Person, Reminders, State } from './types';
+import type { Ask, BreakSchedule, Person, Reminders, State } from './types';
 
 /**
  * Local notifications — the app's only voice outside itself.
@@ -27,7 +27,8 @@ export const REMINDERS_SUPPORTED = Platform.OS !== 'web';
 type Payload =
   | { kind: 'check-in'; slot: 'morning' | 'evening' }
   | { kind: 'follow-up'; personId: string }
-  | { kind: 'ask'; askId: string };
+  | { kind: 'ask'; askId: string }
+  | { kind: 'break'; slotId: string; phase: 'start' | 'resume' };
 
 /**
  * Kept at the pre-rename id. Android never shows it — the user sees the
@@ -157,6 +158,65 @@ export async function syncAsks(asks: Ask[]): Promise<void> {
   }
 }
 
+// ── breaks ──────────────────────────────────────────────────────────────
+
+/**
+ * Two nudges per break per working day: stop now, and start again now.
+ *
+ * Weekly triggers rather than daily ones, because the whole point is that a
+ * Tuesday and a Saturday are different — a daily trigger filtered in the app
+ * would still have to fire to be filtered, which means buzzing on a weekend to
+ * decide not to say anything.
+ *
+ * A break running past midnight is dropped rather than wrapped. It would have
+ * to land on the following weekday to be correct, and a "back to work" at
+ * 00:30 on a day the schedule does not cover is not a reminder anyone wants.
+ */
+export async function syncBreaks(breaks: BreakSchedule): Promise<void> {
+  if (!REMINDERS_SUPPORTED) return;
+  try {
+    await cancelKind('break');
+    if (!breaks.enabled || breaks.days.length === 0 || breaks.slots.length === 0) return;
+    if (!(await ensurePermission())) return;
+
+    for (const day of breaks.days) {
+      for (const slot of breaks.slots) {
+        const start = minutesOfDay(slot.time);
+        const end = start + slot.minutes;
+
+        await schedule(
+          { kind: 'break', slotId: slot.id, phase: 'start' },
+          slot.label,
+          `Time to stop for ${slot.minutes} minutes.`,
+          weeklyTrigger(day, start),
+        );
+
+        if (end < 24 * 60) {
+          await schedule(
+            { kind: 'break', slotId: slot.id, phase: 'resume' },
+            'Back to it',
+            `${slot.label} is over — pick the work back up.`,
+            weeklyTrigger(day, end),
+          );
+        }
+      }
+    }
+  } catch {
+    /* the schedule is still visible in the app; only the push is lost */
+  }
+}
+
+/** `day` is 0-based Sunday, as the rest of the app counts; Expo wants 1-based. */
+function weeklyTrigger(day: number, minutes: number): Notifications.WeeklyTriggerInput {
+  return {
+    type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+    weekday: day + 1,
+    hour: Math.floor(minutes / 60),
+    minute: minutes % 60,
+    channelId: CHANNEL,
+  };
+}
+
 // ── people follow-ups ───────────────────────────────────────────────────
 
 /**
@@ -204,6 +264,7 @@ export async function resyncAll(state: State): Promise<void> {
   await configureNotifications();
   await syncDailyReminders(state.reminders);
   await syncAsks(state.asks);
+  await syncBreaks(state.breaks);
   if (!state.reminders.enabled) {
     await cancelKind('follow-up');
     return;
@@ -227,6 +288,7 @@ export async function disableAll(): Promise<void> {
     await cancelKind('check-in');
     await cancelKind('follow-up');
     await cancelKind('ask');
+    await cancelKind('break');
   } catch {
     /* nothing to undo */
   }

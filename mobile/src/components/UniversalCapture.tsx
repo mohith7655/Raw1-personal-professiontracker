@@ -296,7 +296,7 @@ export function UniversalCapture({ intent, onClose }: Props) {
             value={text}
             onChangeText={setText}
             placeholder={PLACEHOLDER[entryType ?? 'default']}
-            placeholderTextColor={color.muted}
+            placeholderTextColor={color.textMuted}
             multiline
             style={styles.input}
           />
@@ -383,7 +383,7 @@ function NumField({
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor={color.muted}
+        placeholderTextColor={color.textMuted}
         keyboardType="decimal-pad"
         style={styles.numInput}
       />
@@ -452,7 +452,6 @@ const styles = StyleSheet.create({
 
   body: { flex: 1, paddingHorizontal: 16, paddingTop: 20 },
   input: {
-    fontFamily: 'Larken',
     fontSize: 32,
     lineHeight: 38,
     color: color.textDark,
@@ -469,7 +468,7 @@ const styles = StyleSheet.create({
   },
   numDivider: { width: hairline.borderWidth, backgroundColor: color.muted },
   numField: { flex: 1, paddingHorizontal: 16, paddingVertical: 12 },
-  numLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)' },
+  numLabel: { ...type.label, color: color.textMuted },
   numInput: { ...type.data, padding: 0, marginTop: 4 },
 
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 24 },
@@ -482,19 +481,19 @@ const styles = StyleSheet.create({
     borderWidth: hairline.borderWidth,
     borderColor: color.muted,
   },
-  chipText: { ...type.label, color: 'rgba(26,29,32,0.6)' },
+  chipText: { ...type.label, color: color.textMuted },
   chipTextOn: { color: color.textLight },
   aiDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: color.textLight },
 
   smartRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
-  smartLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.35)' },
+  smartLabel: { ...type.label, color: color.textMuted },
   smartBtn: {
     borderRadius: radius.sm,
     backgroundColor: color.primary,
     paddingVertical: 6,
     paddingHorizontal: 12,
   },
-  smartBtnText: { ...type.label, fontSize: 10, color: color.textLight },
+  smartBtnText: { ...type.label, color: color.textLight },
 
   footer: {
     flexDirection: 'row',
@@ -511,6 +510,6 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
   },
-  saveDisabled: { backgroundColor: color.muted },
+  saveDisabled: { backgroundColor: color.disabled },
   saveText: { ...type.button, color: color.textLight },
 });

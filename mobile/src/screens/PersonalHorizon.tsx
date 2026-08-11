@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, EmptyState, Rule, SectionLabel } from '../components/primitives';
 import { CalendarButton, ScreenHeader } from '../components/ScreenHeader';
 import { SleepBars } from '../components/SleepBars';
+import { emotionLabel } from '../lib/emotion';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { cancelFollowUp } from '../notify';
 import { actions, todayEmotions, todayMeals, todayNight, useStore } from '../store';
@@ -93,7 +94,7 @@ export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep, onOpenCalenda
                 onPress={() => actions.toggleEmotion(tag)}
                 style={[styles.tag, on && styles.tagActive]}
               >
-                <Text style={[styles.tagText, on && styles.tagTextActive]}>{tag}</Text>
+                <Text style={[styles.tagText, on && styles.tagTextActive]}>{emotionLabel(tag)}</Text>
               </Pressable>
             );
           })}
@@ -185,8 +186,8 @@ const styles = StyleSheet.create({
   card: { padding: 16 },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   chartWrap: { marginTop: 20, marginBottom: 12 },
-  caption: { ...type.dataXs, color: 'rgba(26,29,32,0.45)', marginTop: 4 },
-  captionRight: { ...type.dataXs, color: 'rgba(26,29,32,0.45)', marginLeft: 'auto' },
+  caption: { ...type.dataXs, color: color.textMuted, marginTop: 4 },
+  captionRight: { ...type.dataXs, color: color.textMuted, marginLeft: 'auto' },
   link: { ...type.button, color: color.primary },
 
   legend: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingTop: 12 },
@@ -212,13 +213,13 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   tagActive: { backgroundColor: color.personal, borderColor: color.personal },
-  tagText: { ...type.label, color: 'rgba(26,29,32,0.6)' },
+  tagText: { ...type.label, color: color.textMuted },
   tagTextActive: { color: color.textLight },
 
   emptyBox: { padding: 16 },
   personRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   personText: { flex: 1 },
-  personDone: { ...type.dataXs, color: 'rgba(26,29,32,0.35)' },
+  personDone: { ...type.dataXs, color: color.textMuted },
   personBtn: {
     borderWidth: hairline.borderWidth,
     borderColor: color.muted,
@@ -228,11 +229,11 @@ const styles = StyleSheet.create({
   },
   /** A due follow-up carries the sage edge; the rest stay hairline-neutral. */
   personBtnDue: { borderColor: color.personal, backgroundColor: 'rgba(163,177,155,0.16)' },
-  personBtnText: { ...type.label, fontSize: 9, color: color.textDark },
+  personBtnText: { ...type.label, color: color.textDark },
   mealRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, padding: 16 },
   mealDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
-  mealMeta: { width: 52 },
-  mealTime: { ...type.dataXs, color: 'rgba(26,29,32,0.55)', marginTop: 3 },
-  mealKind: { ...type.label, fontSize: 9, color: 'rgba(26,29,32,0.38)', marginTop: 3 },
+  mealMeta: { width: 76 },
+  mealTime: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
+  mealKind: { ...type.label, color: color.textMuted, marginTop: 3 },
   mealText: { ...type.body, flex: 1 },
 });

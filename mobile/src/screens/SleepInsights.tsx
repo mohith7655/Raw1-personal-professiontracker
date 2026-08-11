@@ -181,17 +181,17 @@ const styles = StyleSheet.create({
     borderColor: color.muted,
   },
   pickerItemOn: { backgroundColor: color.primary, borderColor: color.primary },
-  pickerText: { ...type.dataXs, color: 'rgba(26,29,32,0.55)' },
+  pickerText: { ...type.dataXs, color: color.textMuted },
   pickerTextOn: { color: color.textLight },
 
   card: { padding: 16, marginHorizontal: 16 },
   headRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   chartWrap: { marginTop: 20, marginBottom: 12 },
-  caption: { ...type.dataXs, color: 'rgba(26,29,32,0.45)', marginTop: 4, maxWidth: 150, textAlign: 'right' },
+  caption: { ...type.dataXs, color: color.textMuted, marginTop: 4, maxWidth: 150, textAlign: 'right' },
 
   statRow: { flexDirection: 'row', paddingTop: 16, gap: 32 },
   stat: {},
-  statLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)' },
+  statLabel: { ...type.label, color: color.textMuted },
   statValue: { ...type.dataSm, marginTop: 4 },
 
   noteCard: {
@@ -201,6 +201,6 @@ const styles = StyleSheet.create({
     borderLeftWidth: 2,
     borderLeftColor: color.personal,
   },
-  noteLabel: { ...type.label, fontSize: 10, color: 'rgba(26,29,32,0.4)' },
+  noteLabel: { ...type.label, color: color.textMuted },
   noteText: { ...type.body, marginTop: 8 },
 });

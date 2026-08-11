@@ -105,8 +105,98 @@ create table if not exists public.projects (
   updated_at timestamptz not null default now()
 );
 
+-- ════════════════════════════════════════════════════════════════════════
+--  MEASURED — what the watch recorded, via Health Connect
+--
+--  One row per user per day. Every column is nullable because Health Connect
+--  returns only what some provider actually wrote: a day the watch was off the
+--  wrist has steps and nothing else, and a zero would be a claim the data does
+--  not support.
+--
+--  Nothing here is ever entered by hand, so there is no manual value to
+--  protect — the sync upserts on (user_id, date) and the newest read wins.
+-- ════════════════════════════════════════════════════════════════════════
+
+create table if not exists public.day_metrics (
+  user_id          uuid        not null references auth.users(id) on delete cascade,
+  date             date        not null,
+  steps            integer     check (steps >= 0),
+  distance_m       integer     check (distance_m >= 0),
+  floors           integer     check (floors >= 0),
+  active_kcal      integer     check (active_kcal >= 0),
+  total_kcal       integer     check (total_kcal >= 0),
+  exercise_minutes integer     check (exercise_minutes >= 0),
+  resting_hr       smallint    check (resting_hr between 20 and 250),
+  avg_hr           smallint    check (avg_hr between 20 and 250),
+  min_hr           smallint    check (min_hr between 20 and 250),
+  max_hr           smallint    check (max_hr between 20 and 250),
+  -- HRV (RMSSD, milliseconds). Samsung's stress score is derived from this and
+  -- is not itself readable through Health Connect; this is the nearest measure.
+  hrv_ms           numeric(6,2) check (hrv_ms >= 0),
+  spo2             numeric(5,2) check (spo2 between 0 and 100),
+  hydration_ml     integer     check (hydration_ml >= 0),
+  longest_still    integer     check (longest_still >= 0),
+  -- Derived, not measured: gaps of 45+ minutes with no steps. Stored as
+  -- [{"start":"11:05","end":"12:10","minutes":65}, …].
+  breaks           jsonb       not null default '[]'::jsonb,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  primary key (user_id, date)
+);
+
+-- ════════════════════════════════════════════════════════════════════════
+--  PEOPLE, QUESTIONS AND THE BREAK SCHEDULE
+--
+--  These three exist in the app but had no table. Without them a reinstall
+--  loses every follow-up, every question you wrote, and your working week.
+-- ════════════════════════════════════════════════════════════════════════
+
+create table if not exists public.people (
+  id           uuid        primary key default gen_random_uuid(),
+  user_id      uuid        not null references auth.users(id) on delete cascade,
+  date         date        not null default current_date,
+  time         time        not null,
+  name         text        not null check (char_length(name) between 1 and 120),
+  note         text        not null default '' check (char_length(note) <= 2000),
+  -- When to ask whether you followed up; null once it has been answered.
+  follow_up_at timestamptz,
+  followed_up  boolean     not null default false,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+
+create table if not exists public.asks (
+  id         uuid        primary key default gen_random_uuid(),
+  user_id    uuid        not null references auth.users(id) on delete cascade,
+  time       time        not null,
+  question   text        not null check (char_length(question) between 1 and 500),
+  -- Matches EntryType in the app: where the answer is filed.
+  type       text        not null check (type in
+               ('emotion','meal','sleep','person','idea','task','meeting')),
+  enabled    boolean     not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- One row per user, not one per break: the schedule is edited and read whole.
+create table if not exists public.break_schedule (
+  user_id    uuid        primary key references auth.users(id) on delete cascade,
+  enabled    boolean     not null default false,
+  -- 0 = Sunday, matching Date#getDay, which is what the app counts in.
+  days       smallint[]  not null default '{1,2,3,4,5}',
+  -- [{"id":"lunch","time":"13:00","minutes":45,"label":"Lunch"}, …]
+  slots      jsonb       not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
 -- ── Indexes ────────────────────────────────────────────────────────────
 -- Every screen queries "my rows, newest first" or "my rows for today".
+create index if not exists metrics_user_date_idx  on public.day_metrics (user_id, date desc);
+create index if not exists people_user_date_idx   on public.people   (user_id, date desc);
+-- The follow-up queue: open nudges only, soonest first.
+create index if not exists people_followup_idx    on public.people   (user_id, follow_up_at)
+  where followed_up = false and follow_up_at is not null;
+create index if not exists asks_user_time_idx     on public.asks     (user_id, time);
 create index if not exists nights_user_date_idx    on public.nights   (user_id, date desc);
 create index if not exists emotions_user_date_idx  on public.emotions (user_id, date desc);
 create index if not exists meals_user_date_idx     on public.meals    (user_id, date desc, time);
@@ -119,7 +209,7 @@ create index if not exists projects_user_idx       on public.projects (user_id) 
 do $$
 declare t text;
 begin
-  foreach t in array array['nights', 'ideas', 'tasks', 'meetings', 'projects'] loop
+  foreach t in array array['nights', 'ideas', 'tasks', 'meetings', 'projects', 'day_metrics', 'people', 'asks', 'break_schedule'] loop
     execute format('drop trigger if exists touch_%1$s on public.%1$s', t);
     execute format(
       'create trigger touch_%1$s before update on public.%1$s
@@ -137,7 +227,7 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['nights','emotions','meals','ideas','tasks','meetings','projects'] loop
+  foreach t in array array['nights','emotions','meals','ideas','tasks','meetings','projects','day_metrics','people','asks','break_schedule'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
 
@@ -175,6 +265,10 @@ alter table public.ideas    alter column user_id set default auth.uid();
 alter table public.tasks    alter column user_id set default auth.uid();
 alter table public.meetings alter column user_id set default auth.uid();
 alter table public.projects alter column user_id set default auth.uid();
+alter table public.day_metrics    alter column user_id set default auth.uid();
+alter table public.people         alter column user_id set default auth.uid();
+alter table public.asks           alter column user_id set default auth.uid();
+alter table public.break_schedule alter column user_id set default auth.uid();
 
 -- ════════════════════════════════════════════════════════════════════════
 --  Derived view — the dashboard's numbers in one round trip.

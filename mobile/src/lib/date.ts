@@ -40,6 +40,13 @@ export function shortDate(key: string): string {
   return `${d} ${months[m - 1]}`;
 }
 
+/** "2026-08-12" -> "Wed 12" — a row stamp for the by-date table. */
+export function rowDate(key: string): string {
+  const [y, m, d] = key.split('-').map(Number);
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return `${days[new Date(y, m - 1, d).getDay()]} ${d}`;
+}
+
 /** "SUN 27 JUL" — the dashboard's date stamp. */
 export function todayLabel(d: Date = new Date()): string {
   const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];

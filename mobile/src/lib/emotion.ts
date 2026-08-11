@@ -53,6 +53,17 @@ export function normaliseEmotion(raw: string): string {
 }
 
 /**
+ * How a stored tag is written on screen: JOY -> "Joy".
+ *
+ * The uppercase form is the storage key and the thing synonyms resolve to, so
+ * it stays as it is. Shown as-is it reads as shouting, and eight words in caps
+ * is exactly the kind of thing that has to be decoded rather than read.
+ */
+export function emotionLabel(tag: string): string {
+  return tag.charAt(0) + tag.slice(1).toLowerCase();
+}
+
+/**
  * Cleans up a list of tags the model proposed for one spoken mood.
  *
  * A sentence can carry two feelings at once ("tired but happy"), so this keeps

@@ -1,11 +1,3 @@
-// Deep imports: the package roots re-export every weight and italic, which
-// drags ~10MB of unused .ttf into the bundle.
-import { Fraunces_400Regular } from '@expo-google-fonts/fraunces/400Regular';
-import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
-import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
-import { JetBrainsMono_300Light } from '@expo-google-fonts/jetbrains-mono/300Light';
-import { JetBrainsMono_400Regular } from '@expo-google-fonts/jetbrains-mono/400Regular';
-import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
@@ -59,15 +51,8 @@ type Screen =
 const TRAVEL = 56;
 
 export default function App() {
-  const [fontsLoaded] = useFonts({
-    // Stand-ins for the licensed Larken / Switzer faces.
-    Larken: Fraunces_400Regular,
-    Switzer: Inter_400Regular,
-    SwitzerMedium: Inter_500Medium,
-    JetBrainsMono: JetBrainsMono_300Light,
-    JetBrainsMonoMedium: JetBrainsMono_400Regular,
-  });
-
+  // No webfonts to wait on: the app is set in the platform's own UI font, so
+  // there is nothing to download and nothing to hold the first frame back.
   const auth = useAuth();
   const account = auth.status === 'ready' ? auth.account : null;
 
@@ -93,8 +78,9 @@ export default function App() {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
   });
-  // A day opened from a metric list returns to that list, not to the grid.
-  const [dayOrigin, setDayOrigin] = React.useState<'calendar' | 'metric'>('calendar');
+  // A day opened from a metric list returns to that list, not to the grid —
+  // and one opened from the dashboard's table returns to the dashboard.
+  const [dayOrigin, setDayOrigin] = React.useState<'calendar' | 'metric' | 'dashboard'>('calendar');
 
   // The journal is namespaced per account, so a sign-in swaps the data set.
   React.useEffect(() => {
@@ -283,7 +269,14 @@ export default function App() {
   React.useEffect(() => {
     if (!REMINDERS_SUPPORTED || !hydrated) return;
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      if (!payloadOf(response)) return;
+      const payload = payloadOf(response);
+      if (!payload) return;
+      // A break nudge is the one reminder with nothing to answer. Tapping it
+      // should land on the journal, not open a page of questions.
+      if (payload.kind === 'break') {
+        go('dashboard');
+        return;
+      }
       setIntent(null);
       setSpeaking(false);
       go('dashboard');
@@ -292,7 +285,7 @@ export default function App() {
     return () => sub.remove();
   }, [go, hydrated, openCheckIn]);
 
-  if (!fontsLoaded || auth.status === 'loading') return null;
+  if (auth.status === 'loading') return null;
 
   if (auth.status === 'signedOut' || !account) {
     return (
@@ -323,6 +316,14 @@ export default function App() {
             go('calendar');
           }}
           onOpenQuestions={() => go('questions')}
+          onOpenDay={(date) => {
+            // The table mixes both horizons; the day it opens leads with the
+            // personal record, same default the dashboard's Month link uses.
+            setFocus('personal');
+            setFocusDay(date);
+            setDayOrigin('dashboard');
+            go('day');
+          }}
           onCheckIn={() => openCheckIn(true)}
           loading={!hydrated}
         />
@@ -417,7 +418,8 @@ export default function App() {
 
         <UniversalCapture intent={intent} onClose={() => setIntent(null)} />
         <ToastHost />
-        <StatusBar style={screen === 'dashboard' ? 'light' : 'dark'} />
+        {/* Every screen is dark text on white now, the status bar included. */}
+        <StatusBar style="dark" />
       </View>
     </SafeAreaProvider>
   );

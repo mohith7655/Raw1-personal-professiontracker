@@ -3,7 +3,7 @@ import { LayoutChangeEvent, View } from 'react-native';
 import Svg, { Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { fromMinutes, minutesOfDay } from '../lib/date';
 import { DEEP, LEVEL_LABEL, stageSeries } from '../lib/sleep';
-import { color, font } from '../theme';
+import { color } from '../theme';
 import type { Night } from '../types';
 
 const GUTTER = 58;
@@ -62,10 +62,8 @@ export function Chronogram({ night, height = 220 }: { night: Night; height?: num
               <SvgText
                 x={0}
                 y={y(level) + 3}
-                fill="rgba(26,29,32,0.4)"
-                fontSize={9}
-                fontFamily={font.bodyMedium}
-                letterSpacing={1}
+                fill={color.textMuted}
+                fontSize={13}
               >
                 {label}
               </SvgText>
@@ -105,9 +103,8 @@ export function Chronogram({ night, height = 220 }: { night: Night; height?: num
               <SvgText
                 x={x(m)}
                 y={plotH + 16}
-                fill="rgba(26,29,32,0.45)"
-                fontSize={10}
-                fontFamily={font.mono}
+                fill={color.textMuted}
+                fontSize={13}
                 textAnchor={m === 0 ? 'start' : 'middle'}
               >
                 {fromMinutes(bedMin + m)}

@@ -108,7 +108,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingRight: 16,
   },
-  revealText: { ...type.label, color: 'rgba(26,29,32,0.5)' },
+  revealText: { ...type.label, color: color.textMuted },
   slide: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -118,9 +118,9 @@ const styles = StyleSheet.create({
     backgroundColor: color.background,
   },
   slideNext: { backgroundColor: color.primary },
-  time: { ...type.dataXs, color: 'rgba(26,29,32,0.55)', width: 44 },
+  time: { ...type.dataXs, color: color.textMuted, width: 52 },
   title: { ...type.body, flex: 1 },
   textLight: { color: color.textLight },
-  textFaded: { color: 'rgba(26,29,32,0.35)' },
-  check: { ...type.dataXs, color: 'rgba(26,29,32,0.35)' },
+  textFaded: { color: color.textMuted },
+  check: { ...type.dataXs, color: color.textMuted },
 });
