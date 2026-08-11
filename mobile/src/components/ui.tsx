@@ -128,6 +128,37 @@ export function Pill({
   );
 }
 
+export type Stat = {
+  key: string;
+  label: string;
+  value: string;
+  unit?: string;
+  /** Nothing was measured: the figure holds the cell's shape, quietly. */
+  off?: boolean;
+};
+
+/**
+ * Three across: enough measures per row to scan down a column, wide enough for
+ * a number and its unit without either wrapping.
+ */
+export function StatGrid({ stats }: { stats: Stat[] }) {
+  return (
+    <View style={styles.statGrid}>
+      {stats.map((stat) => (
+        <View key={stat.key} style={styles.stat}>
+          <View style={styles.statValueRow}>
+            <Text style={[styles.statValue, stat.off && styles.statOff]}>{stat.value}</Text>
+            {stat.unit ? <Text style={styles.statUnit}>{stat.unit}</Text> : null}
+          </View>
+          <Text style={styles.statLabel} numberOfLines={1}>
+            {stat.label}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** Two cards side by side, each taking half the row. */
 export function Row({ children, gap = 12 }: { children: React.ReactNode; gap?: number }) {
   return <View style={[styles.row, { gap }]}>{children}</View>;
@@ -164,4 +195,12 @@ const styles = StyleSheet.create({
   pillText: { fontFamily: 'InterSemiBold', fontSize: 12, color: color.inkSoft },
 
   row: { flexDirection: 'row', alignItems: 'stretch' },
+
+  statGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14 },
+  stat: { width: '33.33%', paddingRight: 8 },
+  statValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
+  statValue: { fontFamily: 'InterBold', fontSize: 17, color: color.ink },
+  statOff: { color: color.inkFaint },
+  statUnit: { ...type.small, fontSize: 11.5, color: color.inkSoft },
+  statLabel: { ...type.small, fontSize: 11.5, color: color.inkSoft, marginTop: 1 },
 });

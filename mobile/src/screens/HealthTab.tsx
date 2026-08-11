@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Polyline, Rect } from 'react-native-svg';
-import { Blank, Card, Pill } from '../components/ui';
+import { Blank, Card, Pill, StatGrid, type Stat } from '../components/ui';
 import { dayKey, hoursLabel, todayLabel } from '../lib/date';
 import { band, baselineOf, readiness } from '../lib/health';
 import { rangeDays } from '../lib/range';
@@ -36,6 +36,34 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
   const hrvBase = baselineOf(state, (m) => m.hrv);
 
   const measured = !!body || !!night;
+
+  // Quantities that can honestly be zero, and rates that cannot.
+  const num = (v: number | undefined, digits = 0) => (v === undefined ? '0' : v.toFixed(digits));
+  const rate = (v: number | undefined, digits = 0) => (v === undefined ? '—' : v.toFixed(digits));
+
+  const detail: Stat[] = [
+    { key: 'distance', label: 'Distance', value: num((body?.distance ?? 0) / 1000, 2), unit: 'km' },
+    { key: 'floors', label: 'Floors', value: num(body?.floors) },
+    { key: 'active', label: 'Active', value: num(body?.activeCalories), unit: 'kcal' },
+    { key: 'burned', label: 'Burned', value: num(body?.totalCalories), unit: 'kcal' },
+    { key: 'exercise', label: 'Exercise', value: num(body?.exerciseMinutes), unit: 'min' },
+    { key: 'deep', label: 'Deep sleep', value: hoursLabel(night?.deep ?? 0), off: !night },
+    {
+      key: 'range',
+      label: 'HR range',
+      value:
+        body?.minHr !== undefined && body?.maxHr !== undefined
+          ? `${Math.round(body.minHr)}–${Math.round(body.maxHr)}`
+          : '—',
+      unit: 'bpm',
+      off: body?.minHr === undefined,
+    },
+    { key: 'avg', label: 'Average HR', value: rate(body?.avgHr), unit: 'bpm', off: body?.avgHr === undefined },
+    { key: 'spo2', label: 'SpO₂', value: rate(body?.spo2, 1), unit: '%', off: body?.spo2 === undefined },
+    { key: 'still', label: 'Longest still', value: num(body?.longestStill), unit: 'min' },
+    { key: 'bed', label: 'Asleep', value: night?.bed ?? '—', off: !night },
+    { key: 'wake', label: 'Awake', value: night?.wake ?? '—', off: !night },
+  ];
 
   return (
     <ScrollView
@@ -179,6 +207,32 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
           </Text>
         </Card>
       </View>
+
+      {/* Everything else the watch handed over. One card rather than nine,
+          because these are read together or not at all. */}
+      <Card style={styles.panel}>
+        <View style={styles.headLeft}>
+          <PulseIcon />
+          <Text style={type.eyebrow}>Everything else today</Text>
+        </View>
+        <StatGrid stats={detail} />
+        {body?.breaks && body.breaks.length > 0 && (
+          <>
+            <View style={styles.divider} />
+            <Text style={styles.groupLabel}>
+              Breaks · {body.breaks.length} away from the desk
+            </Text>
+            {body.breaks.map((b) => (
+              <View key={`${b.start}-${b.end}`} style={styles.breakRow}>
+                <Text style={styles.breakWhen}>
+                  {b.start}–{b.end}
+                </Text>
+                <Text style={type.small}>{b.minutes} min</Text>
+              </View>
+            ))}
+          </>
+        )}
+      </Card>
 
       {/* The one card that is an input as well as a reading. */}
       <Card style={styles.panel}>
@@ -356,6 +410,15 @@ const styles = StyleSheet.create({
   panelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headLeft: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   notice: { padding: 14 },
+  divider: { height: hairline.borderWidth, backgroundColor: color.line, marginVertical: 4 },
+  groupLabel: { ...type.eyebrow, fontSize: 10.5, color: color.inkFaint },
+  breakRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingVertical: 5,
+  },
+  breakWhen: { ...type.body, fontSize: 14, fontFamily: 'InterSemiBold' },
   // An unmeasured figure: present so the card keeps its shape, quiet
   // enough that it cannot be mistaken for a reading.
   off: { color: color.inkFaint },

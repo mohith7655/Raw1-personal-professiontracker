@@ -1,12 +1,13 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { Blank, Card } from '../components/ui';
+import { Card, StatGrid, type Stat } from '../components/ui';
 import { clockNow, dayKey, hoursLabel, shortDate } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
 import { addMonths, isFutureMonth, monthDays, monthGrid, monthLabel, WEEKDAYS } from '../lib/month';
 import {
   emotionsFor,
+  hydrationFor,
   ideasFor,
   mealsFor,
   meetingsFor,
@@ -181,7 +182,6 @@ function DaySummary({
   const tasks = tasksFor(state, date);
   const ideas = ideasFor(state, date);
 
-  const hasHealth = body?.steps !== undefined || !!night;
   const entries = [
     ...meals.map((m) => ({ id: m.id, at: m.time, kind: 'Meal', text: m.text })),
     ...people.map((p) => ({ id: p.id, at: p.time, kind: 'Person', text: p.name })),
@@ -190,7 +190,34 @@ function DaySummary({
     ...ideas.map((i) => ({ id: i.id, at: clockNow(new Date(i.ts)), kind: 'Idea', text: i.text })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
-  if (!hasHealth && moods.length === 0 && entries.length === 0) {
+  const water = hydrationFor(state, date);
+
+  // Quantities that can honestly be zero, and rates that cannot. A resting
+  // pulse of 0 is not a low reading, so those hold a dash instead.
+  const num = (v: number | undefined, digits = 0) =>
+    v === undefined ? '0' : v.toFixed(digits);
+  const rate = (v: number | undefined, digits = 0) =>
+    v === undefined ? '—' : v.toFixed(digits);
+
+  const activity: Stat[] = [
+    { key: 'distance', label: 'Distance', value: num((body?.distance ?? 0) / 1000, 2), unit: 'km' },
+    { key: 'floors', label: 'Floors', value: num(body?.floors) },
+    { key: 'active', label: 'Active', value: num(body?.activeCalories), unit: 'kcal' },
+    { key: 'total', label: 'Burned', value: num(body?.totalCalories), unit: 'kcal' },
+    { key: 'exercise', label: 'Exercise', value: num(body?.exerciseMinutes), unit: 'min' },
+    { key: 'water', label: 'Water', value: (water / 1000).toFixed(1), unit: 'L' },
+  ];
+
+  const vitals: Stat[] = [
+    { key: 'resting', label: 'Resting HR', value: rate(body?.restingHr), unit: 'bpm', off: body?.restingHr === undefined },
+    { key: 'avg', label: 'Average HR', value: rate(body?.avgHr), unit: 'bpm', off: body?.avgHr === undefined },
+    { key: 'range', label: 'HR range', value: body?.minHr !== undefined && body?.maxHr !== undefined ? `${Math.round(body.minHr)}–${Math.round(body.maxHr)}` : '—', unit: 'bpm', off: body?.minHr === undefined },
+    { key: 'hrv', label: 'HRV', value: rate(body?.hrv, 1), unit: 'ms', off: body?.hrv === undefined },
+    { key: 'spo2', label: 'SpO₂', value: rate(body?.spo2, 1), unit: '%', off: body?.spo2 === undefined },
+    { key: 'still', label: 'Longest still', value: num(body?.longestStill), unit: 'min' },
+  ];
+
+  if (!night && !body && moods.length === 0 && entries.length === 0 && water === 0) {
     return (
       <Card style={styles.emptyCard}>
         <Text style={type.bodyMuted}>Nothing recorded on this day.</Text>
@@ -200,32 +227,63 @@ function DaySummary({
 
   return (
     <View style={styles.summary}>
-      {hasHealth && (
-        <Card style={styles.panel}>
-          <View style={styles.panelHead}>
-            <PulseIcon />
-            <Text style={type.eyebrow}>Health</Text>
-          </View>
+      <Card style={styles.panel}>
+        <View style={styles.panelHead}>
+          <PulseIcon />
+          <Text style={type.eyebrow}>Health</Text>
+        </View>
 
-          {body?.steps !== undefined && (
-            <Meter
-              label="Steps"
-              value={body.steps.toLocaleString()}
-              fill={peaks.steps > 0 ? body.steps / peaks.steps : 0}
-              tint={color.primary}
-            />
-          )}
-          {night && (
-            <Meter
-              label="Sleep"
-              value={hoursLabel(night.total)}
-              fill={peaks.sleep > 0 ? night.total / peaks.sleep : 0}
-              tint={color.secondary}
-            />
-          )}
-          <Text style={styles.scaleNote}>Bars show the share of your best day this month.</Text>
-        </Card>
-      )}
+        <Meter
+          label="Steps"
+          value={(body?.steps ?? 0).toLocaleString()}
+          fill={peaks.steps > 0 ? (body?.steps ?? 0) / peaks.steps : 0}
+          tint={color.primary}
+          off={body?.steps === undefined}
+        />
+        <Meter
+          label="Sleep"
+          value={hoursLabel(night?.total ?? 0)}
+          fill={peaks.sleep > 0 ? (night?.total ?? 0) / peaks.sleep : 0}
+          tint={color.secondary}
+          off={!night}
+        />
+        <Text style={styles.scaleNote}>Bars show the share of your best day this month.</Text>
+
+        {/* The night in full, which the bar alone cannot carry. */}
+        {night && (
+          <View style={styles.sleepDetail}>
+            <Text style={type.small}>
+              {hoursLabel(night.deep)} deep · asleep {night.bed}, up {night.wake}
+              {night.source === 'health' ? ' · from the watch' : ''}
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.divider} />
+        <Text style={styles.groupLabel}>Movement</Text>
+        <StatGrid stats={activity} />
+
+        <View style={styles.divider} />
+        <Text style={styles.groupLabel}>Heart and breathing</Text>
+        <StatGrid stats={vitals} />
+
+        {body?.breaks && body.breaks.length > 0 && (
+          <>
+            <View style={styles.divider} />
+            <Text style={styles.groupLabel}>
+              Breaks · {body.breaks.length} away from the desk
+            </Text>
+            {body.breaks.map((b) => (
+              <View key={`${b.start}-${b.end}`} style={styles.breakRow}>
+                <Text style={styles.breakWhen}>
+                  {b.start}–{b.end}
+                </Text>
+                <Text style={type.small}>{b.minutes} min</Text>
+              </View>
+            ))}
+          </>
+        )}
+      </Card>
 
       {moods.length > 0 && (
         <Card style={styles.panel}>
@@ -278,21 +336,24 @@ function Meter({
   value,
   fill,
   tint,
+  off,
 }: {
   label: string;
   value: string;
   fill: number;
   tint: string;
+  /** Nothing was measured: the figure holds the row's shape, quietly. */
+  off?: boolean;
 }) {
   const pct = Math.max(0.04, Math.min(1, fill));
   return (
     <View style={styles.meter}>
       <View style={styles.meterHead}>
         <Text style={type.body}>{label}</Text>
-        <Text style={styles.meterValue}>{value}</Text>
+        <Text style={[styles.meterValue, off && styles.dim]}>{value}</Text>
       </View>
       <View style={styles.track}>
-        <View style={[styles.fill, { width: `${pct * 100}%`, backgroundColor: tint }]} />
+        {!off && <View style={[styles.fill, { width: `${pct * 100}%`, backgroundColor: tint }]} />}
       </View>
     </View>
   );
@@ -317,7 +378,11 @@ function moodTone(tags: string[]): 'good' | 'mixed' | 'low' {
 function FaceIcon({ tone, size }: { tone: 'good' | 'mixed' | 'low'; size: number }) {
   const tint = tone === 'good' ? color.secondary : tone === 'low' ? color.warn : color.inkSoft;
   const mouth =
-    tone === 'good' ? 'M8.5 14.5a4.5 4.5 0 0 0 7 0' : tone === 'low' ? 'M8.5 16a4.5 4.5 0 0 1 7 0' : 'M8.5 15h7';
+    tone === 'good'
+      ? 'M8.5 14.5a4.5 4.5 0 0 0 7 0'
+      : tone === 'low'
+        ? 'M8.5 16a4.5 4.5 0 0 1 7 0'
+        : 'M8.5 15h7';
 
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
@@ -430,6 +495,20 @@ const styles = StyleSheet.create({
   track: { height: 6, borderRadius: radius.full, backgroundColor: '#eef0f2', overflow: 'hidden' },
   fill: { height: '100%', borderRadius: radius.full },
   scaleNote: { ...type.small, fontSize: 12, color: color.inkFaint },
+  dim: { color: color.inkFaint },
+
+  sleepDetail: { marginTop: 2 },
+  divider: { height: hairline.borderWidth, backgroundColor: color.line, marginVertical: 4 },
+  groupLabel: { ...type.eyebrow, fontSize: 10.5, color: color.inkFaint },
+
+
+  breakRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingVertical: 5,
+  },
+  breakWhen: { ...type.body, fontSize: 14, fontFamily: 'InterSemiBold' },
 
   moodBody: { alignItems: 'center', gap: 10, paddingVertical: 6 },
   moodText: { ...type.body, fontFamily: 'InterSemiBold' },
