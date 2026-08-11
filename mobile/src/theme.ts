@@ -1,78 +1,149 @@
 import { StyleSheet, TextStyle } from 'react-native';
 
 /**
- * Personal Tracker design tokens.
+ * Horizon design system.
  *
- * Plain and legible on purpose. The system font at ordinary sizes, black text
- * on white, one grey for anything secondary, and a hairline rule where a
- * boundary is needed. Nothing here is decorative: no display serif, no
- * letter-spaced micro-caps, no monospace numerals, no faded greys that have to
- * be squinted at.
+ * Two horizons, two accents: blue is personal, emerald is professional, and a
+ * screen only ever wears one of them. Everything else is neutral — white cards
+ * on a light ground, one hairline, generous padding, and 16px corners.
+ *
+ * Token names track the Tailwind scale the design was specified in, so a class
+ * like `bg-primary` or `rounded-2xl` has an obvious counterpart here.
  */
+
 export const color = {
-  primary: '#1A1D20',
-  background: '#FFFFFF',
-  personal: '#4A6B4F',
-  professional: '#3D5A80',
-  surface: '#FFFFFF',
-  textDark: '#111315',
-  /** The one secondary tone. Passes AA on the background at every size. */
-  textMuted: '#5B6167',
-  textLight: '#FFFFFF',
-  /** Rules and borders. Never used for text. */
-  muted: '#D0D3D6',
-  /**
-   * A button that cannot be pressed yet. Dimmed, but still dark enough to hold
-   * white text — the old disabled grey put white on near-white and the label
-   * simply vanished.
-   */
-  disabled: '#767C82',
+  /** Personal horizon, and the app's default accent. */
+  primary: '#3b82f6',
+  primaryFixed: '#dbeafe',
+  primaryInk: '#1d4ed8',
+
+  /** Professional horizon. */
+  secondary: '#047857',
+  secondaryFixed: '#d1fae5',
+  secondaryInk: '#065f46',
+
+  /** The ground behind the cards. Cards themselves are white. */
+  surface: '#f8f9fa',
+  card: '#ffffff',
+  line: '#e5e7eb',
+
+  ink: '#111827',
+  inkSoft: '#6b7280',
+  inkFaint: '#9ca3af',
+  onAccent: '#ffffff',
+
+  /** Reserved for state, never decoration. */
+  good: '#059669',
+  warn: '#d97706',
+  danger: '#dc2626',
+
+  /** Measures that carry their own conventional colour on the health screen. */
+  heart: '#e11d48',
+  water: '#0ea5e9',
+  sleep: '#6366f1',
+
+  // ── migration shim ───────────────────────────────────────────────────
+  // The screens not yet rebuilt on the Horizon system read these names. They
+  // are aliases onto the palette above, not a second palette: an old screen
+  // picks up the new colours without being touched, and each one can be
+  // deleted as its screen is redrawn.
+  /** @deprecated use `surface` */
+  background: '#f8f9fa',
+  /** @deprecated use `ink` */
+  textDark: '#111827',
+  /** @deprecated use `inkSoft` */
+  textMuted: '#6b7280',
+  /** @deprecated use `onAccent` */
+  textLight: '#ffffff',
+  /** @deprecated use `line` */
+  muted: '#e5e7eb',
+  /** @deprecated use `primary` */
+  personal: '#3b82f6',
+  /** @deprecated use `secondary` */
+  professional: '#047857',
+  /** @deprecated use `inkFaint` */
+  disabled: '#9ca3af',
 } as const;
+
+export type Accent = 'primary' | 'secondary';
+
+/** The accent pair for a horizon, so a screen can be themed by one prop. */
+export const accentOf = (accent: Accent) =>
+  accent === 'secondary'
+    ? { base: color.secondary, fixed: color.secondaryFixed, ink: color.secondaryInk }
+    : { base: color.primary, fixed: color.primaryFixed, ink: color.primaryInk };
 
 export const radius = {
   none: 0,
-  sm: 4,
+  sm: 6,
+  md: 10,
+  lg: 12,
+  /** `rounded-2xl` — the card radius, and the default for anything raised. */
+  xl: 16,
+  full: 999,
 } as const;
 
-/**
- * Undefined means the platform's own UI font — San Francisco on iOS, Roboto on
- * Android. It is the face people already read everything else in, so it is the
- * one they read fastest. Kept as a token map so call sites need not change.
- */
 export const font = {
-  heading: undefined,
-  body: undefined,
-  bodyMedium: undefined,
-  mono: undefined,
-  monoMedium: undefined,
+  regular: 'Inter',
+  medium: 'InterMedium',
+  semibold: 'InterSemiBold',
+  bold: 'InterBold',
 } as const;
 
-/** 1px hairline — the only border in the system. No shadows anywhere. */
+/** 1px hairline. The only border in the system; cards carry no shadow. */
 export const hairline = {
   borderWidth: StyleSheet.hairlineWidth < 1 ? 1 : StyleSheet.hairlineWidth,
-  borderColor: color.muted,
+  borderColor: color.line,
 } as const;
 
-/**
- * Weight, not family, carries the hierarchy — and only three steps of it, so a
- * heading is obviously a heading without a second typeface to say so.
- */
 export const type = StyleSheet.create({
-  h1: { fontSize: 30, lineHeight: 36, fontWeight: '700', color: color.textDark } as TextStyle,
-  h2: { fontSize: 24, lineHeight: 30, fontWeight: '700', color: color.textDark } as TextStyle,
-  h3: { fontSize: 20, lineHeight: 26, fontWeight: '600', color: color.textDark } as TextStyle,
-  body: { fontSize: 17, lineHeight: 24, color: color.textDark },
-  /** Section and field names. Sentence case, full size — a label is text too. */
-  label: { fontSize: 15, fontWeight: '600', color: color.textMuted } as TextStyle,
-  button: { fontSize: 17, fontWeight: '600' } as TextStyle,
-  /** Numbers. Bold and large enough to read at arm's length. */
-  data: { fontSize: 28, fontWeight: '700', color: color.textDark } as TextStyle,
-  dataSm: { fontSize: 17, color: color.textDark },
-  dataXs: { fontSize: 15, color: color.textMuted },
+  /** Screen titles — "Health Status", "October 2023". */
+  h1: { fontFamily: font.bold, fontSize: 26, lineHeight: 32, color: color.ink } as TextStyle,
+  h2: { fontFamily: font.semibold, fontSize: 20, lineHeight: 26, color: color.ink } as TextStyle,
+  h3: { fontFamily: font.semibold, fontSize: 17, lineHeight: 22, color: color.ink } as TextStyle,
+
+  body: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.ink },
+  bodyMuted: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.inkSoft },
+  small: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: color.inkSoft },
+
+  /** Card eyebrows — "HEALTH SCORE", "STEPS". Small, spaced, never shouted. */
+  eyebrow: {
+    fontFamily: font.semibold,
+    fontSize: 11,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: color.inkSoft,
+  } as TextStyle,
+
+  /** The big number on a metric card. */
+  metric: { fontFamily: font.bold, fontSize: 30, lineHeight: 36, color: color.ink } as TextStyle,
+  metricSm: { fontFamily: font.bold, fontSize: 22, lineHeight: 28, color: color.ink } as TextStyle,
+  /** The unit or denominator trailing a metric. */
+  unit: { fontFamily: font.medium, fontSize: 13, color: color.inkSoft } as TextStyle,
+
+  button: { fontFamily: font.semibold, fontSize: 15 } as TextStyle,
+  tab: { fontFamily: font.medium, fontSize: 11 } as TextStyle,
+
+  // ── migration shim ───────────────────────────────────────────────────
+  // As with the colours above: the not-yet-rebuilt screens read these, and
+  // each disappears when its screen is redrawn on the styles above.
+  /** @deprecated use `eyebrow` */
+  label: {
+    fontFamily: font.semibold,
+    fontSize: 11,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: color.inkSoft,
+  } as TextStyle,
+  /** @deprecated use `metric` */
+  data: { fontFamily: font.bold, fontSize: 30, lineHeight: 36, color: color.ink } as TextStyle,
+  /** @deprecated use `body` */
+  dataSm: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.ink },
+  /** @deprecated use `small` */
+  dataXs: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: color.inkSoft },
 });
 
-export const space = (n: number) => n * 8;
+/** 4px base, matching the Tailwind spacing scale the design was drawn on. */
+export const space = (n: number) => n * 4;
 
-/** Screen transitions: 300ms ease-out, per spec. */
-export const TRANSITION_MS = 300;
-export const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+export const TRANSITION_MS = 220;

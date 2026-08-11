@@ -1,13 +1,23 @@
+// Deep imports: the package root re-exports every weight and italic, which
+// drags megabytes of unused .ttf into the bundle.
+import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
+import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
+import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
+import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
+import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
-import { Animated, AppState, BackHandler, Easing, StyleSheet, View } from 'react-native';
+import { Animated, AppState, BackHandler, Easing, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initAuth, useAuth } from './src/auth';
+import { AppHeader } from './src/components/AppHeader';
+import { BottomNav, type Tab } from './src/components/BottomNav';
 import { CheckIn } from './src/components/CheckIn';
 import { toast, ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
+import { VoiceFab } from './src/components/VoiceFab';
 import { dayKey } from './src/lib/date';
 import type { MetricKey } from './src/lib/metrics';
 import {
@@ -25,6 +35,7 @@ import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
 import { DayDetail } from './src/screens/DayDetail';
 import { MetricDetail } from './src/screens/MetricDetail';
 import { Overview } from './src/screens/Overview';
+import { PersonalDashboard } from './src/screens/PersonalDashboard';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { QuestionsScreen } from './src/screens/QuestionsScreen';
@@ -32,7 +43,7 @@ import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
 import { syncSleep } from './src/sleepSync';
 import { actions, getState, hydrate, unloadStore } from './src/store';
-import { color, TRANSITION_MS } from './src/theme';
+import { color, TRANSITION_MS, type } from './src/theme';
 import type { Domain } from './src/types';
 
 type Screen =
@@ -51,8 +62,15 @@ type Screen =
 const TRAVEL = 56;
 
 export default function App() {
-  // No webfonts to wait on: the app is set in the platform's own UI font, so
-  // there is nothing to download and nothing to hold the first frame back.
+  // Inter at four weights — the design system's only face, and the weights are
+  // what carries its hierarchy, so all four have to be present before paint.
+  const [fontsLoaded] = useFonts({
+    Inter: Inter_400Regular,
+    InterMedium: Inter_500Medium,
+    InterSemiBold: Inter_600SemiBold,
+    InterBold: Inter_700Bold,
+  });
+
   const auth = useAuth();
   const account = auth.status === 'ready' ? auth.account : null;
 
@@ -62,6 +80,8 @@ export default function App() {
 
   const [hydrated, setHydrated] = React.useState(false);
   const [screen, setScreen] = React.useState<Screen>('dashboard');
+  // Which of the four places the shell is showing.
+  const [tab, setTab] = React.useState<Tab>('personal');
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
   // The capture button opens the microphone, not the keyboard; the typed sheet
   // is what it falls back to. Mounted only while open so leaving it stops the
@@ -285,7 +305,7 @@ export default function App() {
     return () => sub.remove();
   }, [go, hydrated, openCheckIn]);
 
-  if (auth.status === 'loading') return null;
+  if (!fontsLoaded || auth.status === 'loading') return null;
 
   if (auth.status === 'signedOut' || !account) {
     return (
@@ -305,27 +325,55 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <View style={styles.root}>
-        <Overview
-          account={account}
-          onOpen={(domain: Domain) => go(domain)}
-          onCapture={() => setSpeaking(true)}
-          onOpenAccount={() => go('account')}
-          onOpenTimeline={() => go('timeline')}
-          onOpenCalendar={(domain: Domain) => {
-            setFocus(domain);
-            go('calendar');
-          }}
-          onOpenQuestions={() => go('questions')}
-          onOpenDay={(date) => {
-            // The table mixes both horizons; the day it opens leads with the
-            // personal record, same default the dashboard's Month link uses.
-            setFocus('personal');
-            setFocusDay(date);
-            setDayOrigin('dashboard');
-            go('day');
-          }}
-          onCheckIn={() => openCheckIn(true)}
-          loading={!hydrated}
+        {/* The tab shell. Header and nav are fixed; only the middle scrolls,
+            so the wordmark's accent and the way back are never scrolled off. */}
+        <View style={styles.shell}>
+          <AppHeader
+            accent={tab === 'professional' ? 'secondary' : 'primary'}
+            onMenu={() => setTab(tab === 'personal' ? 'professional' : 'personal')}
+            onAccount={() => go('account')}
+          />
+
+          {!hydrated ? (
+            <View style={styles.loading}>
+              <Text style={styles.loadingText}>Opening the journal…</Text>
+            </View>
+          ) : tab === 'personal' ? (
+            <PersonalDashboard
+              onCheckIn={() => openCheckIn(true)}
+              onOpenAccount={() => go('account')}
+            />
+          ) : (
+            // Not yet rebuilt on the Horizon system. The old screens still
+            // hold the data and stay reachable rather than being stubbed out.
+            <Overview
+              account={account}
+              onOpen={(domain: Domain) => go(domain)}
+              onCapture={() => setSpeaking(true)}
+              onOpenAccount={() => go('account')}
+              onOpenTimeline={() => go('timeline')}
+              onOpenCalendar={(domain: Domain) => {
+                setFocus(domain);
+                go('calendar');
+              }}
+              onOpenQuestions={() => go('questions')}
+              onOpenDay={(date) => {
+                setFocus('personal');
+                setFocusDay(date);
+                setDayOrigin('dashboard');
+                go('day');
+              }}
+              onCheckIn={() => openCheckIn(true)}
+              loading={false}
+            />
+          )}
+
+          <BottomNav active={tab} onChange={setTab} />
+        </View>
+
+        <VoiceFab
+          accent={tab === 'professional' ? 'secondary' : 'primary'}
+          onPress={() => setSpeaking(true)}
         />
 
         {showOverlay && (
@@ -426,13 +474,16 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
+  shell: { flex: 1 },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  loadingText: { ...type.bodyMuted },
   overlay: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: color.background,
+    backgroundColor: color.surface,
   },
 });
