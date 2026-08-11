@@ -17,3 +17,7 @@ web-build/
 # os
 .DS_Store
 Thumbs.db
+
+# built binaries — too large for git, and rebuildable
+*.apk
+*.aab

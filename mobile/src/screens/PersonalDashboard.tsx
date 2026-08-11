@@ -1,9 +1,10 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { Card } from '../components/ui';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
-import { pendingPrompts, slotOf, slotSeenId } from '../lib/prompts';
-import { Blank, Button, Card, Panel, Row, SectionTitle } from '../components/ui';
+import { pendingPrompts } from '../lib/prompts';
 import { cancelFollowUp } from '../notify';
 import {
   actions,
@@ -26,10 +27,14 @@ type Props = {
 /**
  * Personal Horizon — the day's wellbeing, and the one question still open.
  *
- * Every card here is drawn from a record that exists. Nothing is stubbed, no
- * figure is a placeholder, and a measure that was never taken is simply not on
- * the page: an empty grid says "nothing recorded today" once, rather than four
- * cards each holding a dash that has to be read to be dismissed.
+ * The four metric cards are always present, so the shape of the screen is the
+ * same at 6am as at midnight and a measure is never missed for having been
+ * absent. An unrecorded quantity reads 0; a rate that cannot truthfully be
+ * zero reads as a dash instead.
+ *
+ * The sync mark carries the difference between the two kinds of zero. A card
+ * showing 0 with the mark is the watch reporting nothing happened; the same 0
+ * without it is nobody having looked.
  */
 export function PersonalDashboard({ onCheckIn, onOpenAccount }: Props) {
   const state = useStore();
@@ -47,29 +52,54 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount }: Props) {
   const asking = pendingPrompts(state);
   const next = asking[0];
 
-  const metrics = [
-    night && { key: 'sleep', label: 'Sleep', value: hoursLabel(night.total), foot: `${hoursLabel(night.deep)} deep` },
-    emotions.length > 0 && {
-      key: 'mood',
-      label: 'Mood',
-      value: emotionLabel(emotions[0]),
-      foot: emotions.length > 1 ? `+${emotions.length - 1} more` : undefined,
+  const lastMeal = meals[meals.length - 1];
+  const metrics: {
+    key: string;
+    label: string;
+    value: string;
+    icon: React.ReactNode;
+    synced?: boolean;
+    done?: boolean;
+    quiet?: boolean;
+  }[] = [
+    {
+      key: 'sleep',
+      label: 'Sleep',
+      value: hoursLabel(night?.total ?? 0),
+      icon: <MoonIcon />,
+      // Only a night the watch handed over earns the mark.
+      synced: night?.source === 'health',
+      quiet: !night,
     },
-    body?.steps !== undefined && {
+    {
+      key: 'mood',
+      // A mood has no zero, so an unset one is a dash rather than a number.
+      label: 'Mood',
+      value: emotions.length ? emotions.map(emotionLabel).join(', ') : '—',
+      icon: <FaceIcon />,
+      quiet: emotions.length === 0,
+    },
+    {
       key: 'steps',
       label: 'Steps',
-      value: body.steps.toLocaleString(),
-      foot: body.distance !== undefined ? `${(body.distance / 1000).toFixed(1)} km` : undefined,
+      value: (body?.steps ?? 0).toLocaleString(),
+      icon: <WalkIcon />,
+      synced: body?.steps !== undefined,
+      quiet: body?.steps === undefined,
     },
-    meals.length > 0 && {
+    {
       key: 'meals',
       label: 'Meals',
-      value: String(meals.length),
-      foot: meals[meals.length - 1].kind
-        ? `${MEAL_LABEL[meals[meals.length - 1].kind!]} logged`
-        : meals[meals.length - 1].text,
+      value: lastMeal
+        ? lastMeal.kind
+          ? `${MEAL_LABEL[lastMeal.kind]} logged`
+          : lastMeal.text
+        : 'None yet',
+      icon: <MealIcon />,
+      done: !!lastMeal,
+      quiet: !lastMeal,
     },
-  ].filter(Boolean) as { key: string; label: string; value: string; foot?: string }[];
+  ];
 
   return (
     <ScrollView
@@ -80,101 +110,132 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount }: Props) {
       {/* Only once the watch has actually handed something over. */}
       {sync.enabled && sync.lastAt !== null && (
         <Pressable onPress={onOpenAccount} style={styles.syncBar} accessibilityRole="button">
-          <View style={styles.syncDot} />
-          <Text style={styles.syncText}>
-            Samsung Health · synced {relative(sync.lastAt)}
-          </Text>
+          <Svg width={12} height={12} viewBox="0 0 24 24">
+            <Path
+              d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"
+              stroke={color.inkSoft}
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+          </Svg>
+          <Text style={styles.syncText}>Samsung Health · last synced {relative(sync.lastAt)}</Text>
         </Pressable>
       )}
 
-      <SectionTitle>Today</SectionTitle>
-
       {next && (
         <Card style={styles.checkIn}>
-          <Text style={type.eyebrow}>Check-in</Text>
+          <View style={styles.checkInHead}>
+            <Text style={styles.checkInLabel}>Daily check-in</Text>
+            <Pressable
+              onPress={() => actions.markAnswered(next.id)}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss this question for today"
+            >
+              <Text style={styles.dots}>•••</Text>
+            </Pressable>
+          </View>
+
           <Text style={styles.question}>{next.question}</Text>
           {next.hint && <Text style={type.small}>{next.hint}</Text>}
-          <Row>
-            <Button label="Answer" onPress={onCheckIn} style={styles.grow} />
-            <Button
-              label="Skip"
-              variant="outline"
+
+          {/* Yes opens the check-in to record the detail; No is an answer in
+              itself, and closes the question for today without one. */}
+          <View style={styles.answers}>
+            <Pressable onPress={onCheckIn} accessibilityRole="button" style={styles.yes}>
+              <Text style={styles.yesText}>Yes</Text>
+            </Pressable>
+            <Pressable
               onPress={() => actions.markAnswered(next.id)}
-              style={styles.grow}
-            />
-          </Row>
+              accessibilityRole="button"
+              style={styles.no}
+            >
+              <Text style={styles.noText}>No</Text>
+            </Pressable>
+          </View>
+
           {asking.length > 1 && (
-            <Text style={type.small}>{asking.length - 1} more waiting</Text>
+            <Text style={styles.more}>{asking.length - 1} more waiting</Text>
           )}
         </Card>
       )}
 
-      {metrics.length === 0 ? (
-        <Card style={styles.emptyCard}>
-          <Text style={type.bodyMuted}>Nothing recorded today.</Text>
-          <Text style={type.small}>
-            Speak or type an entry, and it will appear here.
-          </Text>
-        </Card>
-      ) : (
-        <View style={styles.grid}>
-          {metrics.map((m) => (
-            <Card key={m.key} style={styles.metric}>
-              <Text style={type.eyebrow}>{m.label}</Text>
-              <Text style={type.metric} numberOfLines={1} adjustsFontSizeToFit>
-                {m.value}
-              </Text>
-              {m.foot ? <Text style={type.small} numberOfLines={1}>{m.foot}</Text> : null}
-            </Card>
-          ))}
-        </View>
-      )}
+      <View style={styles.grid}>
+        {metrics.map((m) => (
+          <Card key={m.key} style={styles.metric}>
+            <View style={styles.metricHead}>
+              <View style={styles.metricLabel}>
+                {m.icon}
+                <Text style={type.eyebrow}>{m.label}</Text>
+              </View>
+              {m.synced && <SyncMark />}
+              {m.done && <CheckMark />}
+            </View>
+            <Text
+              style={[
+                m.key === 'meals' && !m.quiet ? styles.metricText : type.metricSm,
+                // Nothing recorded yet: the figure is a placeholder holding the
+                // card's shape, and should not read as loudly as a real one.
+                m.quiet && styles.metricQuiet,
+              ]}
+              numberOfLines={2}
+            >
+              {m.value}
+            </Text>
+          </Card>
+        ))}
+      </View>
 
-      {/* Follow-ups first: a name that has come due is the only thing on this
-          screen with a deadline attached to it. */}
-      {due.length > 0 && (
-        <Panel title="Follow up">
-          {due.map((person, i) => (
-            <View key={person.id} style={[styles.person, i > 0 && styles.divided]}>
+      {(due.length > 0 || people.length > 0) && (
+        <>
+          <Text style={styles.sectionLabel}>People met</Text>
+
+          {/* Due follow-ups lead: they are the only rows with a deadline. */}
+          {due.map((person) => (
+            <Card key={person.id} style={styles.person}>
               <Avatar name={person.name} tone="due" />
               <View style={styles.personText}>
-                <Text style={type.body}>{person.name}</Text>
+                <Text style={styles.personName}>{person.name}</Text>
                 <Text style={type.small} numberOfLines={1}>
                   Met {agoLabel(person.date)}
                 </Text>
               </View>
-              <Button
-                label="Done"
-                variant="quiet"
+              <Pressable
                 onPress={() => {
                   void cancelFollowUp(person.reminderId);
                   actions.closeFollowUp(person.id, true);
                 }}
-                style={styles.smallBtn}
-              />
-            </View>
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={`Mark ${person.name} as followed up`}
+              >
+                <Text style={styles.action}>Follow up</Text>
+              </Pressable>
+            </Card>
           ))}
-        </Panel>
-      )}
 
-      {people.length > 0 && (
-        <Panel title="People met today">
-          {people.map((person, i) => (
-            <View key={person.id} style={[styles.person, i > 0 && styles.divided]}>
+          {people.map((person) => (
+            <Card key={person.id} style={styles.person}>
               <Avatar name={person.name} />
               <View style={styles.personText}>
-                <Text style={type.body}>{person.name}</Text>
+                <Text style={styles.personName}>{person.name}</Text>
                 <Text style={type.small} numberOfLines={1}>
-                  {person.time} · {person.note}
+                  {person.note || person.time}
                 </Text>
               </View>
-            </View>
+              <Pressable
+                onPress={onCheckIn}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={`Add a note about ${person.name}`}
+              >
+                <Text style={styles.action}>Add note</Text>
+              </Pressable>
+            </Card>
           ))}
-        </Panel>
-      )}
-
-      {!next && metrics.length === 0 && people.length === 0 && (
-        <Blank>Your day starts empty. Nothing is filled in for you.</Blank>
+        </>
       )}
     </ScrollView>
   );
@@ -197,58 +258,162 @@ function Avatar({ name, tone }: { name: string; tone?: 'due' }) {
   );
 }
 
-/** "3 minutes ago", "2 hours ago" — the sync bar's only claim. */
+/** Marks a figure the watch supplied rather than a person. */
+const SyncMark = () => (
+  <Svg width={12} height={12} viewBox="0 0 24 24">
+    <Path
+      d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"
+      stroke={color.inkFaint}
+      strokeWidth={2.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
+  </Svg>
+);
+
+const CheckMark = () => (
+  <Svg width={13} height={13} viewBox="0 0 24 24">
+    <Circle cx={12} cy={12} r={9.5} stroke={color.secondary} strokeWidth={1.8} fill="none" />
+    <Path
+      d="M8 12.4l2.8 2.8L16 9.6"
+      stroke={color.secondary}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
+  </Svg>
+);
+
+const MoonIcon = () => (
+  <Svg width={13} height={13} viewBox="0 0 24 24">
+    <Path
+      d="M20 14.2A8.2 8.2 0 0 1 9.8 4 8.4 8.4 0 1 0 20 14.2z"
+      stroke={color.sleep}
+      strokeWidth={1.9}
+      strokeLinejoin="round"
+      fill="none"
+    />
+  </Svg>
+);
+
+const FaceIcon = () => (
+  <Svg width={13} height={13} viewBox="0 0 24 24">
+    <Circle cx={12} cy={12} r={9} stroke={color.primary} strokeWidth={1.9} fill="none" />
+    <Circle cx={9.2} cy={10} r={1} fill={color.primary} />
+    <Circle cx={14.8} cy={10} r={1} fill={color.primary} />
+    <Path
+      d="M8.6 14.6a4.4 4.4 0 0 0 6.8 0"
+      stroke={color.primary}
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      fill="none"
+    />
+  </Svg>
+);
+
+const WalkIcon = () => (
+  <Svg width={13} height={13} viewBox="0 0 24 24">
+    <Circle cx={13} cy={4.4} r={1.9} fill={color.primary} />
+    <Path
+      d="M9 21l2.4-5.6 1-4.4 3.6 2 1.6 3.4M9.4 11.2l3-2.4 2.6 1 2.4 1.4"
+      stroke={color.primary}
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
+  </Svg>
+);
+
+const MealIcon = () => (
+  <Svg width={13} height={13} viewBox="0 0 24 24">
+    <Path
+      d="M6 3v8a2.5 2.5 0 0 0 5 0V3M8.5 11v10M17 3c-1.7 1.2-2.5 3-2.5 5.5S15.3 12 17 12.5V21"
+      stroke={color.warn}
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
+  </Svg>
+);
+
 function relative(at: number): string {
   const mins = Math.max(0, Math.round((Date.now() - at) / 60000));
   if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 60) return `${mins}m ago`;
   const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? '' : 's'} ago`;
+  return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 16, paddingBottom: 96 },
+  content: { padding: 16, gap: 12, paddingBottom: 96 },
 
   syncBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     backgroundColor: '#eef0f2',
-    borderRadius: radius.full,
-    paddingVertical: 8,
+    borderRadius: radius.md,
+    paddingVertical: 9,
     paddingHorizontal: 12,
-    alignSelf: 'flex-start',
   },
-  syncDot: { width: 7, height: 7, borderRadius: radius.full, backgroundColor: color.good },
-  syncText: { ...type.small, color: color.inkSoft },
+  syncText: { ...type.small, fontSize: 12.5 },
 
-  checkIn: { padding: 16, gap: 12 },
-  question: { ...type.h2, fontSize: 19, lineHeight: 25 },
-  grow: { flex: 1 },
+  checkIn: { padding: 18, gap: 10 },
+  checkInHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  checkInLabel: {
+    ...type.eyebrow,
+    color: color.primary,
+  },
+  dots: { color: color.inkFaint, fontSize: 15, letterSpacing: 1 },
+  question: { fontFamily: 'InterBold', fontSize: 22, lineHeight: 28, color: color.ink },
 
-  emptyCard: { padding: 20, gap: 6 },
+  answers: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  yes: {
+    flex: 1,
+    backgroundColor: color.primary,
+    borderRadius: radius.md,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  yesText: { ...type.button, color: color.onAccent },
+  no: {
+    flex: 1,
+    borderRadius: radius.md,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  noText: { ...type.button, color: color.ink },
+  more: { ...type.small, fontSize: 12 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  // Two up, with the gap taken out of the halves rather than the page margin.
-  metric: { width: '48%', flexGrow: 1, padding: 16, gap: 6, minHeight: 104 },
+  metric: { width: '48%', flexGrow: 1, padding: 14, gap: 8, minHeight: 92 },
+  metricHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  metricLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  metricText: { ...type.body, fontFamily: 'InterSemiBold', color: color.warn },
+  metricQuiet: { color: color.inkFaint },
 
-  person: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
-  divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
+  sectionLabel: { ...type.eyebrow, marginTop: 8 },
+  person: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
   personText: { flex: 1 },
-  smallBtn: { paddingVertical: 9, paddingHorizontal: 14 },
+  personName: { ...type.body, fontFamily: 'InterSemiBold' },
+  action: { ...type.body, fontSize: 14, fontFamily: 'InterSemiBold', color: color.primary },
 
   avatar: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     borderRadius: radius.full,
-    backgroundColor: color.primaryFixed,
+    backgroundColor: '#eef0f2',
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarDue: { backgroundColor: '#fee2e2' },
-  avatarText: { fontFamily: 'InterSemiBold', fontSize: 13, color: color.primaryInk },
+  avatarText: { fontFamily: 'InterSemiBold', fontSize: 14, color: color.inkSoft },
   avatarTextDue: { color: '#b91c1c' },
 });

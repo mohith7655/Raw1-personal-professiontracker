@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
-import { DEFAULT_BREAKS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, type Ask, type BreakSchedule, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
+import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type BreakSchedule, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -25,6 +25,8 @@ const EMPTY: State = {
   meetings: [],
   projects: [],
   reminders: DEFAULT_REMINDERS,
+  goals: DEFAULT_GOALS,
+  hydration: {},
   breaks: DEFAULT_BREAKS,
   asks: [],
   sleepSync: DEFAULT_SLEEP_SYNC,
@@ -165,6 +167,17 @@ export const actions = {
       ...state,
       metrics: Object.fromEntries(kept.map((date) => [date, metrics[date]])),
     });
+  },
+
+  setGoals(patch: Partial<Goals>) {
+    commit({ ...state, goals: { ...state.goals, ...patch } });
+  },
+
+  /** One glass. Tapping is the only way water gets in by hand. */
+  addWater(ml: number = GLASS_ML) {
+    const date = dayKey();
+    const next = Math.max(0, (state.hydration[date] ?? 0) + ml);
+    commit({ ...state, hydration: { ...state.hydration, [date]: next } });
   },
 
   /** Whole-schedule write; the screen edits a copy and commits it. */
@@ -505,6 +518,16 @@ export function metricsFor(s: State, date: string): DayMetrics | undefined {
 }
 
 export const todayMetrics = (s: State) => metricsFor(s, dayKey());
+
+/**
+ * Water for a day: whichever source says more.
+ *
+ * Adding them would double-count a glass logged here and also written to
+ * Health Connect by another app, and there is no way to tell those apart.
+ */
+export function hydrationFor(s: State, date: string): number {
+  return Math.max(s.hydration[date] ?? 0, metricsFor(s, date)?.hydration ?? 0);
+}
 
 export function emotionsFor(s: State, date: string): string[] {
   return s.emotions[date] ?? [];

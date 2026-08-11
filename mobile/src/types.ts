@@ -210,6 +210,25 @@ export const DEFAULT_BREAKS: BreakSchedule = {
 
 export const WEEKDAY_LABEL = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/**
+ * What you are aiming for.
+ *
+ * These carry defaults, which is not the same as inventing data: a target is a
+ * setting the app is entitled to have an opinion about until you change it,
+ * whereas a *reading* has to come from somewhere real. Nothing here is ever
+ * displayed as though it were measured.
+ */
+export type Goals = {
+  steps: number;
+  /** Millilitres a day. */
+  hydrationMl: number;
+};
+
+export const DEFAULT_GOALS: Goals = { steps: 10000, hydrationMl: 2500 };
+
+/** One tap of the hydration button. */
+export const GLASS_ML = 250;
+
 /** Local notification schedule. Times are HH:MM in the device's timezone. */
 export type Reminders = {
   enabled: boolean;
@@ -239,6 +258,15 @@ export type State = {
   meetings: Meeting[];
   projects: Project[];
   reminders: Reminders;
+  goals: Goals;
+  /**
+   * date -> millilitres logged in this app by hand.
+   *
+   * Kept apart from `metrics[date].hydration`, which is whatever another app
+   * wrote into Health Connect. The screen shows the larger of the two rather
+   * than the sum: the same glass of water logged in two places is one glass.
+   */
+  hydration: Record<string, number>;
   /** When to stop working and when to start again, by day of the week. */
   breaks: BreakSchedule;
   /** Questions the user set up, in the order they run through the day. */

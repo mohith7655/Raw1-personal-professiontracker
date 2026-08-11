@@ -32,7 +32,9 @@ import { payloadOf, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
+import { CalendarTab } from './src/screens/CalendarTab';
 import { DayDetail } from './src/screens/DayDetail';
+import { HealthTab } from './src/screens/HealthTab';
 import { MetricDetail } from './src/screens/MetricDetail';
 import { Overview } from './src/screens/Overview';
 import { PersonalDashboard } from './src/screens/PersonalDashboard';
@@ -325,8 +327,15 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <View style={styles.root}>
-        {/* The tab shell. Header and nav are fixed; only the middle scrolls,
-            so the wordmark's accent and the way back are never scrolled off. */}
+        {/* Header and screen stack normally; the nav does not.
+
+            The bar is pinned to the bottom of the viewport rather than being
+            the last child of a flex column, because as a flex sibling its
+            position depended on the scroller above it yielding space — and
+            when that failed the bar was pushed off a page whose body cannot
+            scroll, so it was unreachable rather than merely low. Pinned, it is
+            visible whatever the screen above it does. Screens clear it with
+            bottom padding. */}
         <View style={styles.shell}>
           <AppHeader
             accent={tab === 'professional' ? 'secondary' : 'primary'}
@@ -339,13 +348,24 @@ export default function App() {
               <Text style={styles.loadingText}>Opening the journal…</Text>
             </View>
           ) : tab === 'personal' ? (
-            <PersonalDashboard
-              onCheckIn={() => openCheckIn(true)}
-              onOpenAccount={() => go('account')}
-            />
+            <View style={styles.body}>
+              <PersonalDashboard
+                onCheckIn={() => openCheckIn(true)}
+                onOpenAccount={() => go('account')}
+              />
+            </View>
+          ) : tab === 'health' ? (
+            <View style={styles.body}>
+              <HealthTab onOpenAccount={() => go('account')} />
+            </View>
+          ) : tab === 'calendar' ? (
+            <View style={styles.body}>
+              <CalendarTab />
+            </View>
           ) : (
             // Not yet rebuilt on the Horizon system. The old screens still
             // hold the data and stay reachable rather than being stubbed out.
+            <View style={styles.body}>
             <Overview
               account={account}
               onOpen={(domain: Domain) => go(domain)}
@@ -366,10 +386,12 @@ export default function App() {
               onCheckIn={() => openCheckIn(true)}
               loading={false}
             />
+            </View>
           )}
 
-          <BottomNav active={tab} onChange={setTab} />
         </View>
+
+        <BottomNav active={tab} onChange={setTab} style={styles.nav} />
 
         <VoiceFab
           accent={tab === 'professional' ? 'secondary' : 'primary'}
@@ -475,8 +497,11 @@ export default function App() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
-  shell: { flex: 1 },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  shell: { flex: 1, minHeight: 0 },
+  nav: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  // See the shell comment above: minHeight 0 is load-bearing, not tidiness.
+  body: { flex: 1, minHeight: 0 },
+  loading: { flex: 1, minHeight: 0, alignItems: 'center', justifyContent: 'center' },
   loadingText: { ...type.bodyMuted },
   overlay: {
     position: 'absolute',

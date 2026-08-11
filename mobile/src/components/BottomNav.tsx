@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { color, hairline, radius, type } from '../theme';
@@ -15,39 +15,32 @@ export const TABS: { key: Tab; label: string }[] = [
 ];
 
 /**
- * Which accent a tab wears when it is the active one.
+ * The bottom bar.
  *
- * Personal is blue and professional is emerald, because that split is the
- * whole premise of the app. Health and Calendar span both horizons, so they
- * take the default blue rather than inventing a third colour for themselves.
+ * One active tone for all four tabs rather than the horizon accents used above
+ * it: this bar is the one element present on every screen, and a colour that
+ * changed underfoot would make the most fixed thing on screen the least
+ * predictable. Idle tabs are dark, not grey — they are destinations, and a
+ * faded tab reads as a disabled one.
  */
-const TINT: Record<Tab, string> = {
-  personal: color.primary,
-  professional: color.secondary,
-  health: color.primary,
-  calendar: color.primary,
-};
-
-const FIXED: Record<Tab, string> = {
-  personal: color.primaryFixed,
-  professional: color.secondaryFixed,
-  health: color.primaryFixed,
-  calendar: color.primaryFixed,
-};
-
 export function BottomNav({
   active,
   onChange,
+  style,
 }: {
   active: Tab;
   onChange: (tab: Tab) => void;
+  /** The caller pins this to the bottom of the viewport. */
+  style?: ViewStyle;
 }) {
   const insets = useSafeAreaInsets();
 
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 8) }, style]}>
       {TABS.map(({ key, label }) => {
         const on = key === active;
+        const tint = on ? color.navActive : color.navIdle;
+
         return (
           <Pressable
             key={key}
@@ -57,12 +50,14 @@ export function BottomNav({
             accessibilityLabel={label}
             style={styles.tab}
           >
-            {/* The pill sits behind the icon only — a selected tab reads as a
-                held position, and the label stays on the baseline either way. */}
-            <View style={[styles.pill, on && { backgroundColor: FIXED[key] }]}>
-              <TabIcon tab={key} color={on ? TINT[key] : color.inkFaint} />
+            {/* The pill sits behind the icon only, so the label keeps its
+                baseline whether or not the tab is the active one. */}
+            <View style={[styles.pill, on && styles.pillOn]}>
+              <TabIcon tab={key} tint={tint} />
             </View>
-            <Text style={[type.tab, { color: on ? TINT[key] : color.inkFaint }]}>{label}</Text>
+            <Text style={[styles.label, { color: tint }, on && styles.labelOn]} numberOfLines={1}>
+              {label}
+            </Text>
           </Pressable>
         );
       })}
@@ -70,15 +65,24 @@ export function BottomNav({
   );
 }
 
-function TabIcon({ tab, color: stroke }: { tab: Tab; color: string }) {
-  const common = { stroke, strokeWidth: 1.8, fill: 'none' } as const;
+function TabIcon({ tab, tint }: { tab: Tab; tint: string }) {
+  const line = { stroke: tint, strokeWidth: 1.8, fill: 'none' } as const;
 
   if (tab === 'personal') {
+    // A person and a pencil: this is the half of the app you write yourself.
     return (
       <Svg width={22} height={22} viewBox="0 0 24 24">
-        <Circle cx={11} cy={8} r={3.6} {...common} />
-        <Path d="M4.5 19.2c0-3.3 2.9-5.6 6.5-5.6 1.2 0 2.3.3 3.2.7" {...common} strokeLinecap="round" />
-        <Path d="M15.5 19.5l4.6-4.6a1.4 1.4 0 0 0-2-2l-4.6 4.6v2h2z" {...common} strokeLinejoin="round" />
+        <Circle cx={10.5} cy={7.5} r={3.5} {...line} />
+        <Path
+          d="M4 19.5c0-3.2 2.9-5.5 6.5-5.5 1 0 1.9.2 2.7.5"
+          {...line}
+          strokeLinecap="round"
+        />
+        <Path
+          d="M14.8 20.2l4.8-4.8a1.45 1.45 0 0 0-2.05-2.05l-4.8 4.8v2.05h2.05z"
+          {...line}
+          strokeLinejoin="round"
+        />
       </Svg>
     );
   }
@@ -86,22 +90,21 @@ function TabIcon({ tab, color: stroke }: { tab: Tab; color: string }) {
   if (tab === 'professional') {
     return (
       <Svg width={22} height={22} viewBox="0 0 24 24">
-        <Rect x={3} y={7.5} width={18} height={12.5} rx={2.2} {...common} />
-        <Path d="M9 7.5V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5" {...common} strokeLinecap="round" />
-        <Path d="M3 12.5h18" {...common} />
+        <Rect x={3} y={7} width={18} height={13} rx={2.4} {...line} />
+        <Path d="M9 7V5.6A1.6 1.6 0 0 1 10.6 4h2.8A1.6 1.6 0 0 1 15 5.6V7" {...line} strokeLinecap="round" />
       </Svg>
     );
   }
 
   if (tab === 'health') {
+    // A trace, not a heart: this screen is measurements, not affection.
     return (
       <Svg width={22} height={22} viewBox="0 0 24 24">
         <Path
-          d="M12 20s-7-4.4-7-9.2A4 4 0 0 1 12 8a4 4 0 0 1 7-1.2c0 4.8-7 13.2-7 13.2z"
-          stroke={stroke}
-          strokeWidth={1.8}
+          d="M2.5 12h4L9 6.5l4 11 2.5-5.5h6"
+          {...line}
+          strokeLinecap="round"
           strokeLinejoin="round"
-          fill="none"
         />
       </Svg>
     );
@@ -109,8 +112,8 @@ function TabIcon({ tab, color: stroke }: { tab: Tab; color: string }) {
 
   return (
     <Svg width={22} height={22} viewBox="0 0 24 24">
-      <Rect x={3.5} y={5} width={17} height={15} rx={2.2} {...common} />
-      <Path d="M3.5 9.5h17M8.5 3.5v3M15.5 3.5v3" {...common} strokeLinecap="round" />
+      <Rect x={3.5} y={5} width={17} height={15.5} rx={2.4} {...line} />
+      <Path d="M3.5 9.5h17M8.5 3.2v3.4M15.5 3.2v3.4" {...line} strokeLinecap="round" />
     </Svg>
   );
 }
@@ -124,12 +127,15 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingHorizontal: 4,
   },
-  tab: { flex: 1, alignItems: 'center', gap: 3, paddingVertical: 2 },
+  tab: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 2 },
   pill: {
-    width: 60,
-    height: 30,
+    width: 62,
+    height: 32,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  pillOn: { backgroundColor: color.navActiveFixed },
+  label: { ...type.tab, fontSize: 11.5 },
+  labelOn: { fontFamily: 'InterSemiBold' },
 });

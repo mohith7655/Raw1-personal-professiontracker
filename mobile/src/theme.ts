@@ -42,6 +42,18 @@ export const color = {
   water: '#0ea5e9',
   sleep: '#6366f1',
 
+  /**
+   * The bottom bar keeps its own three tones.
+   *
+   * It sits under every screen, so it does not take the accent of whichever
+   * horizon is above it — a bar that changed colour on each tab would make the
+   * one fixed thing on screen the least stable. The idle tone is deliberately
+   * dark: these are the app's four destinations, not disabled controls.
+   */
+  navActive: '#047857',
+  navActiveFixed: '#a7f3d0',
+  navIdle: '#374151',
+
   // ── migration shim ───────────────────────────────────────────────────
   // The screens not yet rebuilt on the Horizon system read these names. They
   // are aliases onto the palette above, not a second palette: an old screen
