@@ -3,6 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
+import { isUuid, uuid } from './lib/uuid';
 import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type BreakSchedule, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
 
 /**
@@ -51,7 +52,12 @@ function commit(next: State) {
   });
 }
 
-const id = () => Math.random().toString(36).slice(2, 10);
+/**
+ * Row ids are UUIDs because Postgres will not accept anything else in a `uuid`
+ * primary key. They were eight base-36 characters until the cloud mirror
+ * existed; `migrateIds` below carries those forward.
+ */
+const id = () => uuid();
 
 // ── hydration ───────────────────────────────────────────────────────────
 
@@ -72,11 +78,71 @@ export async function hydrate(nextScope: string) {
 
   try {
     const raw = await AsyncStorage.getItem(keyFor(nextScope));
-    state = raw ? { ...EMPTY, ...JSON.parse(raw) } : EMPTY;
+    state = raw ? migrateIds({ ...EMPTY, ...JSON.parse(raw) }) : EMPTY;
   } catch {
     state = EMPTY;
   }
   emit();
+}
+
+/**
+ * Re-mints any id that predates UUIDs, so an existing journal can be mirrored.
+ *
+ * Ids are internal: nothing outside this module holds one across a restart,
+ * and the follow-up notifications that embed a person's id are cancelled and
+ * re-armed by `resyncAll` on every launch. Break-slot ids are left alone —
+ * they live inside a jsonb column, never a key column, and 'lunch' reads
+ * better in a notification payload than a UUID does.
+ *
+ * Returns the same object when there is nothing to do, which is every launch
+ * after the first.
+ */
+function migrateIds(loaded: State): State {
+  const stale = (rows: { id: string }[]) => rows.some((r) => !isUuid(r.id));
+  const fix = <T extends { id: string }>(rows: T[]): T[] =>
+    rows.map((r) => (isUuid(r.id) ? r : { ...r, id: uuid() }));
+
+  const lists = [loaded.meals, loaded.people, loaded.ideas, loaded.tasks, loaded.meetings, loaded.projects, loaded.asks];
+  if (!lists.some(stale)) return loaded;
+
+  return {
+    ...loaded,
+    meals: fix(loaded.meals),
+    people: fix(loaded.people),
+    ideas: fix(loaded.ideas),
+    tasks: fix(loaded.tasks),
+    meetings: fix(loaded.meetings),
+    projects: fix(loaded.projects),
+    asks: fix(loaded.asks),
+  };
+}
+
+/**
+ * Replaces the journal with what the cloud held.
+ *
+ * Only ever called into an empty journal — see the note in cloud.ts on why a
+ * pull never merges. The commit writes it straight to disk, so the download
+ * survives even if the app is closed before anything else happens.
+ */
+export function applyPulled(pulled: Partial<State>) {
+  commit(migrateIds({ ...EMPTY, ...pulled }));
+}
+
+/** Whether this journal has anything in it — the test a pull is gated on. */
+export function isEmptyJournal(s: State = state): boolean {
+  return (
+    s.nights.length === 0 &&
+    s.meals.length === 0 &&
+    s.people.length === 0 &&
+    s.ideas.length === 0 &&
+    s.tasks.length === 0 &&
+    s.meetings.length === 0 &&
+    s.projects.length === 0 &&
+    s.asks.length === 0 &&
+    Object.keys(s.metrics).length === 0 &&
+    Object.keys(s.emotions).length === 0 &&
+    Object.keys(s.hydration).length === 0
+  );
 }
 
 /** Drops the in-memory journal without touching what is on disk. */
@@ -92,6 +158,9 @@ function subscribe(fn: () => void) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
+
+/** Every write, for listeners outside React — the cloud mirror is the only one. */
+export const subscribeStore = subscribe;
 
 const getSnapshot = () => state;
 

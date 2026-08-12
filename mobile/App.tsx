@@ -45,7 +45,8 @@ import { QuestionsScreen } from './src/screens/QuestionsScreen';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
 import { syncSleep } from './src/sleepSync';
-import { actions, getState, hydrate, unloadStore } from './src/store';
+import { applyPulled, actions, getState, hydrate, isEmptyJournal, subscribeStore, unloadStore } from './src/store';
+import { cancelPush, pullState, resetSync, schedulePush } from './src/cloud';
 import { color, TRANSITION_MS, type } from './src/theme';
 import type { Domain } from './src/types';
 
@@ -107,10 +108,18 @@ export default function App() {
   // and one opened from the dashboard's table returns to the dashboard.
   const [dayOrigin, setDayOrigin] = React.useState<'calendar' | 'metric' | 'dashboard'>('calendar');
 
+  // Whether this session is allowed to write to the cloud. A pull that failed
+  // leaves this false, so a journal that is empty only because the download did
+  // not happen can never be mirrored up as a set of deletions.
+  const [mayPush, setMayPush] = React.useState(false);
+
   // The journal is namespaced per account, so a sign-in swaps the data set.
   React.useEffect(() => {
     if (!account) {
+      cancelPush();
+      resetSync();
       unloadStore();
+      setMayPush(false);
       setHydrated(false);
       setScreen('dashboard');
       setIntent(null);
@@ -118,17 +127,60 @@ export default function App() {
       setCheckIn(null);
       return;
     }
+
+    // A sign-out landing mid-flight must not apply the previous account's
+    // download over the next one's journal.
+    let live = true;
+    setMayPush(false);
     setHydrated(false);
-    hydrate(account.id).then(() => {
+
+    void (async () => {
+      await hydrate(account.id);
+      if (!live) return;
+
+      if (account.isLocal) {
+        // Local-only mode opted out of accounts; there is nowhere to sync to.
+        setMayPush(false);
+      } else {
+        // The cloud may replace the device's journal in exactly one case: when
+        // the device has none. See the note at the top of cloud.ts.
+        if (isEmptyJournal()) {
+          const result = await pullState();
+          if (!live) return;
+          if (result.ok && result.state) applyPulled(result.state);
+          setMayPush(result.ok);
+        } else {
+          setMayPush(true);
+        }
+      }
+
+      if (!live) return;
       setHydrated(true);
       // A reinstall, or a grant that came later, leaves the journal describing
-      // follow-ups that nothing is scheduled for.
+      // follow-ups that nothing is scheduled for. After the pull, so a freshly
+      // downloaded journal arms its reminders too.
       void resyncAll(getState());
       // Ahead of the check-in below, which stops asking how you slept the
       // moment the night it would ask about is already filed.
       void syncSleep();
-    });
+    })();
+
+    return () => {
+      live = false;
+    };
   }, [account?.id]);
+
+  // Mirror every write up, once the journal is settled and cleared to push.
+  React.useEffect(() => {
+    if (!hydrated || !mayPush) return;
+    // Once on arrival: this is what carries a journal that predates syncing —
+    // or one just built offline — up to an account that has never seen it.
+    schedulePush(getState(), 0);
+    const stop = subscribeStore(() => schedulePush(getState()));
+    return () => {
+      stop();
+    };
+  }, [hydrated, mayPush, account?.id]);
 
   /**
    * Raises the check-in. `force` is for the two ways in that are a request

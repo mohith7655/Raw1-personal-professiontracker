@@ -1,7 +1,8 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Account, signOut } from '../auth';
+import { Account, isSupabaseConfigured, signOut } from '../auth';
+import { pushState, useSyncStatus } from '../cloud';
 import { Card, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { toast } from '../components/Toast';
@@ -63,12 +64,7 @@ export function AccountScreen({ account, onBack }: Props) {
         <RemindersCard />
 
         <SectionLabel style={styles.gap}>Storage</SectionLabel>
-        <Card style={styles.card}>
-          <Text style={styles.note}>
-            Entries are kept on this device, filed under this account. Signing in elsewhere starts a
-            separate journal until sync is switched on.
-          </Text>
-        </Card>
+        <SyncCard isLocal={account.isLocal} />
 
         {(account.isGuest || account.isLocal) && (
           <Card style={[styles.card, styles.warnCard]}>
@@ -87,6 +83,71 @@ export function AccountScreen({ account, onBack }: Props) {
       </ScrollView>
     </View>
   );
+}
+
+/**
+ * Where the journal lives, and whether the copy in the cloud is current.
+ *
+ * The backup runs on its own a couple of seconds after every change, so this
+ * card is mostly there to be read rather than used. It still carries a button:
+ * a backup you cannot see the state of is one you have to take on faith, and
+ * "Back up now" is the difference between believing it works and checking.
+ */
+function SyncCard({ isLocal }: { isLocal: boolean }) {
+  const sync = useSyncStatus();
+
+  if (isLocal || !isSupabaseConfigured) {
+    return (
+      <Card style={styles.card}>
+        <Text style={styles.note}>
+          {isSupabaseConfigured
+            ? 'This journal is on this device only. Clearing app data erases it — sign in to keep a copy in the cloud.'
+            : 'No cloud project is configured, so entries are kept on this device only.'}
+        </Text>
+      </Card>
+    );
+  }
+
+  const line =
+    sync.state === 'syncing'
+      ? 'Backing up…'
+      : sync.state === 'error'
+        ? (sync.error ?? 'Last backup failed')
+        : sync.lastAt
+          ? `Last backed up ${agoLabel(sync.lastAt)}`
+          : 'Not backed up yet';
+
+  return (
+    <Card style={styles.card}>
+      <Text style={type.body}>Cloud backup</Text>
+      <Text style={[styles.note, sync.state === 'error' && styles.errorNote]}>{line}</Text>
+      <Text style={styles.note}>
+        Entries are saved on this device first and copied up a moment later, so the app keeps
+        working with no signal. A new phone signing in downloads the journal; a phone that already
+        has one keeps what it has.
+      </Text>
+
+      <Rule style={styles.rule} />
+      <Pressable
+        onPress={() => void pushState(getState())}
+        disabled={sync.state === 'syncing'}
+        accessibilityRole="button"
+        style={({ pressed }) => [styles.timeRow, pressed && { opacity: 0.6 }]}
+      >
+        <Text style={styles.timeLabel}>Back up now</Text>
+      </Pressable>
+    </Card>
+  );
+}
+
+/** "just now" / "14 minutes ago" / a date once it stops being about today. */
+function agoLabel(at: number): string {
+  const mins = Math.floor((Date.now() - at) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  return `on ${shortDate(dayKey(new Date(at)))}`;
 }
 
 /**
@@ -385,6 +446,8 @@ const styles = StyleSheet.create({
   metaLabel: { ...type.label, color: color.textMuted, marginBottom: 6 },
   mono: { ...type.dataXs, color: color.textMuted },
   note: { ...type.body, color: color.textMuted },
+  /** A backup that failed silently is a backup you find out about too late. */
+  errorNote: { color: color.danger },
   warnCard: { marginTop: 16, borderLeftWidth: 2, borderLeftColor: color.professional },
 
   switchRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },

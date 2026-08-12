@@ -317,10 +317,43 @@ it, and renaming the channel would register a second one beside the first.
   **Inter** stand in at matching optical weights; JetBrains Mono is the real
   thing. Swap the five entries in `useFonts` in `mobile/App.tsx` if you license
   the originals.
-- State persists to AsyncStorage. A cold install seeds two weeks of plausible
-  sleep so the charts are legible on first launch, plus two people — one
-  follow-up already due, one closed — so the People section and the nudge queue
-  read as designed. Clear app data to see the empty states.
+- State persists to AsyncStorage, namespaced per account. A cold install starts
+  empty and stays empty: every number on every screen came from something you
+  actually recorded or something the watch actually measured. Where there is no
+  reading, quantities show a greyed `0` and rates show `—`.
+- Signed in, the journal is also mirrored to Supabase — see
+  [Cloud sync](#cloud-sync).
+
+## Cloud sync
+
+The device is the source of truth; Supabase is its mirror.
+
+Every write lands in AsyncStorage first and the whole journal is pushed up two
+seconds after the writing stops, so the app is fully usable with no signal and a
+failed backup costs nothing. `mobile/src/cloud.ts` holds all of it.
+
+**A pull only ever happens into an empty journal** — a fresh install, a new
+phone, a reinstall. This is the part worth understanding, because it is a
+deliberate limit rather than an oversight:
+
+- Real merge needs a per-field clock on every record and a rule for every kind
+  of collision. Without one, a two-way sync that guessed would eventually
+  resurrect a task you ticked off or drop a meal.
+- So the failure mode is *"this phone is behind"*, which you can see, instead of
+  *"something rewrote my journal"*, which you cannot.
+- The cost, stated plainly: **two phones both holding entries will not
+  converge.** The last one to push is the copy the cloud keeps.
+
+A pull that *fails* is held distinct from one that finds nothing. An empty
+journal is pushed up as a set of deletes, so if a failed read were reported as
+an empty account, one launch in a tunnel would clear the cloud copy. When the
+download fails, the session simply never pushes.
+
+Not mirrored: `answered`, the seven-day record of which check-in prompts this
+device has already raised. That is UI state, and syncing it would let one
+phone's skip silence the question on another.
+
+Account → **Storage** shows the last backup and offers a manual one.
 
 ## Deploying
 

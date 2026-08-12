@@ -189,6 +189,39 @@ create table if not exists public.break_schedule (
   updated_at timestamptz not null default now()
 );
 
+-- ════════════════════════════════════════════════════════════════════════
+--  SETTINGS — one row per user, holding what the app is set to.
+--
+--  A bag of jsonb rather than a column each. These are read and written whole,
+--  never queried across, and every one of them is a shape the client already
+--  owns; spelling them out in DDL would mean a migration every time a default
+--  changes, for no gain the app can use.
+--
+--  `hydration` is the exception worth naming: it is real user data — one entry
+--  per tap of the glass button — and not a preference at all. It lives here
+--  because it is a date→millilitres map that belongs to nobody else's table,
+--  and losing it on a reinstall would quietly erase weeks of logging.
+--
+--  Deliberately absent: `answered`, the seven-day record of which check-in
+--  prompts have been dismissed. That is this device's memory of this morning,
+--  not part of the journal, and syncing it would let one phone's skip suppress
+--  the question on another.
+-- ════════════════════════════════════════════════════════════════════════
+
+create table if not exists public.settings (
+  user_id       uuid        primary key references auth.users(id) on delete cascade,
+  -- { "steps": 10000, "hydrationMl": 2500 }
+  goals         jsonb       not null default '{}'::jsonb,
+  -- { "enabled": false, "morning": "08:30", "evening": "21:00", "followUpDays": 3 }
+  reminders     jsonb       not null default '{}'::jsonb,
+  -- { "2026-08-12": 1500, … }
+  hydration     jsonb       not null default '{}'::jsonb,
+  -- { "enabled": true, "lastAt": 1765432100000 }
+  sleep_sync    jsonb       not null default '{}'::jsonb,
+  auto_check_in boolean     not null default true,
+  updated_at    timestamptz not null default now()
+);
+
 -- ── Indexes ────────────────────────────────────────────────────────────
 -- Every screen queries "my rows, newest first" or "my rows for today".
 create index if not exists metrics_user_date_idx  on public.day_metrics (user_id, date desc);
@@ -209,7 +242,7 @@ create index if not exists projects_user_idx       on public.projects (user_id) 
 do $$
 declare t text;
 begin
-  foreach t in array array['nights', 'ideas', 'tasks', 'meetings', 'projects', 'day_metrics', 'people', 'asks', 'break_schedule'] loop
+  foreach t in array array['nights', 'ideas', 'tasks', 'meetings', 'projects', 'day_metrics', 'people', 'asks', 'break_schedule', 'settings'] loop
     execute format('drop trigger if exists touch_%1$s on public.%1$s', t);
     execute format(
       'create trigger touch_%1$s before update on public.%1$s
@@ -227,7 +260,7 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['nights','emotions','meals','ideas','tasks','meetings','projects','day_metrics','people','asks','break_schedule'] loop
+  foreach t in array array['nights','emotions','meals','ideas','tasks','meetings','projects','day_metrics','people','asks','break_schedule','settings'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
 
@@ -269,6 +302,7 @@ alter table public.day_metrics    alter column user_id set default auth.uid();
 alter table public.people         alter column user_id set default auth.uid();
 alter table public.asks           alter column user_id set default auth.uid();
 alter table public.break_schedule alter column user_id set default auth.uid();
+alter table public.settings       alter column user_id set default auth.uid();
 
 -- ════════════════════════════════════════════════════════════════════════
 --  Derived view — the dashboard's numbers in one round trip.
