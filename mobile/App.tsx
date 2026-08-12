@@ -14,6 +14,7 @@ import { initAuth, useAuth } from './src/auth';
 import { AppHeader } from './src/components/AppHeader';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { CheckIn } from './src/components/CheckIn';
+import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
 import { toast, ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
@@ -36,8 +37,8 @@ import { CalendarTab } from './src/screens/CalendarTab';
 import { DayDetail } from './src/screens/DayDetail';
 import { HealthTab } from './src/screens/HealthTab';
 import { MetricDetail } from './src/screens/MetricDetail';
-import { Overview } from './src/screens/Overview';
 import { PersonalDashboard } from './src/screens/PersonalDashboard';
+import { ProfessionalDashboard } from './src/screens/ProfessionalDashboard';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { QuestionsScreen } from './src/screens/QuestionsScreen';
@@ -84,6 +85,8 @@ export default function App() {
   const [screen, setScreen] = React.useState<Screen>('dashboard');
   // Which of the four places the shell is showing.
   const [tab, setTab] = React.useState<Tab>('personal');
+  // The hamburger's sheet: everything the four tabs do not hold.
+  const [menuOpen, setMenuOpen] = React.useState(false);
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
   // The capture button opens the microphone, not the keyboard; the typed sheet
   // is what it falls back to. Mounted only while open so leaving it stops the
@@ -233,6 +236,10 @@ export default function App() {
   // Android hardware back mirrors the on-screen hierarchy: sheet, then screen.
   React.useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (menuOpen) {
+        setMenuOpen(false);
+        return true;
+      }
       if (intent) {
         setIntent(null);
         return true;
@@ -269,7 +276,7 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [checkIn, closeCheckIn, dayOrigin, focus, go, intent, screen, speaking]);
+  }, [checkIn, closeCheckIn, dayOrigin, focus, go, intent, menuOpen, screen, speaking]);
 
   // Returning to the app hours later is a new opening: a morning check-in
   // answered at 08:00 should not stop the evening one at 21:00.
@@ -339,7 +346,7 @@ export default function App() {
         <View style={styles.shell}>
           <AppHeader
             accent={tab === 'professional' ? 'secondary' : 'primary'}
-            onMenu={() => setTab(tab === 'personal' ? 'professional' : 'personal')}
+            onMenu={() => setMenuOpen(true)}
             onAccount={() => go('account')}
           />
 
@@ -363,35 +370,25 @@ export default function App() {
               <CalendarTab />
             </View>
           ) : (
-            // Not yet rebuilt on the Horizon system. The old screens still
-            // hold the data and stay reachable rather than being stubbed out.
             <View style={styles.body}>
-            <Overview
-              account={account}
-              onOpen={(domain: Domain) => go(domain)}
-              onCapture={() => setSpeaking(true)}
-              onOpenAccount={() => go('account')}
-              onOpenTimeline={() => go('timeline')}
-              onOpenCalendar={(domain: Domain) => {
-                setFocus(domain);
-                go('calendar');
-              }}
-              onOpenQuestions={() => go('questions')}
-              onOpenDay={(date) => {
-                setFocus('personal');
-                setFocusDay(date);
-                setDayOrigin('dashboard');
-                go('day');
-              }}
-              onCheckIn={() => openCheckIn(true)}
-              loading={false}
-            />
+              <ProfessionalDashboard onOpenAccount={() => go('account')} />
             </View>
           )}
 
         </View>
 
         <BottomNav active={tab} onChange={setTab} style={styles.nav} />
+
+        {menuOpen && (
+          <MoreMenu
+            onClose={() => setMenuOpen(false)}
+            onSelect={(destination: MoreDestination) => {
+              setMenuOpen(false);
+              if (destination === 'calendar') setFocus('personal');
+              go(destination);
+            }}
+          />
+        )}
 
         <VoiceFab
           accent={tab === 'professional' ? 'secondary' : 'primary'}
