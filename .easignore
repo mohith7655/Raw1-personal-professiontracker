@@ -1,0 +1,43 @@
+# What EAS Build must not receive.
+#
+# ── Read this before editing ────────────────────────────────────────────
+# When this file exists, EAS uses it INSTEAD of .gitignore — not in addition
+# to it. Every secret that .gitignore was keeping out of the upload has to be
+# named here as well, or it travels to the build worker. That is the reason
+# the secrets block comes first and is spelled out per directory.
+#
+# The archive is taken from the repository root, not from mobile/, so paths
+# here are repo-relative.
+
+# ── secrets ─────────────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+mobile/.env
+mobile/.env.*
+!mobile/.env.example
+server/.env
+# The release keystore and its passwords. EAS signs with the key it manages,
+# and uploading ours would both leak it and override that.
+mobile/credentials/
+
+# ── reinstalled on the worker ───────────────────────────────────────────
+node_modules/
+mobile/node_modules/
+server/node_modules/
+
+# ── regenerated on the worker by prebuild ───────────────────────────────
+# android/ also carries a live Gradle lock file. A local build running at the
+# same time as an upload made the copy fail outright with EBUSY, so excluding
+# this is not only about size.
+mobile/android/
+mobile/ios/
+
+# ── build output ────────────────────────────────────────────────────────
+mobile/dist/
+mobile/.expo/
+.expo/
+dist/
+*.apk
+*.aab
+.netlify/
