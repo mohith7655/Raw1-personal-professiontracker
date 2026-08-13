@@ -51,8 +51,15 @@ export function BottomNav({
             style={styles.tab}
           >
             {/* The pill sits behind the icon only, so the label keeps its
-                baseline whether or not the tab is the active one. */}
-            <View style={[styles.pill, on && styles.pillOn]}>
+                baseline whether or not the tab is the active one.
+
+                collapsable={false} is load-bearing. An inactive tab's pill is a
+                box with size and no paint, which Android is free to flatten
+                away into its parent; the tab that later becomes active then had
+                its corners applied to a view that no longer existed, and the
+                indicator rendered as a mint rectangle. Pinning the view keeps
+                it a real one for the whole of its life. */}
+            <View collapsable={false} style={[styles.pill, on && styles.pillOn]}>
               <TabIcon tab={key} tint={tint} />
             </View>
             <Text style={[styles.label, { color: tint }, on && styles.labelOn]} numberOfLines={1}>
@@ -144,7 +151,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pillOn: { backgroundColor: color.navActiveFixed },
+  // The radius is repeated here so the paint and the shape always arrive
+  // together, the way Card and the capture button already declare theirs.
+  pillOn: { backgroundColor: color.navActiveFixed, borderRadius: PILL_H / 2 },
   label: { ...type.tab, fontSize: 11.5 },
   labelOn: { fontFamily: 'InterSemiBold' },
 });
