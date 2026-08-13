@@ -1,8 +1,8 @@
 {
   "expo": {
     "name": "Personal Tracker",
-    "slug": "personal-tracker",
-    "owner": "mohit-dev-raw1",
+    "slug": "raw1",
+    "owner": "mohit12121212121",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -70,7 +70,7 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "14d4499b-72f1-49f0-bcd2-49a478fcdadb"
+        "projectId": "3a922ed4-aa4e-4261-969c-9b8af2f86461"
       }
     }
   }
