@@ -31,6 +31,9 @@ const KEY_PASSWORD = 'HORIZON_KEY_PASSWORD';
 const CREDENTIALS = path.join('credentials', 'signing.json');
 const KEYSTORE = path.join('credentials', 'release.keystore');
 
+/** EAS sets this on every cloud build worker. */
+const isEasBuild = () => process.env.EAS_BUILD === 'true';
+
 const RELEASE_CONFIG = `
         release {
             storeFile file("\${rootProject.projectDir}/../credentials/release.keystore")
@@ -49,6 +52,13 @@ function readCredentials(projectRoot) {
   const keystore = path.join(projectRoot, KEYSTORE);
 
   if (!fs.existsSync(file) || !fs.existsSync(keystore)) {
+    // On EAS the keystore is deliberately absent: `credentials/` is gitignored,
+    // so it is never uploaded, and EAS signs with the key it manages itself.
+    // Throwing there would fail every cloud build before it started. Locally
+    // the throw stays, because a local release build that cannot find the key
+    // would otherwise fall back to the template's debug one and look fine.
+    if (isEasBuild()) return null;
+
     throw new Error(
       `withReleaseSigning: missing ${CREDENTIALS} or ${KEYSTORE}.\n` +
         'Release builds must not fall back to the debug key, so prebuild stops here.\n' +
@@ -69,7 +79,9 @@ function readCredentials(projectRoot) {
 /** Values go to gradle.properties, which lives in the gitignored android/. */
 function withSigningProperties(config) {
   return withGradleProperties(config, (cfg) => {
-    const { alias, storePassword, keyPassword } = readCredentials(cfg.modRequest.projectRoot);
+    const creds = readCredentials(cfg.modRequest.projectRoot);
+    if (!creds) return cfg; // EAS supplies its own; nothing to write.
+    const { alias, storePassword, keyPassword } = creds;
 
     const set = (key, value) => {
       const existing = cfg.modResults.find((i) => i.type === 'property' && i.key === key);
@@ -86,6 +98,13 @@ function withSigningProperties(config) {
 
 function withSigningConfig(config) {
   return withAppBuildGradle(config, (cfg) => {
+    // Leave the gradle file alone on EAS: pointing the release build at a
+    // keystore that was never uploaded would break a build EAS can otherwise
+    // sign perfectly well on its own.
+    if (isEasBuild() && !fs.existsSync(path.join(cfg.modRequest.projectRoot, KEYSTORE))) {
+      return cfg;
+    }
+
     let gradle = cfg.modResults.contents;
 
     if (!gradle.includes('signingConfigs {')) {
