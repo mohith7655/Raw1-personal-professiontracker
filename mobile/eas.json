@@ -18,7 +18,8 @@
       },
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://dgajjjgaeynjiltdwytc.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_wbeKXCII3lefq8BZ0DerVg_COIq6eYn"
+        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_wbeKXCII3lefq8BZ0DerVg_COIq6eYn",
+        "EXPO_PUBLIC_API_URL": "https://imaginative-praline-2ee099.netlify.app"
       }
     },
     "production": {
@@ -28,7 +29,8 @@
       },
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://dgajjjgaeynjiltdwytc.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_wbeKXCII3lefq8BZ0DerVg_COIq6eYn"
+        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_wbeKXCII3lefq8BZ0DerVg_COIq6eYn",
+        "EXPO_PUBLIC_API_URL": "https://imaginative-praline-2ee099.netlify.app"
       }
     }
   },
