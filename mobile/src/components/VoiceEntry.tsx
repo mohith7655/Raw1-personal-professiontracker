@@ -3,7 +3,7 @@ import React from 'react';
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { extractEntries, transcribe } from '../ai';
+import { extractEntries, isApiConfigured, transcribe } from '../ai';
 import { describe, type SpokenEntry } from '../lib/extract';
 import { armFollowUp } from '../notify';
 import { actions } from '../store';
@@ -131,10 +131,19 @@ export function VoiceEntry({ onClose, onType }: Props) {
       await closeMic();
     }
 
-    // Silence and breakage read the same from here, so say which it was.
+    // Silence, breakage and a build with no server all read the same from
+    // here, so say which it was. The third is the one worth naming: it is not
+    // a failure of this recording but of how the app was built, and "Nothing
+    // to transcribe" sent people looking at their microphone for it.
     if (!words) {
       if (alive.current) {
-        toast(broke ? 'Transcription failed' : 'Nothing to transcribe');
+        toast(
+          !isApiConfigured
+            ? 'Voice needs a server — set EXPO_PUBLIC_API_URL'
+            : broke
+              ? 'Transcription failed'
+              : 'Nothing to transcribe',
+        );
         onClose();
       }
       return;

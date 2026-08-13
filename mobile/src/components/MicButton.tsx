@@ -2,7 +2,7 @@ import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from 'expo-
 import React from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { transcribe } from '../ai';
+import { isApiConfigured, transcribe } from '../ai';
 import { color, hairline, radius, type } from '../theme';
 import { closeMic, MAX_SECONDS, openMic, readClip } from '../voice';
 import { toast } from './Toast';
@@ -61,7 +61,8 @@ export function MicButton({
       const clip = uri ? await readClip(uri) : null;
       const text = clip ? await transcribe(clip.base64, clip.mime) : null;
       if (text) sink.current(text);
-      else toast('Nothing to transcribe');
+      // A build with no proxy is not a recording that picked up nothing.
+      else toast(isApiConfigured ? 'Nothing to transcribe' : 'Voice needs a server');
     } catch {
       toast('Transcription failed');
     } finally {

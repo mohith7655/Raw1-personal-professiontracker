@@ -33,6 +33,15 @@ The app finds the proxy automatically: it reuses the LAN host the Metro bundler
 is already serving on and swaps in port `5173`, so a physical device hits the
 same machine. Override with `EXPO_PUBLIC_API_URL` if the proxy lives elsewhere.
 
+> **A standalone APK has no bundler, so that trick does not apply.** There is no
+> LAN host to borrow, and `localhost` would mean the phone itself. An installed
+> build therefore **requires `EXPO_PUBLIC_API_URL`** — point it at the deployed
+> site (`https://your-site.netlify.app`) before running `assembleRelease`, and
+> make sure `OPENAI_API_KEY` is set in Netlify so the functions can answer.
+> Without it every AI call resolves to null and the capture sheet says
+> "Voice needs a server". `EXPO_PUBLIC_*` is inlined at build time, so changing
+> it means rebuilding the APK.
+
 The proxy is optional. With it stopped the app is fully usable — Smart Tags and
 the sleep note render nothing, and the microphone reports that it could not
 transcribe rather than losing what you had typed. Speaking an entry falls back

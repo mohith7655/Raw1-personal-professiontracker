@@ -19,7 +19,18 @@ const VOICE_TIMEOUT_MS = 20000;
 /** Splitting a spoken day is text-only, but the user is still watching it. */
 const EXTRACT_TIMEOUT_MS = 15000;
 
-function apiBase(): string {
+/**
+ * Where the proxy lives, or null when nothing can serve it.
+ *
+ * Null is specifically the standalone-build case: an installed APK has no
+ * Metro bundler, so there is no LAN host to borrow, and `localhost` would mean
+ * the phone itself — where nothing is listening. That used to be the fallback,
+ * and it made a release build fail in the most confusing way available: every
+ * request died in `post`'s catch, `transcribe` returned null, and the capture
+ * sheet said "Nothing to transcribe", which is what it also says when the
+ * microphone genuinely heard silence. A build with no server should say so.
+ */
+function apiBase(): string | null {
   const explicit = process.env.EXPO_PUBLIC_API_URL;
   if (explicit) return explicit.replace(/\/+$/, '');
 
@@ -31,14 +42,30 @@ function apiBase(): string {
   // In Expo Go / dev builds this is "192.168.x.x:8081" — reuse the LAN host the
   // bundler is already reachable on so a physical device hits the same machine.
   const host = Constants.expoConfig?.hostUri?.split(':')[0];
-  return host ? `http://${host}:${PORT}` : `http://localhost:${PORT}`;
+  if (host) return `http://${host}:${PORT}`;
+
+  // Running from `expo run:android` on the emulator, localhost is still right.
+  return __DEV__ ? `http://localhost:${PORT}` : null;
 }
 
+/**
+ * Whether anything AI-backed can work at all.
+ *
+ * False in an installed build with no `EXPO_PUBLIC_API_URL`, which is a
+ * configuration fact the app knows at startup — so the voice sheet can say
+ * "voice needs a server" up front instead of recording a clip it has nowhere
+ * to send.
+ */
+export const isApiConfigured = apiBase() !== null;
+
 async function post<T>(path: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<T | null> {
+  const base = apiBase();
+  if (base === null) return null;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${apiBase()}${path}`, {
+    const res = await fetch(`${base}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

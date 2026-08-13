@@ -118,6 +118,10 @@ function TabIcon({ tab, tint }: { tab: Tab; tint: string }) {
   );
 }
 
+/** The active tab's indicator. Kept here because its radius derives from it. */
+const PILL_W = 62;
+const PILL_H = 32;
+
 const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
@@ -129,9 +133,14 @@ const styles = StyleSheet.create({
   },
   tab: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 2 },
   pill: {
-    width: 62,
-    height: 32,
-    borderRadius: radius.full,
+    width: PILL_W,
+    height: PILL_H,
+    // Half the height, not radius.full. A radius of 999 on a box this size
+    // renders with square corners on the Android release build — the value is
+    // dropped rather than clamped to the stadium it asks for — so the active
+    // tab came out as a mint rectangle. Half the height is in range, means the
+    // same thing, and is what the reference nav actually shows.
+    borderRadius: PILL_H / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
