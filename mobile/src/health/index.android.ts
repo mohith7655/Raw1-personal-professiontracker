@@ -256,6 +256,25 @@ export async function readDayMetrics(days: number): Promise<DayMetrics[]> {
   const round = (n: number | undefined, places = 0) =>
     n === undefined ? undefined : Number(n.toFixed(places));
 
+  /**
+   * Drops readings the body cannot produce.
+   *
+   * `aggregateGroupByPeriod` returns a group for every day in the window,
+   * including days nothing was ever written for, and those come back with the
+   * aggregate zeroed rather than absent. A resting heart rate of 0 is not a
+   * measurement — it means no one took one — and treating it as data was
+   * wrong twice over: the health tab reported "0 bpm" as though the watch had
+   * said so, and the cloud mirror tried to write it, where Postgres rejected
+   * the whole day's row against `resting_hr between 20 and 250` and the
+   * backup failed with it.
+   *
+   * The bounds match the CHECK constraints in supabase/schema.sql on purpose.
+   * The database is where this became visible, and agreeing with it means a
+   * value that reaches the sync can always be stored.
+   */
+  const plausible = (n: number | undefined, min: number, max: number) =>
+    n === undefined || n < min || n > max ? undefined : n;
+
   return [...dates].sort().map((date) => {
     const { breaks, longestStill } = breaksFor(stepSpans, date);
     const seconds = exerciseSeconds.get(date);
@@ -268,12 +287,14 @@ export async function readDayMetrics(days: number): Promise<DayMetrics[]> {
       totalCalories: round(totalCalories.get(date)),
       activeCalories: round(activeCalories.get(date)),
       exerciseMinutes: seconds === undefined ? undefined : Math.round(seconds / 60),
-      avgHr: round(avgHr.get(date)),
-      minHr: round(minHr.get(date)),
-      maxHr: round(maxHr.get(date)),
-      restingHr: round(restingHr.get(date)),
-      hrv: round(hrv.get(date), 1),
-      spo2: round(spo2.get(date), 1),
+      // A heart that is not beating is not a reading this app can take.
+      avgHr: plausible(round(avgHr.get(date)), 20, 250),
+      minHr: plausible(round(minHr.get(date)), 20, 250),
+      maxHr: plausible(round(maxHr.get(date)), 20, 250),
+      restingHr: plausible(round(restingHr.get(date)), 20, 250),
+      // Zero variability and zero blood oxygen are the same kind of absence.
+      hrv: plausible(round(hrv.get(date), 1), 0.1, 1000),
+      spo2: plausible(round(spo2.get(date), 1), 1, 100),
       hydration: round(hydration.get(date)),
       longestStill: longestStill || undefined,
       breaks,

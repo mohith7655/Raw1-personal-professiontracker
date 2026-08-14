@@ -99,6 +99,20 @@ const nightRow = (n: Night) => ({
   wake_time: n.wake,
 });
 
+/**
+ * Keeps a value only if the column will accept it.
+ *
+ * The last line of defence for the mirror. Postgres checks these ranges, and a
+ * single impossible field fails the whole row — one 0 bpm resting heart rate
+ * took the entire day's measurements down with it, and the backup reported
+ * `violates check constraint "day_metrics_resting_hr_check"` instead of
+ * saving. Readings are cleaned at the point they are read now, but a journal
+ * written before that fix still holds the bad values, and dropping one field
+ * is always better than losing the day.
+ */
+const within = (value: number | undefined, min: number, max: number) =>
+  value === undefined || value < min || value > max ? undefined : value;
+
 const metricRow = (m: DayMetrics) =>
   defined({
     date: m.date,
@@ -108,12 +122,13 @@ const metricRow = (m: DayMetrics) =>
     active_kcal: m.activeCalories === undefined ? undefined : Math.round(m.activeCalories),
     total_kcal: m.totalCalories === undefined ? undefined : Math.round(m.totalCalories),
     exercise_minutes: m.exerciseMinutes,
-    resting_hr: m.restingHr,
-    avg_hr: m.avgHr,
-    min_hr: m.minHr,
-    max_hr: m.maxHr,
-    hrv_ms: m.hrv,
-    spo2: m.spo2,
+    // Ranges below mirror the CHECK constraints in supabase/schema.sql.
+    resting_hr: within(m.restingHr, 20, 250),
+    avg_hr: within(m.avgHr, 20, 250),
+    min_hr: within(m.minHr, 20, 250),
+    max_hr: within(m.maxHr, 20, 250),
+    hrv_ms: within(m.hrv, 0, 100000),
+    spo2: within(m.spo2, 0, 100),
     hydration_ml: m.hydration === undefined ? undefined : Math.round(m.hydration),
     longest_still: m.longestStill,
     breaks: m.breaks ?? [],

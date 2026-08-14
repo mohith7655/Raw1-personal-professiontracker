@@ -1,10 +1,11 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Account, isSupabaseConfigured, signOut } from '../auth';
 import { pushState, useSyncStatus } from '../cloud';
 import { Card, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { TimePicker } from '../components/TimePicker';
 import { toast } from '../components/Toast';
 import {
   connectSleepSync,
@@ -19,6 +20,7 @@ import { syncSleep } from '../sleepSync';
 import { disableAll, ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '../notify';
 import { actions, getState, openFollowUps, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
+import { MAX_REMINDER_LABEL } from '../types';
 
 type Props = { account: Account; onBack: () => void };
 
@@ -312,14 +314,14 @@ function CheckInCard() {
  * The times step through a short list of civilised hours rather than opening a
  * picker: a journal reminder does not need 08:37.
  */
-const MORNING_TIMES = ['06:30', '07:00', '07:30', '08:00', '08:30', '09:00', '10:00'];
-const EVENING_TIMES = ['18:00', '19:00', '20:00', '21:00', '21:30', '22:00', '23:00'];
 const FOLLOW_UP_DAYS = [2, 3, 5, 7, 14];
 
 function RemindersCard() {
   const state = useStore();
   const { reminders } = state;
   const open = openFollowUps(state).length;
+  // Which reminder's time is being chosen, or null when the sheet is closed.
+  const [picking, setPicking] = React.useState<'morning' | 'evening' | null>(null);
 
   if (!REMINDERS_SUPPORTED) {
     return (
@@ -373,23 +375,17 @@ function RemindersCard() {
       {reminders.enabled && (
         <>
           <Rule style={styles.rule} />
-          <TimeRow
-            label="Morning"
-            value={reminders.morning}
-            onPress={() =>
-              void step(MORNING_TIMES, nearest(MORNING_TIMES, reminders.morning), (morning) =>
-                actions.setReminders({ morning }),
-              )
-            }
+          <ReminderRow
+            name={reminders.morningLabel}
+            time={reminders.morning}
+            onRename={(morningLabel) => actions.setReminders({ morningLabel })}
+            onEditTime={() => setPicking('morning')}
           />
-          <TimeRow
-            label="Night"
-            value={reminders.evening}
-            onPress={() =>
-              void step(EVENING_TIMES, nearest(EVENING_TIMES, reminders.evening), (evening) =>
-                actions.setReminders({ evening }),
-              )
-            }
+          <ReminderRow
+            name={reminders.eveningLabel}
+            time={reminders.evening}
+            onRename={(eveningLabel) => actions.setReminders({ eveningLabel })}
+            onEditTime={() => setPicking('evening')}
           />
           <TimeRow
             label="Follow up after"
@@ -407,15 +403,76 @@ function RemindersCard() {
           </Text>
         </>
       )}
+
+      {picking && (
+        <TimePicker
+          title={picking === 'morning' ? reminders.morningLabel : reminders.eveningLabel}
+          value={picking === 'morning' ? reminders.morning : reminders.evening}
+          onCancel={() => setPicking(null)}
+          onConfirm={(time) => {
+            actions.setReminders(picking === 'morning' ? { morning: time } : { evening: time });
+            setPicking(null);
+            // The notification is already scheduled at the old time; without
+            // this the new one does not take effect until something else
+            // happens to resync.
+            if (reminders.enabled) void resyncAll(getState());
+          }}
+        />
+      )}
     </Card>
   );
 }
 
-/** Snaps a stored time onto the option list so stepping starts somewhere real. */
-function nearest(list: string[], value: string): string {
-  const target = minutesOfDay(value);
-  return list.reduce((best, option) =>
-    Math.abs(minutesOfDay(option) - target) < Math.abs(minutesOfDay(best) - target) ? option : best,
+/**
+ * One reminder: what it is called, and when it fires.
+ *
+ * The name is edited in place rather than behind a dialog. It is one short
+ * field, and a sheet for it would be three taps to change a word.
+ */
+function ReminderRow({
+  name,
+  time,
+  onRename,
+  onEditTime,
+}: {
+  name: string;
+  time: string;
+  onRename: (name: string) => void;
+  onEditTime: () => void;
+}) {
+  const [draft, setDraft] = React.useState(name);
+
+  // A rename from elsewhere (a pull, another device) should still show.
+  React.useEffect(() => setDraft(name), [name]);
+
+  const commit = () => {
+    const next = draft.trim().slice(0, MAX_REMINDER_LABEL);
+    // An empty name would leave a notification with nothing to say.
+    if (!next) {
+      setDraft(name);
+      return;
+    }
+    if (next !== name) onRename(next);
+  };
+
+  return (
+    <View style={styles.timeRow}>
+      <TextInput
+        value={draft}
+        onChangeText={setDraft}
+        onBlur={commit}
+        onSubmitEditing={commit}
+        returnKeyType="done"
+        maxLength={MAX_REMINDER_LABEL}
+        placeholder="Name this reminder"
+        placeholderTextColor={color.inkFaint}
+        style={styles.renameInput}
+        accessibilityLabel={`Name of the ${name} reminder`}
+      />
+      <Pressable onPress={onEditTime} accessibilityRole="button" accessibilityLabel={`Change ${name} time`}>
+        <Text style={styles.timeValue}>{time}</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -462,6 +519,13 @@ const styles = StyleSheet.create({
   },
   timeLabel: { ...type.body },
   timeValue: { ...type.dataSm, color: color.primary },
+  /**
+   * The rename field carries no border or background: it reads as the label it
+   * replaced until you tap it, so the row still looks like a setting rather
+   * than a form. `padding: 0` keeps its baseline on the time beside it, which
+   * Android's default input padding would otherwise push out of line.
+   */
+  renameInput: { ...type.body, flex: 1, color: color.ink, padding: 0, marginRight: 12 },
   footNote: { ...type.dataXs, color: color.textMuted, marginTop: 14 },
 
   signOut: {

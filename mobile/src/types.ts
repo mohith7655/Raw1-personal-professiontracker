@@ -234,6 +234,19 @@ export type Reminders = {
   enabled: boolean;
   morning: string;
   evening: string;
+  /**
+   * What each reminder is called — on its notification and on the check-in it
+   * raises.
+   *
+   * These began as the fixed words "Morning" and "Night", which assumed the
+   * day everyone else has. Someone finishing a night shift at seven is not
+   * having a morning, and the reminder that greets them with one reads as the
+   * app talking past them. The times were equally assumed: morning could not
+   * be set later than 10:00 and night no earlier than 18:00, so the schedule
+   * had opinions about your day that you could not argue with.
+   */
+  morningLabel: string;
+  eveningLabel: string;
   /** Days between meeting someone and being asked whether you followed up. */
   followUpDays: number;
 };
@@ -242,8 +255,13 @@ export const DEFAULT_REMINDERS: Reminders = {
   enabled: false,
   morning: '08:30',
   evening: '21:00',
+  morningLabel: 'Morning',
+  eveningLabel: 'Night',
   followUpDays: 3,
 };
+
+/** A renamed reminder still has to say something. */
+export const MAX_REMINDER_LABEL = 24;
 
 export type State = {
   nights: Night[];

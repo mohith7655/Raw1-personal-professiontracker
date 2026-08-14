@@ -98,15 +98,19 @@ export async function syncDailyReminders(reminders: Reminders): Promise<void> {
     if (!reminders.enabled) return;
     if (!(await ensurePermission())) return;
 
+    // The titles are whatever these reminders have been named. They used to be
+    // "Good morning" and "Before bed", which is a guess about someone's day
+    // that the app has no standing to make — a reminder set for 04:00 by
+    // someone coming off a night shift should not greet them with a morning.
     await schedule(
       { kind: 'check-in', slot: 'morning' },
-      SLOT_GREETING.morning,
+      reminders.morningLabel || SLOT_GREETING.morning,
       'How did you sleep, and how are you arriving today?',
       dailyTrigger(reminders.morning),
     );
     await schedule(
       { kind: 'check-in', slot: 'evening' },
-      SLOT_GREETING.night,
+      reminders.eveningLabel || SLOT_GREETING.night,
       'Two minutes on how today landed.',
       dailyTrigger(reminders.evening),
     );
