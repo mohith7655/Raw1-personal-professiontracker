@@ -105,15 +105,54 @@ export async function sleepSyncStatus(): Promise<SleepSyncStatus> {
  * the user can grant it later from Health Connect without the app noticing.
  */
 export async function connectSleepSync(): Promise<SleepSyncStatus> {
-  const status = await sleepSyncStatus();
-  if (status !== 'needs-permission') return status;
-
   try {
-    await requestPermission([...PERMISSIONS]);
+    if ((await getSdkStatus()) !== SdkAvailabilityStatus.SDK_AVAILABLE) return 'no-provider';
   } catch {
-    return 'needs-permission';
+    return 'no-provider';
   }
+  if (!(await start())) return 'no-provider';
+
+  // Ask whenever anything is missing, not only when sleep is.
+  //
+  // This used to return early the moment sleep was granted, which quietly
+  // stranded every other measure. An earlier build shipped a manifest carrying
+  // only READ_SLEEP, so that is the one permission those installs were ever
+  // able to obtain — and from then on the app saw "ready", never asked again,
+  // and steps, heart rate and the rest stayed empty forever. The screen said
+  // the watch was connected, because for sleep it was.
+  const granted = await grantedTypes().catch(() => new Set<string>());
+  if (READ_TYPES.some((recordType) => !granted.has(recordType))) {
+    try {
+      await requestPermission([...PERMISSIONS]);
+    } catch {
+      /* declined; the check below reports what actually stuck */
+    }
+  }
+
   return (await hasSleepPermission()) ? 'ready' : 'needs-permission';
+}
+
+/**
+ * Which of the twelve records this app may actually read.
+ *
+ * Surfaced so the Account screen can say so. A permission granted long ago and
+ * a permission never asked for look identical from the dashboard — both are
+ * simply an empty chart — and that ambiguity is what let steps sit at zero
+ * without anyone being able to tell why.
+ */
+export async function healthGrants(): Promise<{ granted: string[]; missing: string[] }> {
+  try {
+    if ((await getSdkStatus()) !== SdkAvailabilityStatus.SDK_AVAILABLE || !(await start())) {
+      return { granted: [], missing: [...READ_TYPES] };
+    }
+    const have = await grantedTypes();
+    return {
+      granted: READ_TYPES.filter((t) => have.has(t)),
+      missing: READ_TYPES.filter((t) => !have.has(t)),
+    };
+  } catch {
+    return { granted: [], missing: [...READ_TYPES] };
+  }
 }
 
 function windowOf(days: number) {

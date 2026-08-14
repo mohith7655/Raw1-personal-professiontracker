@@ -39,3 +39,7 @@ export async function readDayMetrics(_days: number): Promise<DayMetrics[]> {
 export function openHealthSettings(): void {
   /* nothing to open */
 }
+
+export async function healthGrants(): Promise<{ granted: string[]; missing: string[] }> {
+  return { granted: [], missing: [] };
+}

@@ -9,6 +9,7 @@ import { TimePicker } from '../components/TimePicker';
 import { toast } from '../components/Toast';
 import {
   connectSleepSync,
+  healthGrants,
   openHealthSettings,
   SLEEP_SYNC_SUPPORTED,
   sleepSyncStatus,
@@ -164,11 +165,19 @@ function SleepSyncCard() {
   const { sleepSync, nights } = useStore();
   const [status, setStatus] = React.useState<SleepSyncStatus | null>(null);
   const [busy, setBusy] = React.useState(false);
+  // Which records Health Connect will actually hand over.
+  const [grants, setGrants] = React.useState<{ granted: string[]; missing: string[] } | null>(null);
+
+  const refreshGrants = React.useCallback(() => {
+    if (!SLEEP_SYNC_SUPPORTED) return;
+    void healthGrants().then(setGrants);
+  }, []);
 
   React.useEffect(() => {
     if (!SLEEP_SYNC_SUPPORTED) return;
     void sleepSyncStatus().then(setStatus);
-  }, []);
+    refreshGrants();
+  }, [refreshGrants]);
 
   if (!SLEEP_SYNC_SUPPORTED) {
     return (
@@ -188,6 +197,7 @@ function SleepSyncCard() {
     try {
       const next = await connectSleepSync();
       setStatus(next);
+      refreshGrants();
       if (next !== 'ready') {
         toast(
           next === 'no-provider'
@@ -254,6 +264,35 @@ function SleepSyncCard() {
         </>
       )}
 
+      {/* A permission never asked for and one long since granted look the same
+          from the dashboard — both are an empty chart. Naming what is missing
+          is the difference between "the watch has nothing" and "this app was
+          never allowed to look". */}
+      {grants && grants.missing.length > 0 && (
+        <>
+          <Rule style={styles.rule} />
+          <Text style={styles.metaLabel}>
+            Reading {grants.granted.length} of {grants.granted.length + grants.missing.length}
+          </Text>
+          <Text style={styles.note}>
+            Not granted: {grants.missing.map(readableType).join(', ')}.
+          </Text>
+          {/* Reachable while sync is already on, which is exactly the state
+              this strands people in: sleep was granted, so the switch is on and
+              there is nothing left to press, while everything else stays
+              empty. */}
+          <Pressable
+            onPress={() => void connect()}
+            disabled={busy}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.timeRow, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={styles.timeLabel}>{busy ? 'Asking…' : 'Grant the rest'}</Text>
+            <Text style={styles.timeValue}>Ask</Text>
+          </Pressable>
+        </>
+      )}
+
       {status !== null && status !== 'no-provider' && (
         <Pressable onPress={openHealthSettings} style={styles.timeRow} accessibilityRole="button">
           <Text style={styles.timeLabel}>Health Connect settings</Text>
@@ -263,6 +302,24 @@ function SleepSyncCard() {
     </Card>
   );
 }
+
+/** Health Connect's record names, in the words the app uses for them. */
+const TYPE_WORDS: Record<string, string> = {
+  SleepSession: 'sleep',
+  Steps: 'steps',
+  Distance: 'distance',
+  FloorsClimbed: 'floors',
+  TotalCaloriesBurned: 'calories',
+  ActiveCaloriesBurned: 'active calories',
+  ExerciseSession: 'exercise',
+  HeartRate: 'heart rate',
+  RestingHeartRate: 'resting heart rate',
+  HeartRateVariabilityRmssd: 'HRV',
+  OxygenSaturation: 'blood oxygen',
+  Hydration: 'water',
+};
+
+const readableType = (t: string) => TYPE_WORDS[t] ?? t;
 
 /** "14:20" for today, otherwise the day — a last-checked stamp, not a duration. */
 function agoClock(at: number): string {
