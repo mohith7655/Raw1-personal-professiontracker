@@ -12,7 +12,11 @@ export type MoreDestination =
   | 'account';
 
 const ITEMS: { key: MoreDestination; label: string; hint: string }[] = [
-  { key: 'questions', label: 'Questions & breaks', hint: 'What the app asks, and when to stop working' },
+  {
+    key: 'questions',
+    label: 'Asking & reminders',
+    hint: 'Every question, every nudge, and when each one happens',
+  },
   { key: 'timeline', label: 'Timeline', hint: 'Both horizons in one chronology' },
   { key: 'calendar', label: 'Month grid', hint: 'A figure and a fill bar per day' },
   { key: 'sleep', label: 'Sleep insights', hint: 'The last fortnight, night by night' },
