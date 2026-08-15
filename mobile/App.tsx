@@ -8,7 +8,17 @@ import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
-import { Animated, AppState, BackHandler, Easing, StyleSheet, Text, View } from 'react-native';
+import {
+  Animated,
+  AppState,
+  BackHandler,
+  Easing,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initAuth, useAuth } from './src/auth';
 import { AppHeader } from './src/components/AppHeader';
@@ -65,6 +75,25 @@ type Screen =
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
 
+/**
+ * The height of the viewport that is actually on screen, on web.
+ *
+ * Expo's HTML reset sizes html, body and #root with `height: 100%`. On a phone
+ * browser that percentage resolves against the large viewport — the height the
+ * page would have if the URL bar were collapsed — so while the URL bar is
+ * showing, the page is taller than the part you can see. The tab bar is pinned
+ * to the bottom of that page, which put it behind the URL bar or below the fold
+ * entirely; and because the same reset sets `body { overflow: hidden }`, there
+ * was no scrolling down to it. Hence half a tab bar, or none.
+ *
+ * `dvh` is the same measurement taken against the viewport as it currently
+ * stands, and it follows the URL bar as it hides and returns. Web only: on
+ * native the flex root already fills the window, and safe-area insets handle
+ * the gesture bar.
+ */
+const VIEWPORT: ViewStyle | null =
+  Platform.OS === 'web' ? ({ height: '100dvh' } as unknown as ViewStyle) : null;
+
 export default function App() {
   // Inter at four weights — the design system's only face, and the weights are
   // what carries its hierarchy, so all four have to be present before paint.
@@ -107,6 +136,14 @@ export default function App() {
   // A day opened from a metric list returns to that list, not to the grid —
   // and one opened from the dashboard's table returns to the dashboard.
   const [dayOrigin, setDayOrigin] = React.useState<'calendar' | 'metric' | 'dashboard'>('calendar');
+  // The same rule for the two screens with more than one way in. Both used to
+  // back out to a horizon unconditionally, which was right while the horizons
+  // were the only doors; the dashboard's own list is a second one, and leaving
+  // through it would otherwise land on a page the visit never passed through.
+  const [calendarOrigin, setCalendarOrigin] = React.useState<
+    'personal' | 'professional' | 'dashboard'
+  >('personal');
+  const [sleepOrigin, setSleepOrigin] = React.useState<'personal' | 'dashboard'>('personal');
 
   // Whether this session is allowed to write to the cloud. A pull that failed
   // leaves this false, so a journal that is empty only because the download did
@@ -285,6 +322,21 @@ export default function App() {
     [anim, screen],
   );
 
+  // One way in for the two lists of them: the hamburger sheet, and the same
+  // rows printed at the foot of the Personal dashboard.
+  const openDestination = React.useCallback(
+    (destination: MoreDestination) => {
+      setMenuOpen(false);
+      if (destination === 'calendar') {
+        setFocus('personal');
+        setCalendarOrigin('dashboard');
+      }
+      if (destination === 'sleep') setSleepOrigin('dashboard');
+      go(destination);
+    },
+    [go],
+  );
+
   // Android hardware back mirrors the on-screen hierarchy: sheet, then screen.
   React.useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -314,11 +366,11 @@ export default function App() {
         return true;
       }
       if (screen === 'calendar') {
-        go(focus);
+        go(calendarOrigin);
         return true;
       }
       if (screen === 'sleep') {
-        go('personal');
+        go(sleepOrigin);
         return true;
       }
       if (screen !== 'dashboard') {
@@ -328,7 +380,19 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [checkIn, closeCheckIn, dayOrigin, focus, go, intent, menuOpen, screen, speaking]);
+  }, [
+    calendarOrigin,
+    checkIn,
+    closeCheckIn,
+    dayOrigin,
+    focus,
+    go,
+    intent,
+    menuOpen,
+    screen,
+    sleepOrigin,
+    speaking,
+  ]);
 
   // Returning to the app hours later is a new opening: a morning check-in
   // answered at 08:00 should not stop the evening one at 21:00.
@@ -385,7 +449,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <View style={styles.root}>
+      <View style={[styles.root, VIEWPORT]}>
         {/* Header and screen stack normally; the nav does not.
 
             The bar is pinned to the bottom of the viewport rather than being
@@ -411,6 +475,7 @@ export default function App() {
               <PersonalDashboard
                 onCheckIn={() => openCheckIn(true)}
                 onOpenAccount={() => go('account')}
+                onOpen={openDestination}
               />
             </View>
           ) : tab === 'health' ? (
@@ -432,14 +497,7 @@ export default function App() {
         <BottomNav active={tab} onChange={setTab} style={styles.nav} />
 
         {menuOpen && (
-          <MoreMenu
-            onClose={() => setMenuOpen(false)}
-            onSelect={(destination: MoreDestination) => {
-              setMenuOpen(false);
-              if (destination === 'calendar') setFocus('personal');
-              go(destination);
-            }}
-          />
+          <MoreMenu onClose={() => setMenuOpen(false)} onSelect={openDestination} />
         )}
 
         <VoiceFab
@@ -452,10 +510,14 @@ export default function App() {
             {screen === 'personal' && (
               <PersonalHorizon
                 onBack={() => go('dashboard')}
-                onOpenSleep={() => go('sleep')}
+                onOpenSleep={() => {
+                  setSleepOrigin('personal');
+                  go('sleep');
+                }}
                 onLogSleep={() => setIntent({ domain: 'personal', type: 'sleep' })}
                 onOpenCalendar={() => {
                   setFocus('personal');
+                  setCalendarOrigin('personal');
                   go('calendar');
                 }}
               />
@@ -465,17 +527,18 @@ export default function App() {
                 onBack={() => go('dashboard')}
                 onOpenCalendar={() => {
                   setFocus('professional');
+                  setCalendarOrigin('professional');
                   go('calendar');
                 }}
               />
             )}
-            {screen === 'sleep' && <SleepInsights onBack={() => go('personal')} />}
+            {screen === 'sleep' && <SleepInsights onBack={() => go(sleepOrigin)} />}
             {screen === 'calendar' && (
               <CalendarScreen
                 domain={focus}
                 cursor={cursor}
                 onCursorChange={setCursor}
-                onBack={() => go(focus)}
+                onBack={() => go(calendarOrigin)}
                 onOpenDay={(date) => {
                   setFocusDay(date);
                   setDayOrigin('calendar');

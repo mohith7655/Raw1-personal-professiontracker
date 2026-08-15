@@ -1,35 +1,17 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
-import { color, hairline, radius, type } from '../theme';
+import { DestinationRows, type Destination } from './Destinations';
+import { color, radius } from '../theme';
 
-export type MoreDestination =
-  | 'timeline'
-  | 'questions'
-  | 'calendar'
-  | 'sleep'
-  | 'account';
-
-const ITEMS: { key: MoreDestination; label: string; hint: string }[] = [
-  {
-    key: 'questions',
-    label: 'Asking & reminders',
-    hint: 'Every question, every nudge, and when each one happens',
-  },
-  { key: 'timeline', label: 'Timeline', hint: 'Both horizons in one chronology' },
-  { key: 'calendar', label: 'Month grid', hint: 'A figure and a fill bar per day' },
-  { key: 'sleep', label: 'Sleep insights', hint: 'The last fortnight, night by night' },
-  { key: 'account', label: 'Account', hint: 'Sign-in, Health Connect, reminders' },
-];
+export type MoreDestination = Destination;
 
 /**
  * The way to everything the four tabs do not hold.
  *
- * These screens used to hang off a link list on the old dashboard. The tab bar
- * replaced that page, and without somewhere to put them they would simply have
- * become unreachable — the break schedule included, which is the opposite of
- * what a redesign should cost.
+ * The Personal dashboard now lists these same destinations outright, so this
+ * sheet is no longer the only door to them — but it is still the only one the
+ * other three tabs have, which is why the hamburger stays.
  */
 export function MoreMenu({
   onClose,
@@ -52,30 +34,7 @@ export function MoreMenu({
 
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
         <View style={styles.grip} />
-
-        {ITEMS.map((item, i) => (
-          <Pressable
-            key={item.key}
-            onPress={() => onSelect(item.key)}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.item, i > 0 && styles.divided, pressed && styles.pressed]}
-          >
-            <View style={styles.itemText}>
-              <Text style={styles.label}>{item.label}</Text>
-              <Text style={type.small}>{item.hint}</Text>
-            </View>
-            <Svg width={18} height={18} viewBox="0 0 24 24">
-              <Path
-                d="M9 5l7 7-7 7"
-                stroke={color.inkFaint}
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                fill="none"
-              />
-            </Svg>
-          </Pressable>
-        ))}
+        <DestinationRows onSelect={onSelect} />
       </View>
     </View>
   );
@@ -99,9 +58,4 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 6,
   },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 15 },
-  divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
-  itemText: { flex: 1 },
-  label: { ...type.body, fontFamily: 'InterSemiBold' },
-  pressed: { opacity: 0.6 },
 });

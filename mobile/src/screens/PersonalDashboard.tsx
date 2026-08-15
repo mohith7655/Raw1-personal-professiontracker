@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { DestinationRows, type Destination } from '../components/Destinations';
 import { Card } from '../components/ui';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
@@ -22,6 +23,8 @@ import { MEAL_LABEL } from '../types';
 type Props = {
   onCheckIn: () => void;
   onOpenAccount: () => void;
+  /** The screens the tab bar has no room for, listed at the foot of the page. */
+  onOpen: (destination: Destination) => void;
 };
 
 /**
@@ -36,7 +39,7 @@ type Props = {
  * showing 0 with the mark is the watch reporting nothing happened; the same 0
  * without it is nobody having looked.
  */
-export function PersonalDashboard({ onCheckIn, onOpenAccount }: Props) {
+export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
   const state = useStore();
 
   const night = todayNight(state);
@@ -237,6 +240,14 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount }: Props) {
           ))}
         </>
       )}
+
+      {/* The rest of the app, in the open. These used to live behind the
+          hamburger only, which meant the month grid and the sleep charts were
+          a sheet away from the page they belong to. */}
+      <Text style={styles.sectionLabel}>Everything else</Text>
+      <Card style={styles.destinations}>
+        <DestinationRows onSelect={onOpen} />
+      </Card>
     </ScrollView>
   );
 }
@@ -400,6 +411,7 @@ const styles = StyleSheet.create({
   metricQuiet: { color: color.inkFaint },
 
   sectionLabel: { ...type.eyebrow, marginTop: 8 },
+  destinations: { paddingHorizontal: 16, paddingVertical: 2 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
   personText: { flex: 1 },
   personName: { ...type.body, fontFamily: 'InterSemiBold' },
