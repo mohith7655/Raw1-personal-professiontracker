@@ -7,6 +7,8 @@ import {
   readRecords,
   requestPermission,
   SdkAvailabilityStatus,
+  type RecordResult,
+  type RecordType,
 } from 'react-native-health-connect';
 import { dayKey } from '../lib/date';
 import type { DayMetrics, Night } from '../types';
@@ -87,10 +89,19 @@ async function hasSleepPermission(): Promise<boolean> {
   return (await grantedTypes()).has('SleepSession');
 }
 
+/** Health Connect is installed, current, and initialised. Says nothing about grants. */
+async function available(): Promise<boolean> {
+  try {
+    if ((await getSdkStatus()) !== SdkAvailabilityStatus.SDK_AVAILABLE) return false;
+    return await start();
+  } catch {
+    return false;
+  }
+}
+
 export async function sleepSyncStatus(): Promise<SleepSyncStatus> {
   try {
-    if ((await getSdkStatus()) !== SdkAvailabilityStatus.SDK_AVAILABLE) return 'no-provider';
-    if (!(await start())) return 'no-provider';
+    if (!(await available())) return 'no-provider';
     return (await hasSleepPermission()) ? 'ready' : 'needs-permission';
   } catch {
     return 'no-provider';
@@ -168,6 +179,56 @@ function windowOf(days: number) {
 }
 
 /**
+ * Records per request, and the most requests one read will make.
+ *
+ * 1000 is the library's own default and is certain to be accepted; the bound on
+ * pages is only there so a provider that keeps handing back a token cannot spin
+ * this forever. Forty pages is forty thousand records, which no fortnight of a
+ * wrist watch comes close to.
+ */
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 40;
+
+/**
+ * Every record in the window, rather than only the first page of them.
+ *
+ * `readRecords` returns at most `pageSize` records and a token for the rest.
+ * Nothing here followed that token, so every raw read stopped dead at a
+ * thousand — and Samsung Health writes a Steps record every few minutes, so a
+ * fortnight runs well past that. Worse, the library asks for ascending order by
+ * default, so the thousand that arrived were the *oldest* in the window and
+ * everything the truncation dropped was the most recent: the days the dashboard
+ * actually shows were the days most reliably missing.
+ *
+ * Aggregates were never affected — those are computed on Health Connect's side
+ * and come back one row per day — which is why steps totals looked right while
+ * the measures derived from raw records did not.
+ */
+async function readAll<T extends RecordType>(
+  recordType: T,
+  days: number,
+): Promise<RecordResult<T>[]> {
+  const window = windowOf(days);
+  const out: RecordResult<T>[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const result = await readRecords(recordType, {
+      ...window,
+      pageSize: PAGE_SIZE,
+      ...(pageToken === undefined ? {} : { pageToken }),
+    });
+    out.push(...result.records);
+    // No token means that was the last page. An empty page with a token still
+    // ends it, rather than trusting the provider to stop offering one.
+    if (!result.pageToken || result.records.length === 0) break;
+    pageToken = result.pageToken;
+  }
+
+  return out;
+}
+
+/**
  * The last `days` of sleep, already shaped as nights.
  *
  * A window rather than only last night: a phone left behind, a watch that
@@ -177,8 +238,7 @@ function windowOf(days: number) {
  */
 export async function readRecentNights(days: number): Promise<Night[]> {
   if ((await sleepSyncStatus()) !== 'ready') return [];
-  const { records } = await readRecords('SleepSession', windowOf(days));
-  return nightsFromSessions(records);
+  return nightsFromSessions(await readAll('SleepSession', days));
 }
 
 /**
@@ -226,8 +286,7 @@ async function dailyMean(
   if (!granted.has(recordType)) return new Map();
 
   try {
-    const { records } = await readRecords(recordType, windowOf(days));
-    for (const record of records) {
+    for (const record of await readAll(recordType, days)) {
       const at = (record as { time?: string; startTime?: string }).time
         ?? (record as { startTime?: string }).startTime;
       const value = pick(record as never);
@@ -250,7 +309,12 @@ async function dailyMean(
  * the phone actually holds rather than a fixed schema of nulls.
  */
 export async function readDayMetrics(days: number): Promise<DayMetrics[]> {
-  if ((await sleepSyncStatus()) !== 'ready') return [];
+  // Deliberately not `sleepSyncStatus() === 'ready'`, which is a test for the
+  // *sleep* grant. Every measure below is guarded by its own entry in
+  // `granted`, so gating the lot behind sleep only meant that refusing one
+  // record type — or holding an older install's sleep-only manifest — emptied
+  // the other eleven along with it.
+  if (!(await available())) return [];
   const granted = await grantedTypes();
 
   const [
@@ -288,7 +352,8 @@ export async function readDayMetrics(days: number): Promise<DayMetrics[]> {
   const dates = new Set<string>([
     ...steps.keys(), ...distance.keys(), ...floors.keys(),
     ...totalCalories.keys(), ...activeCalories.keys(), ...exerciseSeconds.keys(),
-    ...avgHr.keys(), ...restingHr.keys(), ...hydration.keys(),
+    ...avgHr.keys(), ...minHr.keys(), ...maxHr.keys(),
+    ...restingHr.keys(), ...hydration.keys(),
     ...hrv.keys(), ...spo2.keys(),
   ]);
 
@@ -345,8 +410,7 @@ export async function readDayMetrics(days: number): Promise<DayMetrics[]> {
 async function readStepSpans(days: number, granted: Set<string>): Promise<StepSpan[]> {
   if (!granted.has('Steps')) return [];
   try {
-    const { records } = await readRecords('Steps', windowOf(days));
-    return records as unknown as StepSpan[];
+    return (await readAll('Steps', days)) as unknown as StepSpan[];
   } catch {
     return [];
   }
