@@ -1,5 +1,6 @@
 import { answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
 import { PERSONAL_TYPES, type Domain, type EntryType, type MealKind, type State } from '../types';
+import { askTimes } from './asks';
 import { agoLabel, dayKey, minutesOfDay } from './date';
 
 /**
@@ -262,12 +263,16 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
   const skipped = new Set(answeredToday(state));
   const clock = now.getHours() * 60 + now.getMinutes();
 
+  // Resolved, not stored: a question set for twenty minutes after lunch comes
+  // due twenty minutes after lunch, whatever `ask.time` happens to hold.
+  const times = askTimes(state);
+
   const timed: Prompt[] = state.asks
-    .filter((ask) => ask.enabled && minutesOfDay(ask.time) <= clock)
+    .filter((ask) => ask.enabled && minutesOfDay(times[ask.id] ?? ask.time) <= clock)
     .map((ask) => ({
       id: askId(ask.id),
       question: ask.question,
-      hint: `You asked to be asked at ${ask.time}.`,
+      hint: `You asked to be asked at ${times[ask.id] ?? ask.time}.`,
       domain: PERSONAL_TYPES.includes(ask.type) ? ('personal' as Domain) : ('professional' as Domain),
       type: ask.type,
       withEmotion: ask.type === 'meal',
@@ -360,10 +365,11 @@ export function checkPoints(state: State, now: Date = new Date()): CheckPoint[] 
     status: statusOf(answered.has(slotSeenId(slot)), at, slot === current),
   }));
 
+  const times = askTimes(state);
   const asks: CheckPoint[] = state.asks
     .filter((ask) => ask.enabled)
     .map((ask) => {
-      const at = minutesOfDay(ask.time);
+      const at = minutesOfDay(times[ask.id] ?? ask.time);
       return {
         key: askId(ask.id),
         label: ask.question,

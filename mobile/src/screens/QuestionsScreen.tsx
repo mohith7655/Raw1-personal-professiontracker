@@ -3,9 +3,17 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, Rule } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { Select } from '../components/Select';
 import { TimePicker } from '../components/TimePicker';
 import { toast } from '../components/Toast';
-import { minutesOfDay } from '../lib/date';
+import {
+  OFFSETS,
+  anchorExists,
+  anchorOptions,
+  askTime,
+  offsetLabel,
+} from '../lib/asks';
+import { fromMinutes, minutesOfDay } from '../lib/date';
 import { silencingIds } from '../lib/prompts';
 import {
   REMINDERS_SUPPORTED,
@@ -22,6 +30,7 @@ import {
   TYPE_LABEL,
   WEEKDAY_LABEL,
   type Ask,
+  type AskAnchor,
   type EntryType,
 } from '../types';
 
@@ -33,9 +42,9 @@ import {
  * daily notification and is also waiting in the check-in, so a missed
  * notification never means a missed question.
  *
- * Times step through a short list rather than opening a picker — the same
- * decision the reminder settings made, for the same reason: a question that
- * fires at 20:00 is no worse for not firing at 20:07.
+ * Times come from a short list rather than a free picker: a question that
+ * fires at 20:00 is no worse for not firing at 20:07. The list is chosen from
+ * rather than tapped through — see `Select` for why that changed.
  */
 
 const TIMES = [
@@ -46,25 +55,63 @@ const TIMES = [
 /** Where an answer can go. Sleep is left out: it wants two numbers, not a line. */
 const TYPES: EntryType[] = ['idea', 'task', 'meal', 'emotion', 'person', 'meeting'];
 
+/**
+ * One string per anchor, because a list option carries a single value and an
+ * anchor is a kind and a ref. Two breaks and a question can all be called
+ * "Lunch", so the id has to be in the key rather than the label.
+ */
+const anchorKey = (kind: AskAnchor['kind'], ref: string) => `${kind}:${ref}`;
+const NO_ANCHOR = 'none';
+
 export function QuestionsScreen({ onBack }: { onBack: () => void }) {
   const insets = useSafeAreaInsets();
-  const { asks } = useStore();
+  const state = useStore();
+  const { asks } = state;
 
   const [draft, setDraft] = React.useState('');
   const [time, setTime] = React.useState('20:00');
   const [kind, setKind] = React.useState<EntryType>('idea');
+  /** Null means the clock time above is the real one. */
+  const [anchor, setAnchor] = React.useState<AskAnchor | null>(null);
+
+  const options = React.useMemo(() => anchorOptions(state), [state]);
+  const anchored = anchor
+    ? options.find((o) => o.kind === anchor.kind && o.ref === anchor.ref)
+    : undefined;
+
+  // What the question would actually be asked at, so the choice is not made
+  // blind. An anchor picked and then deleted elsewhere leaves the clock time.
+  const firesAt = anchored
+    ? fromMinutes(
+        Math.max(0, Math.min(1439, minutesOfDay(anchored.time) + (anchor?.offset ?? 0))),
+      )
+    : time;
+
+  /** The list is keyed by a single string, so kind and ref travel together. */
+  const pickAnchor = (key: string) => {
+    if (key === NO_ANCHOR) {
+      setAnchor(null);
+      return;
+    }
+    const picked = options.find((o) => anchorKey(o.kind, o.ref) === key);
+    if (!picked) return;
+    setAnchor({ kind: picked.kind, ref: picked.ref, offset: anchor?.offset ?? 0 });
+  };
 
   /** Every change rewrites the schedule — the store is the source of truth. */
   const reschedule = React.useCallback(() => {
-    void syncAsks(getState().asks);
+    void syncAsks(getState());
   }, []);
 
   const add = async () => {
     const question = draft.trim();
     if (!question) return;
 
-    actions.addAsk(question, time, kind);
+    // The resolved time goes in as the clock time too: it is what the question
+    // falls back to if whatever it hangs off is ever deleted.
+    actions.addAsk(question, firesAt, kind, anchored ? (anchor ?? undefined) : undefined);
     setDraft('');
+    setAnchor(null);
 
     if (!REMINDERS_SUPPORTED) {
       toast('Saved. Notifications need the phone app; the check-in will still ask.');
@@ -76,7 +123,11 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
       return;
     }
     reschedule();
-    toast(`Asking at ${time}, daily.`);
+    toast(
+      anchored
+        ? `Asking ${offsetLabel(anchor?.offset ?? 0)} ${anchored.label} — ${firesAt} today.`
+        : `Asking at ${firesAt}, daily.`,
+    );
   };
 
   return (
@@ -109,15 +160,61 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
           style={styles.input}
         />
 
-        <Stepper
-          label="Ask at"
-          value={time}
-          onPress={() => setTime(TIMES[(TIMES.indexOf(time) + 1) % TIMES.length])}
-        />
-        <Stepper
+        {/* The clock time is only in play while nothing is anchoring it. */}
+        {!anchored && (
+          <Select
+            label="Ask at"
+            title="What time?"
+            value={time}
+            options={TIMES.map((t) => ({ value: t, label: t }))}
+            onChange={setTime}
+          />
+        )}
+
+        {options.length > 0 && (
+          <Select
+            label="Relative to"
+            title="Hang this off"
+            value={anchored ? anchorKey(anchored.kind, anchored.ref) : NO_ANCHOR}
+            options={[
+              { value: NO_ANCHOR, label: 'Nothing — use a clock time' },
+              ...options.map((o) => ({
+                value: anchorKey(o.kind, o.ref),
+                label: o.label,
+                note: o.time,
+              })),
+            ]}
+            onChange={pickAnchor}
+          />
+        )}
+
+        {anchored && (
+          <>
+            <Select
+              label="When"
+              title={`How far from ${anchored.label}?`}
+              value={String(anchor?.offset ?? 0)}
+              options={OFFSETS.map((o) => ({
+                value: String(o),
+                label: `${offsetLabel(o)} it`,
+                note: fromMinutes(
+                  Math.max(0, Math.min(1439, minutesOfDay(anchored.time) + o)),
+                ),
+              }))}
+              onChange={(next) => setAnchor({ ...anchor!, offset: Number(next) })}
+            />
+            <Text style={styles.note}>
+              Asked at {firesAt} today. Move {anchored.label} and this moves with it.
+            </Text>
+          </>
+        )}
+
+        <Select
           label="File as"
-          value={TYPE_LABEL[kind]}
-          onPress={() => setKind(TYPES[(TYPES.indexOf(kind) + 1) % TYPES.length])}
+          title="File the answer as"
+          value={kind}
+          options={TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
+          onChange={setKind}
         />
 
         <Pressable
@@ -163,9 +260,16 @@ const LENGTHS = [5, 10, 15, 20, 30, 45, 60];
 function Breaks() {
   const { breaks } = useStore();
 
-  /** Every edit rewrites the whole schedule, same contract as the questions. */
+  /**
+   * Every edit rewrites the whole schedule, same contract as the questions.
+   *
+   * The questions go with it because a break can be anchoring some of them:
+   * moving lunch has to move the notification for "half an hour before lunch"
+   * too, and that one is not in the break schedule at all.
+   */
   const reschedule = React.useCallback(() => {
     void syncBreaks(getState().breaks);
+    void syncAsks(getState());
   }, []);
 
   const toggle = async (on: boolean) => {
@@ -302,7 +406,15 @@ function endOf(time: string, minutes: number): string {
 
 /** One saved question: its time, where it files, and a switch to silence it. */
 function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
+  const state = useStore();
   const [confirming, setConfirming] = React.useState(false);
+
+  // The anchor may have been deleted since; then this reads as a plain time.
+  const held = ask.anchor && anchorExists(state, ask.anchor) ? ask.anchor : undefined;
+  const target = held
+    ? anchorOptions(state, ask.id).find((o) => o.kind === held.kind && o.ref === held.ref)
+    : undefined;
+  const firesAt = askTime(state, ask);
 
   const stepTime = () => {
     // Snap onto the list first: a time saved before the list changed, or one
@@ -310,6 +422,22 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
     const at = TIMES.indexOf(ask.time);
     const from = at >= 0 ? at : nearestTime(ask.time);
     actions.updateAsk(ask.id, { time: TIMES[(from + 1) % TIMES.length] });
+    onChanged();
+  };
+
+  /** On an anchored question the tappable number is the gap, not the clock. */
+  const stepOffset = () => {
+    if (!held) return;
+    const at = OFFSETS.indexOf(held.offset);
+    actions.updateAsk(ask.id, {
+      anchor: { ...held, offset: OFFSETS[(at + 1) % OFFSETS.length] },
+    });
+    onChanged();
+  };
+
+  /** Keeps the time it was firing at, and stops following the anchor. */
+  const detach = () => {
+    actions.updateAsk(ask.id, { anchor: undefined, time: firesAt });
     onChanged();
   };
 
@@ -329,8 +457,13 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
       </View>
 
       <View style={styles.askMeta}>
-        <Pressable onPress={stepTime} hitSlop={8} accessibilityRole="button">
-          <Text style={styles.askTime}>{ask.time}</Text>
+        <Pressable
+          onPress={held ? stepOffset : stepTime}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={held ? 'Change how far from the anchor' : 'Change the time'}
+        >
+          <Text style={styles.askTime}>{firesAt}</Text>
         </Pressable>
         <Text style={styles.askKind}>· files as {TYPE_LABEL[ask.type].toLowerCase()}</Text>
 
@@ -350,6 +483,17 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
           <Text style={styles.deleteText}>{confirming ? 'Sure?' : 'Delete'}</Text>
         </Pressable>
       </View>
+
+      {held && target && (
+        <View style={styles.askMeta}>
+          <Text style={styles.askKind} numberOfLines={1}>
+            {offsetLabel(held.offset)} {target.label}
+          </Text>
+          <Pressable onPress={detach} hitSlop={8} accessibilityRole="button">
+            <Text style={styles.detachText}>Unlink</Text>
+          </Pressable>
+        </View>
+      )}
     </View>
   );
 }
@@ -366,14 +510,6 @@ function nearestTime(value: string): number {
   return best;
 }
 
-function Stepper({ label, value, onPress }: { label: string; value: string; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} style={styles.stepper} accessibilityRole="button">
-      <Text style={styles.stepperLabel}>{label}</Text>
-      <Text style={styles.stepperValue}>{value}</Text>
-    </Pressable>
-  );
-}
 
 /**
  * The switch behind the check-in's "Stop asking me these" button.
@@ -681,16 +817,6 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
 
-  stepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-    borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
-  },
-  stepperLabel: { ...type.body },
-  stepperValue: { ...type.dataSm, color: color.primary },
 
   primary: {
     backgroundColor: color.primary,
@@ -709,4 +835,5 @@ const styles = StyleSheet.create({
   askKind: { ...type.dataXs, flex: 1 },
   delete: { paddingHorizontal: 4 },
   deleteText: { ...type.label, color: color.textMuted },
+  detachText: { ...type.label, color: color.primary },
 });

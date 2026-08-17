@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useSyncExternalStore } from 'react';
+import { askTimes } from './lib/asks';
 import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type BreakSchedule, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
+import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -554,23 +555,55 @@ export const actions = {
   // ── questions you set up yourself ─────────────────────────────────────
 
   /** Kept sorted by time, which is the order the day asks them in. */
-  addAsk(question: string, time: string, type: EntryType): Ask {
-    const ask: Ask = { id: id(), question: question.trim(), time, type, enabled: true };
-    commit({ ...state, asks: sortAsks([...state.asks, ask]) });
+  addAsk(question: string, time: string, type: EntryType, anchor?: AskAnchor): Ask {
+    const ask: Ask = {
+      id: id(),
+      question: question.trim(),
+      time,
+      type,
+      enabled: true,
+      ...(anchor ? { anchor } : {}),
+    };
+    const next = { ...state, asks: [...state.asks, ask] };
+    commit({ ...next, asks: settleAsks(next) });
     return ask;
   },
 
   updateAsk(askId: string, patch: Partial<Omit<Ask, 'id'>>) {
-    const asks = state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a));
-    commit({ ...state, asks: sortAsks(asks) });
+    const next = {
+      ...state,
+      asks: state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a)),
+    };
+    commit({ ...next, asks: settleAsks(next) });
   },
 
   removeAsk(askId: string) {
-    commit({ ...state, asks: state.asks.filter((a) => a.id !== askId) });
+    const next = { ...state, asks: state.asks.filter((a) => a.id !== askId) };
+    commit({ ...next, asks: settleAsks(next) });
   },
 };
 
-const sortAsks = (asks: Ask[]) => [...asks].sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+/**
+ * Resolved times written back onto the questions that were anchored, then
+ * sorted by them.
+ *
+ * `time` on an anchored question is its fallback, and holding it equal to
+ * whatever the anchor last came to is what makes deleting an anchor harmless:
+ * the question carries on being asked at the moment it already had, as a plain
+ * clock time, rather than snapping back to whenever it was first written. One
+ * rule here covers every way an anchor can disappear — a deleted break, a
+ * deleted question — without each deletion having to know who was hanging off
+ * it.
+ *
+ * A moved lunch leaves those fallbacks a little stale until the next edit,
+ * which costs nothing: the times the app *acts* on are resolved on read.
+ */
+function settleAsks(next: State): Ask[] {
+  const times = askTimes(next);
+  return next.asks
+    .map((ask) => (ask.anchor && times[ask.id] ? { ...ask, time: times[ask.id] } : ask))
+    .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
+}
 
 
 // ── derived ─────────────────────────────────────────────────────────────

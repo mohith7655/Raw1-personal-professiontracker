@@ -1,9 +1,10 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { askTimes } from './lib/asks';
 import { agoLabel, minutesOfDay } from './lib/date';
 import { SLOT_GREETING } from './lib/prompts';
 import { actions } from './store';
-import type { Ask, BreakSchedule, Person, Reminders, State } from './types';
+import type { BreakSchedule, Person, Reminders, State } from './types';
 
 /**
  * Local notifications — the app's only voice outside itself.
@@ -139,22 +140,28 @@ function dailyTrigger(hhmm: string): Notifications.DailyTriggerInput {
  * triggers is cheap. Unlike the check-ins these do not wait on `reminders
  * .enabled` — that switch governs the schedule the app decided on, and these
  * are the ones the user asked for by name.
+ *
+ * Takes the whole state rather than the questions alone, because a question
+ * may be timed relative to a break or a reminder and the resolved time cannot
+ * be read off the question by itself. It also means moving lunch reschedules
+ * everything hanging off lunch, since the rewrite reads the times fresh.
  */
-export async function syncAsks(asks: Ask[]): Promise<void> {
+export async function syncAsks(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   try {
     await cancelKind('ask');
 
-    const live = asks.filter((ask) => ask.enabled && ask.question.trim().length > 0);
+    const live = state.asks.filter((ask) => ask.enabled && ask.question.trim().length > 0);
     if (live.length === 0) return;
     if (!(await ensurePermission())) return;
 
+    const times = askTimes(state);
     for (const ask of live) {
       await schedule(
         { kind: 'ask', askId: ask.id },
         ask.question.slice(0, 60),
         'Tap to answer.',
-        dailyTrigger(ask.time),
+        dailyTrigger(times[ask.id] ?? ask.time),
       );
     }
   } catch {
@@ -267,7 +274,7 @@ export async function resyncAll(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   await configureNotifications();
   await syncDailyReminders(state.reminders);
-  await syncAsks(state.asks);
+  await syncAsks(state);
   await syncBreaks(state.breaks);
   if (!state.reminders.enabled) {
     await cancelKind('follow-up');

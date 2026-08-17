@@ -157,14 +157,38 @@ export type Project = { id: string; name: string; progress: number };
  * you say. It arrives as a notification and is waiting in the check-in whether
  * or not the notification was tapped.
  */
+/**
+ * A question hung off something else on the day rather than a clock time.
+ *
+ * "Twenty minutes after lunch" survives a lunch that moves; "13:20" does not.
+ * The anchor can be either of the two named reminders, any break in the
+ * schedule, or another question — everything the day already has a time for.
+ */
+export type AskAnchor = {
+  kind: 'reminder' | 'break' | 'ask';
+  /** `morning` or `evening` for a reminder; the slot's or question's id otherwise. */
+  ref: string;
+  /** Minutes from the anchor. Negative is before it, positive after. */
+  offset: number;
+};
+
 export type Ask = {
   id: string;
-  /** HH:MM in the device's timezone. */
+  /**
+   * HH:MM in the device's timezone.
+   *
+   * With an `anchor` set this is no longer what the question fires at — it is
+   * the fallback, holding the time the anchor last resolved to. An anchor can
+   * be deleted out from under a question at any moment, and a question with
+   * nowhere to hang and no time of its own would simply stop being asked.
+   */
   time: string;
   question: string;
   /** Which record the answer becomes — the same set Universal Capture files. */
   type: EntryType;
   enabled: boolean;
+  /** Absent means the clock time above is the real one. */
+  anchor?: AskAnchor;
 };
 
 /**
