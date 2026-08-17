@@ -1,11 +1,12 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { CheckInTimeline } from '../components/CheckInTimeline';
 import { DestinationRows, type Destination } from '../components/Destinations';
 import { Card } from '../components/ui';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
-import { pendingPrompts } from '../lib/prompts';
+import { checkPoints, pendingPrompts } from '../lib/prompts';
 import { cancelFollowUp } from '../notify';
 import {
   actions,
@@ -17,7 +18,7 @@ import {
   todayPeople,
   useStore,
 } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, radius, type } from '../theme';
 import { MEAL_LABEL } from '../types';
 
 type Props = {
@@ -50,10 +51,11 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
   const due = dueFollowUps(state);
   const sync = state.sleepSync;
 
-  // The check-in engine decides what is worth asking; the dashboard shows the
-  // front of that queue rather than inventing a question of its own.
+  // The check-in engine decides what is worth asking; the dashboard reports how
+  // many are open rather than putting one of them on the page.
   const asking = pendingPrompts(state);
-  const next = asking[0];
+  const now = new Date();
+  const points = checkPoints(state, now);
 
   const lastMeal = meals[meals.length - 1];
   const metrics: {
@@ -127,43 +129,14 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         </Pressable>
       )}
 
-      {next && (
-        <Card style={styles.checkIn}>
-          <View style={styles.checkInHead}>
-            <Text style={styles.checkInLabel}>Daily check-in</Text>
-            <Pressable
-              onPress={() => actions.markAnswered(next.id)}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss this question for today"
-            >
-              <Text style={styles.dots}>•••</Text>
-            </Pressable>
-          </View>
-
-          <Text style={styles.question}>{next.question}</Text>
-          {next.hint && <Text style={type.small}>{next.hint}</Text>}
-
-          {/* Yes opens the check-in to record the detail; No is an answer in
-              itself, and closes the question for today without one. */}
-          <View style={styles.answers}>
-            <Pressable onPress={onCheckIn} accessibilityRole="button" style={styles.yes}>
-              <Text style={styles.yesText}>Yes</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => actions.markAnswered(next.id)}
-              accessibilityRole="button"
-              style={styles.no}
-            >
-              <Text style={styles.noText}>No</Text>
-            </Pressable>
-          </View>
-
-          {asking.length > 1 && (
-            <Text style={styles.more}>{asking.length - 1} more waiting</Text>
-          )}
-        </Card>
-      )}
+      {/* The day first, the questions second. Tapping it opens the check-in,
+          which is where every one of these points is actually answered. */}
+      <CheckInTimeline
+        points={points}
+        nowAt={now.getHours() * 60 + now.getMinutes()}
+        waiting={asking.length}
+        onOpen={onCheckIn}
+      />
 
       <View style={styles.grid}>
         {metrics.map((m) => (
@@ -373,35 +346,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   syncText: { ...type.small, fontSize: 12.5 },
-
-  checkIn: { padding: 18, gap: 10 },
-  checkInHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  checkInLabel: {
-    ...type.eyebrow,
-    color: color.primary,
-  },
-  dots: { color: color.inkFaint, fontSize: 15, letterSpacing: 1 },
-  question: { fontFamily: 'InterBold', fontSize: 22, lineHeight: 28, color: color.ink },
-
-  answers: { flexDirection: 'row', gap: 10, marginTop: 2 },
-  yes: {
-    flex: 1,
-    backgroundColor: color.primary,
-    borderRadius: radius.md,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  yesText: { ...type.button, color: color.onAccent },
-  no: {
-    flex: 1,
-    borderRadius: radius.md,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  noText: { ...type.button, color: color.ink },
-  more: { ...type.small, fontSize: 12 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   metric: { width: '48%', flexGrow: 1, padding: 14, gap: 8, minHeight: 92 },

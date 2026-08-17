@@ -77,6 +77,15 @@ export function slotOf(now: Date = new Date()): Slot {
   return found ? found[0] : 'night';
 }
 
+/** The slot's own name, for a label rather than a sentence. */
+export const SLOT_LABEL: Record<Slot, string> = {
+  morning: 'Morning',
+  midday: 'Midday',
+  afternoon: 'Afternoon',
+  evening: 'Evening',
+  night: 'Night',
+};
+
 /** The line above the question — says why the app is asking now. */
 export const SLOT_GREETING: Record<Slot, string> = {
   morning: 'Good morning',
@@ -283,6 +292,83 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
   const budgeted = [...timed, ...followUps, ...slotAsks].slice(0, MAX_SLOT_PROMPTS);
 
   return [...budgeted, ...ALWAYS];
+}
+
+// ── the day as a line ───────────────────────────────────────────────────
+
+/** Each slot's opening minute, night included — it starts where evening ends. */
+const SLOT_START: [Slot, number][] = [
+  ...SLOT_BOUNDS.map(([slot, from]): [Slot, number] => [slot, from * 60]),
+  ['night', SLOT_BOUNDS[SLOT_BOUNDS.length - 1][2] * 60],
+];
+
+/**
+ * - `done` — this check-in has been through, and closed.
+ * - `now` — the slot the clock is in.
+ * - `missed` — its hour came and went unanswered. Still askable; nothing here
+ *   expires, and the point stays on the line rather than disappearing.
+ * - `ahead` — later today.
+ */
+export type CheckPointStatus = 'done' | 'now' | 'missed' | 'ahead';
+
+export type CheckPoint = {
+  key: string;
+  label: string;
+  /** Minutes past midnight — where the point sits on the day. */
+  at: number;
+  /** A slot the app keeps, or a question the user set a time for. */
+  kind: 'slot' | 'ask';
+  status: CheckPointStatus;
+};
+
+/**
+ * The day's check-ins as points on a line, in clock order.
+ *
+ * The dashboard used to open with whichever question was next, which put the
+ * app's most demanding element first and said nothing about the shape of the
+ * day around it. These are the same check-ins seen from above: what has been
+ * through, what is open now, and what is still coming. The questions have not
+ * moved — the check-in sheet is still where they get answered.
+ *
+ * The user's own timed questions are points too. They are check-ins the user
+ * asked for by name, and a line that showed only the five built-in slots would
+ * be describing someone else's day.
+ */
+export function checkPoints(state: State, now: Date = new Date()): CheckPoint[] {
+  const answered = new Set(answeredToday(state));
+  const current = slotOf(now);
+  const clock = now.getHours() * 60 + now.getMinutes();
+
+  const statusOf = (done: boolean, at: number, isCurrentSlot: boolean): CheckPointStatus => {
+    if (done) return 'done';
+    // Before the clock test: the night slot opens at 22:00 and runs past
+    // midnight, so at 01:00 it is the current slot despite `at` being ahead.
+    if (isCurrentSlot) return 'now';
+    return at <= clock ? 'missed' : 'ahead';
+  };
+
+  const slots: CheckPoint[] = SLOT_START.map(([slot, at]) => ({
+    key: `slot:${slot}`,
+    label: SLOT_LABEL[slot],
+    at,
+    kind: 'slot' as const,
+    status: statusOf(answered.has(slotSeenId(slot)), at, slot === current),
+  }));
+
+  const asks: CheckPoint[] = state.asks
+    .filter((ask) => ask.enabled)
+    .map((ask) => {
+      const at = minutesOfDay(ask.time);
+      return {
+        key: askId(ask.id),
+        label: ask.question,
+        at,
+        kind: 'ask' as const,
+        status: statusOf(answered.has(askId(ask.id)), at, false),
+      };
+    });
+
+  return [...slots, ...asks].sort((a, b) => a.at - b.at);
 }
 
 /**
