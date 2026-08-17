@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { todayLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
 import { Prompt, SLOT_GREETING, slotOf } from '../lib/prompts';
 import { armFollowUp, cancelFollowUp } from '../notify';
@@ -134,7 +135,13 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
       ]}
     >
       <View style={[styles.head, { paddingTop: insets.top + 20 }]}>
-        <Text style={[type.label, styles.greeting]}>{SLOT_GREETING[slot]}</Text>
+        {/* The greeting says when you are being asked; the date says which day
+            the answers land on. Without it "How did you sleep?" at 00:30 and
+            the same question at 08:00 are indistinguishable, and both file to
+            a day the sheet never named. */}
+        <Text style={[type.label, styles.greeting]}>
+          {SLOT_GREETING[slot]} · {todayLabel()}
+        </Text>
         <Pressable
           onPress={() => leave(onDismiss)}
           hitSlop={12}

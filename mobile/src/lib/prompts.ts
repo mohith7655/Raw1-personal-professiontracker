@@ -133,7 +133,9 @@ export const silencingIds = (): string[] => [DISMISSED_ID, ...SLOTS.map(slotSeen
 const ALWAYS: Prompt[] = [
   {
     id: 'met',
-    question: 'Did you meet someone?',
+    // "today", because this one is asked in every slot including the small
+    // hours, where which day is being asked about is a real question.
+    question: 'Did you meet someone today?',
     hint: 'A name and where. The app takes it from there and asks about the follow-up.',
     domain: 'personal',
     type: 'person',
@@ -159,7 +161,10 @@ const CANDIDATES: Candidate[] = [
   {
     id: 'sleep',
     slots: ['morning'],
-    question: 'How did you sleep?',
+    // Names the night on purpose. A night is filed under the day it ended, so
+    // this is asked in the morning about the sleep that just finished — and
+    // "How did you sleep?" left that to be guessed at.
+    question: 'How did you sleep last night?',
     hint: 'Hours, how much of it was deep — and how rested it left you.',
     domain: 'personal',
     type: 'sleep',
