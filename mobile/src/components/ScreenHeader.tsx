@@ -6,7 +6,11 @@ import { color, hairline, radius, type } from '../theme';
 
 type Props = {
   title: string;
-  onBack: () => void;
+  /**
+   * Omitted when the screen is a tab rather than somewhere you were pushed to.
+   * A back chevron with nowhere to go is a promise the shell cannot keep.
+   */
+  onBack?: () => void;
   /** Sleep Insights runs a longer title at a smaller size. */
   compact?: boolean;
   /** Optional trailing control, pinned to the right edge. */
@@ -19,11 +23,13 @@ export function ScreenHeader({ title, onBack, compact, right }: Props) {
 
   return (
     <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-      <Pressable onPress={onBack} hitSlop={14} accessibilityRole="button" accessibilityLabel="Back">
-        <Svg width={20} height={20} viewBox="0 0 24 24">
-          <Path d="M15 5l-7 7 7 7" stroke={color.textDark} strokeWidth={1.25} fill="none" />
-        </Svg>
-      </Pressable>
+      {onBack ? (
+        <Pressable onPress={onBack} hitSlop={14} accessibilityRole="button" accessibilityLabel="Back">
+          <Svg width={20} height={20} viewBox="0 0 24 24">
+            <Path d="M15 5l-7 7 7 7" stroke={color.textDark} strokeWidth={1.25} fill="none" />
+          </Svg>
+        </Pressable>
+      ) : null}
       <Text style={[compact ? type.h3 : type.h2, styles.title]} numberOfLines={1}>
         {title}
       </Text>

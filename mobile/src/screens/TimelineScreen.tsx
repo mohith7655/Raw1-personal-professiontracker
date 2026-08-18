@@ -34,7 +34,7 @@ const KIND_ORDER: TimelineKind[] = [
  * professional — so the separation the app is built on survives being read as
  * a single stream.
  */
-export function TimelineScreen({ onBack }: { onBack: () => void }) {
+export function TimelineScreen({ onBack }: { onBack?: () => void }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
   const [range, setRange] = React.useState<Range>(7);
@@ -55,7 +55,7 @@ export function TimelineScreen({ onBack }: { onBack: () => void }) {
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 48 }]}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]}
         showsVerticalScrollIndicator={false}
       >
         {/* Range */}

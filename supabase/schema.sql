@@ -174,6 +174,16 @@ create table if not exists public.asks (
   type       text        not null check (type in
                ('emotion','meal','sleep','person','idea','task','meeting')),
   enabled    boolean     not null default true,
+  -- What this question hangs off, when it is timed relative to something else
+  -- rather than by the clock: {"kind":"break","ref":"lunch","offset":-30}.
+  -- Null is the ordinary case — `time` above is then the real time.
+  --
+  -- jsonb rather than three columns because nothing here is ever queried
+  -- across; the client reads it whole and resolves it whole, and `ref` points
+  -- at three different kinds of thing, only one of which is a row anywhere.
+  -- `time` stays authoritative as the fallback, so a row is still schedulable
+  -- by a reader that knows nothing about anchors.
+  anchor     jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -303,6 +313,13 @@ alter table public.people         alter column user_id set default auth.uid();
 alter table public.asks           alter column user_id set default auth.uid();
 alter table public.break_schedule alter column user_id set default auth.uid();
 alter table public.settings       alter column user_id set default auth.uid();
+
+-- ── columns added after the first release ───────────────────────────────
+--
+-- `create table if not exists` above leaves an existing table untouched, so a
+-- project created before a column existed never gets it from the DDL alone.
+-- These run on every apply and are no-ops once the column is there.
+alter table public.asks add column if not exists anchor jsonb;
 
 -- ════════════════════════════════════════════════════════════════════════
 --  Derived view — the dashboard's numbers in one round trip.

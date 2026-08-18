@@ -35,6 +35,17 @@ export const color = {
   /** Reserved for state, never decoration. */
   good: '#059669',
   warn: '#d97706',
+  /**
+   * A check-in whose hour went by unanswered, and one that is properly behind.
+   *
+   * Two tones rather than one because "you have not got to it yet" and "this
+   * is two check-ins behind" are different messages, and a single colour makes
+   * the first as loud as the second — which is how a nudge becomes noise.
+   */
+  late: '#d97706',
+  lateFixed: '#fef3c7',
+  overdue: '#dc2626',
+  overdueFixed: '#fee2e2',
   danger: '#dc2626',
 
   /** Measures that carry their own conventional colour on the health screen. */
@@ -52,6 +63,24 @@ export const color = {
    */
   navActive: '#047857',
   navActiveFixed: '#a7f3d0',
+  /**
+   * The floating bar's own ground, and the pill on it.
+   *
+   * Solid and dark, against a page that is white cards on near-white. This is
+   * the one inversion in the system and it is what makes the bar read as
+   * floating at all: a white capsule on a #f8f9fa page has nothing to separate
+   * itself from, and no amount of shadow rescues it.
+   */
+  navSurface: '#1f2937',
+  navSurfacePill: '#3f4a5a',
+  /** Idle glyphs on the dark bar. Light enough to read, quiet enough to rank below the selected one. */
+  navSurfaceIdle: '#9ca9bb',
+  /**
+   * Ink on the active pill. Darker than `navActive` because the selected tab
+   * now sits on a mint fill rather than on white, and the mid-green that read
+   * cleanly against the card is thin against its own tint.
+   */
+  navActiveInk: '#064e3b',
   navIdle: '#374151',
 
   // ── migration shim ───────────────────────────────────────────────────

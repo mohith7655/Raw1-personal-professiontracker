@@ -1,0 +1,48 @@
+import type { Place, State } from '../types';
+
+/**
+ * Places, on the platforms that cannot watch them.
+ *
+ * Geofencing is a phone capability: it needs a radio, a background task and a
+ * permission the browser has no equivalent for. Metro picks `index.native.ts`
+ * over this file on Android and iOS, so the web bundle never pulls
+ * expo-location in and the rest of the app can call these without asking what
+ * it is running on.
+ */
+
+export const PLACES_SUPPORTED = false;
+
+/**
+ * - `unsupported` — not a phone.
+ * - `denied` — location refused outright.
+ * - `foreground` — location granted, but only while the app is open, so a
+ *   trigger can be recognised on opening and never on its own.
+ * - `ready` — background location granted; geofences run with the app closed.
+ */
+export type PlaceAccess = 'unsupported' | 'denied' | 'foreground' | 'ready';
+
+export async function placeAccess(): Promise<PlaceAccess> {
+  return 'unsupported';
+}
+
+export async function requestPlaceAccess(): Promise<PlaceAccess> {
+  return 'unsupported';
+}
+
+export type Found = { address: string; latitude: number; longitude: number };
+
+export async function findAddress(_query: string): Promise<Found[]> {
+  return [];
+}
+
+export async function syncGeofences(_state: State): Promise<void> {
+  /* nothing to watch */
+}
+
+export async function stopGeofences(): Promise<void> {
+  /* nothing to stop */
+}
+
+export function distanceTo(_place: Place): null {
+  return null;
+}

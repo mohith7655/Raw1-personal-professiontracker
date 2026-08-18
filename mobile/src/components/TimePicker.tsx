@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fromMinutes, minutesOfDay } from '../lib/date';
 import { color, hairline, radius, type } from '../theme';
@@ -16,6 +16,13 @@ import { color, hairline, radius, type } from '../theme';
  * Hours and minutes are two columns rather than a wheel because a wheel needs
  * momentum scrolling to feel right and gets fiddly on a small target; a column
  * you tap is unambiguous, and the current value stays visible while you choose.
+ *
+ * Hosted in a Modal, which is load-bearing rather than tidiness. This is opened
+ * from a row inside a card inside a scroll view, and an absolutely placed sheet
+ * is still that card's child: Android draws a child outside its parent's bounds
+ * but will not dispatch touches to it there, so the sheet appeared in full and
+ * every column below the card's edge was dead to the touch. A modal gets its
+ * own window, and the whole sheet is live wherever it lands.
  */
 export function TimePicker({
   title,
@@ -36,54 +43,56 @@ export function TimePicker({
   const minute = minutes % 60;
 
   return (
-    <View style={styles.root}>
-      <Pressable
-        style={styles.scrim}
-        onPress={onCancel}
-        accessibilityRole="button"
-        accessibilityLabel="Cancel"
-      />
+    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
+      <View style={styles.root}>
+        <Pressable
+          style={styles.scrim}
+          onPress={onCancel}
+          accessibilityRole="button"
+          accessibilityLabel="Cancel"
+        />
 
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
-        <View style={styles.grip} />
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.preview}>{fromMinutes(minutes)}</Text>
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.grip} />
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.preview}>{fromMinutes(minutes)}</Text>
 
-        <View style={styles.columns}>
-          <Column
-            label="Hour"
-            values={HOURS}
-            selected={hour}
-            format={(h) => String(h).padStart(2, '0')}
-            onSelect={(h) => setMinutes(h * 60 + minute)}
-          />
-          <Column
-            label="Minute"
-            values={MINUTES}
-            selected={minute}
-            format={(m) => String(m).padStart(2, '0')}
-            onSelect={(m) => setMinutes(hour * 60 + m)}
-          />
-        </View>
+          <View style={styles.columns}>
+            <Column
+              label="Hour"
+              values={HOURS}
+              selected={hour}
+              format={(h) => String(h).padStart(2, '0')}
+              onSelect={(h) => setMinutes(h * 60 + minute)}
+            />
+            <Column
+              label="Minute"
+              values={MINUTES}
+              selected={minute}
+              format={(m) => String(m).padStart(2, '0')}
+              onSelect={(m) => setMinutes(hour * 60 + m)}
+            />
+          </View>
 
-        <View style={styles.actions}>
-          <Pressable
-            onPress={onCancel}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-          >
-            <Text style={styles.cancelText}>Cancel</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => onConfirm(fromMinutes(minutes))}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.button, styles.confirm, pressed && styles.pressed]}
-          >
-            <Text style={styles.confirmText}>Set time</Text>
-          </Pressable>
+          <View style={styles.actions}>
+            <Pressable
+              onPress={onCancel}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => onConfirm(fromMinutes(minutes))}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.button, styles.confirm, pressed && styles.pressed]}
+            >
+              <Text style={styles.confirmText}>Set time</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
-    </View>
+    </Modal>
   );
 }
 
@@ -136,7 +145,7 @@ function Column({
 }
 
 const styles = StyleSheet.create({
-  root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 80 },
+  root: { flex: 1, justifyContent: 'flex-end' },
   scrim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.35)' },
   sheet: {
     backgroundColor: color.card,

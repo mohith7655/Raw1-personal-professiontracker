@@ -1,11 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useSyncExternalStore } from 'react';
 import { askTimes } from './lib/asks';
-import { clockNow, dayKey, daysAgo, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
+import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
+import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type Place, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -31,6 +31,8 @@ const EMPTY: State = {
   hydration: {},
   breaks: DEFAULT_BREAKS,
   asks: [],
+  places: [],
+  triggers: [],
   sleepSync: DEFAULT_SLEEP_SYNC,
   autoCheckIn: true,
   answered: {},
@@ -103,7 +105,7 @@ function migrateIds(loaded: State): State {
   const fix = <T extends { id: string }>(rows: T[]): T[] =>
     rows.map((r) => (isUuid(r.id) ? r : { ...r, id: uuid() }));
 
-  const lists = [loaded.meals, loaded.people, loaded.ideas, loaded.tasks, loaded.meetings, loaded.projects, loaded.asks];
+  const lists = [loaded.meals, loaded.people, loaded.ideas, loaded.tasks, loaded.meetings, loaded.projects, loaded.asks, loaded.places, loaded.triggers];
   if (!lists.some(stale)) return loaded;
 
   return {
@@ -115,6 +117,8 @@ function migrateIds(loaded: State): State {
     meetings: fix(loaded.meetings),
     projects: fix(loaded.projects),
     asks: fix(loaded.asks),
+    places: fix(loaded.places),
+    triggers: fix(loaded.triggers),
   };
 }
 
@@ -140,6 +144,8 @@ export function isEmptyJournal(s: State = state): boolean {
     s.meetings.length === 0 &&
     s.projects.length === 0 &&
     s.asks.length === 0 &&
+    s.places.length === 0 &&
+    s.triggers.length === 0 &&
     Object.keys(s.metrics).length === 0 &&
     Object.keys(s.emotions).length === 0 &&
     Object.keys(s.hydration).length === 0
@@ -180,9 +186,26 @@ export function useSelect<T>(selector: (s: State) => T): T {
 
 // ── mutations ───────────────────────────────────────────────────────────
 
+/**
+ * Which day a record belongs to, and what moment inside it.
+ *
+ * Every entry used to be stamped with the clock at the instant it was typed,
+ * which was right while the check-in could only ever ask about now. It can now
+ * be swiped back a day to fill in what a day away from the app missed, and an
+ * answer about yesterday filed under today is worse than no answer — it is a
+ * wrong one, and it lands in the charts.
+ *
+ * A back-filled record takes midday of the day it is about, because the honest
+ * answer to "when" is "some time that day" and midday is the one hour that
+ * cannot be mistaken for a bedtime or a wake-up.
+ */
+const dayOf = (on?: string) => on ?? dayKey();
+const momentOf = (on?: string) => (on ? epochAt(on, '12:00') : Date.now());
+const clockOf = (on?: string) => (on ? '12:00' : clockNow());
+
 export const actions = {
-  logSleep(total: number, deep: number) {
-    const date = dayKey();
+  logSleep(total: number, deep: number, on?: string) {
+    const date = dayOf(on);
     const bedMin = 23 * 60 + 15;
     const night: Night = {
       date,
@@ -303,20 +326,20 @@ export const actions = {
    * a second time would unset a tag the morning had already set, so a mood
    * confirmed twice would read as never felt.
    */
-  addEmotions(tags: string[]) {
+  addEmotions(tags: string[], on?: string) {
     if (tags.length === 0) return;
-    const date = dayKey();
+    const date = dayOf(on);
     const next = [...new Set([...(state.emotions[date] ?? []), ...tags])];
     commit({ ...state, emotions: { ...state.emotions, [date]: next } });
   },
 
-  addMeal(text: string, kind?: MealKind) {
-    const meal: Meal = { id: id(), date: dayKey(), time: clockNow(), text, kind };
+  addMeal(text: string, kind?: MealKind, on?: string) {
+    const meal: Meal = { id: id(), date: dayOf(on), time: clockOf(on), text, kind };
     commit({ ...state, meals: [...state.meals, meal] });
   },
 
-  addIdea(text: string) {
-    commit({ ...state, ideas: [{ id: id(), ts: Date.now(), text }, ...state.ideas] });
+  addIdea(text: string, on?: string) {
+    commit({ ...state, ideas: [{ id: id(), ts: momentOf(on), text }, ...state.ideas] });
   },
 
   updateIdea(ideaId: string, text: string) {
@@ -326,8 +349,8 @@ export const actions = {
     });
   },
 
-  addTask(text: string) {
-    commit({ ...state, tasks: [{ id: id(), ts: Date.now(), text, done: false }, ...state.tasks] });
+  addTask(text: string, on?: string) {
+    commit({ ...state, tasks: [{ id: id(), ts: momentOf(on), text, done: false }, ...state.tasks] });
   },
 
   toggleTask(taskId: string) {
@@ -341,11 +364,11 @@ export const actions = {
    * Files someone you met and sets the follow-up nudge. Returns the record so
    * the caller can schedule a notification and hand back its id.
    */
-  addPerson(text: string, followUpDays = state.reminders.followUpDays): Person {
+  addPerson(text: string, followUpDays = state.reminders.followUpDays, on?: string): Person {
     const person: Person = {
       id: id(),
-      date: dayKey(),
-      time: clockNow(),
+      date: dayOf(on),
+      time: clockOf(on),
       name: personName(text),
       note: text.trim(),
       followUpAt: followUpDays > 0 ? inDaysAt(followUpDays, '10:00') : null,
@@ -517,7 +540,11 @@ export const actions = {
    * on the next launch. Also how a whole slot is marked as seen.
    */
   markAnswered(...promptIds: string[]) {
-    const today = dayKey();
+    actions.markAnsweredOn(dayKey(), ...promptIds);
+  },
+
+  /** The same, against a named day — what the check-in uses when swiped back. */
+  markAnsweredOn(today: string, ...promptIds: string[]) {
     const seen = new Set(state.answered[today] ?? []);
     for (const promptId of promptIds) seen.add(promptId);
 
@@ -575,6 +602,56 @@ export const actions = {
       asks: state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a)),
     };
     commit({ ...next, asks: settleAsks(next) });
+  },
+
+  // ── places and triggers ───────────────────────────────────────────────
+
+  addPlace(name: string, address: string, latitude: number, longitude: number, radius: number): Place {
+    const place: Place = { id: id(), name: name.trim(), address, latitude, longitude, radius };
+    commit({ ...state, places: [...state.places, place] });
+    return place;
+  },
+
+  updatePlace(placeId: string, patch: Partial<Omit<Place, 'id'>>) {
+    commit({
+      ...state,
+      places: state.places.map((p) => (p.id === placeId ? { ...p, ...patch } : p)),
+    });
+  },
+
+  /**
+   * Drops a place, and the triggers that only existed to watch it.
+   *
+   * Unlike an anchor, a place trigger has nothing to fall back to: a geofence
+   * with no coordinates is not a trigger that fires late, it is one that can
+   * never fire at all. Leaving it listed would be a promise the app cannot
+   * keep, so it goes with the place.
+   */
+  removePlace(placeId: string) {
+    commit({
+      ...state,
+      places: state.places.filter((p) => p.id !== placeId),
+      triggers: state.triggers.filter(
+        (t) => !(t.when.kind === 'place' && t.when.placeId === placeId),
+      ),
+    });
+  },
+
+  addTrigger(label: string, when: TriggerWhen, askIds: string[]): Trigger {
+    const trigger: Trigger = { id: id(), label: label.trim(), when, askIds, enabled: true };
+    commit({ ...state, triggers: [...state.triggers, trigger] });
+    return trigger;
+  },
+
+  updateTrigger(triggerId: string, patch: Partial<Omit<Trigger, 'id'>>) {
+    commit({
+      ...state,
+      triggers: state.triggers.map((t) => (t.id === triggerId ? { ...t, ...patch } : t)),
+    });
+  },
+
+  removeTrigger(triggerId: string) {
+    commit({ ...state, triggers: state.triggers.filter((t) => t.id !== triggerId) });
   },
 
   removeAsk(askId: string) {

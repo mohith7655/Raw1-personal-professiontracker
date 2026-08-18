@@ -1,7 +1,8 @@
 import { answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
 import { PERSONAL_TYPES, type Domain, type EntryType, type MealKind, type State } from '../types';
 import { askTimes } from './asks';
-import { agoLabel, dayKey, minutesOfDay } from './date';
+import { describe } from './triggers';
+import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
 
 /**
  * Time-of-day check-in.
@@ -317,17 +318,34 @@ const SLOT_START: [Slot, number][] = [
  * - `now` — the slot the clock is in.
  * - `missed` — its hour came and went unanswered. Still askable; nothing here
  *   expires, and the point stays on the line rather than disappearing.
+ * - `overdue` — missed, and two or more check-ins have opened since. The point
+ *   at which "not yet" stops being a fair description.
  * - `ahead` — later today.
  */
-export type CheckPointStatus = 'done' | 'now' | 'missed' | 'ahead';
+export type CheckPointStatus = 'done' | 'now' | 'missed' | 'overdue' | 'ahead';
 
 export type CheckPoint = {
   key: string;
   label: string;
   /** Minutes past midnight — where the point sits on the day. */
   at: number;
-  /** A slot the app keeps, or a question the user set a time for. */
-  kind: 'slot' | 'ask';
+  /** The same moment as HH:MM. The line labels itself with clock times. */
+  time: string;
+  /**
+   * A slot the app keeps, a trigger the user built, or one of their questions
+   * standing on its own. The last two are both theirs and both draw as circles;
+   * they are distinguished only so a bubble can name a trigger by its label.
+   */
+  kind: 'slot' | 'trigger' | 'ask';
+  /**
+   * What this point would actually ask, if you opened it now.
+   *
+   * Carried on the point rather than looked up when tapped, so the bubble that
+   * opens is describing the same moment the mark on the line does. A slot's
+   * list shrinks as the day is filled in — a question already answered is not
+   * one this point is still going to ask.
+   */
+  questions: string[];
   status: CheckPointStatus;
 };
 
@@ -346,40 +364,95 @@ export type CheckPoint = {
  */
 export function checkPoints(state: State, now: Date = new Date()): CheckPoint[] {
   const answered = new Set(answeredToday(state));
+  const date = dayKey(now);
   const current = slotOf(now);
   const clock = now.getHours() * 60 + now.getMinutes();
+
+  /**
+   * How many check-ins have opened since this point was due.
+   *
+   * What separates "missed" from "overdue": one slot gone by is a thing you
+   * have not got to, two is a thing that is being skipped. Counted in slots
+   * rather than minutes so it means the same in the morning, where they are
+   * seven hours apart, as in the evening, where they are three.
+   */
+  const slotsSince = (at: number) =>
+    SLOT_START.filter(([, start]) => start > at && start <= clock).length;
 
   const statusOf = (done: boolean, at: number, isCurrentSlot: boolean): CheckPointStatus => {
     if (done) return 'done';
     // Before the clock test: the night slot opens at 22:00 and runs past
     // midnight, so at 01:00 it is the current slot despite `at` being ahead.
     if (isCurrentSlot) return 'now';
-    return at <= clock ? 'missed' : 'ahead';
+    if (at > clock) return 'ahead';
+    return slotsSince(at) >= 2 ? 'overdue' : 'missed';
   };
 
   const slots: CheckPoint[] = SLOT_START.map(([slot, at]) => ({
     key: `slot:${slot}`,
     label: SLOT_LABEL[slot],
     at,
+    time: fromMinutes(at),
     kind: 'slot' as const,
     status: statusOf(answered.has(slotSeenId(slot)), at, slot === current),
+    questions: slotQuestions(state, slot, date),
   }));
 
   const times = askTimes(state);
+
+  /**
+   * The user's triggers, at the moment each one fires.
+   *
+   * Only the ones with a clock answer. A place trigger — "twenty minutes after
+   * you reach the gym" — has no position on a day rail, because the day does
+   * not know whether you will go; it lives in the Triggers list instead, and
+   * putting it at some invented o'clock would be the rail claiming to know
+   * something it does not.
+   */
+  const spoken = new Set<string>();
+  const triggers: CheckPoint[] = state.triggers
+    .filter((trigger) => trigger.enabled)
+    .map((trigger) => ({ trigger, line: describe(state, trigger) }))
+    .filter(({ line }) => line.at !== null)
+    .map(({ trigger, line }) => {
+      const at = minutesOfDay(line.at as string);
+      const questions = trigger.askIds
+        .map((id) => state.asks.find((a) => a.id === id))
+        .filter((a): a is NonNullable<typeof a> => !!a);
+      // A question raised by a trigger is not also a mark of its own: it would
+      // be the same question twice at the same minute.
+      for (const q of questions) spoken.add(q.id);
+      return {
+        key: `trigger:${trigger.id}`,
+        label: trigger.label,
+        at,
+        time: line.at as string,
+        kind: 'trigger' as const,
+        status: statusOf(
+          questions.length > 0 && questions.every((q) => answered.has(askId(q.id))),
+          at,
+          false,
+        ),
+        questions: questions.map((q) => q.question),
+      };
+    });
+
   const asks: CheckPoint[] = state.asks
-    .filter((ask) => ask.enabled)
+    .filter((ask) => ask.enabled && !spoken.has(ask.id))
     .map((ask) => {
       const at = minutesOfDay(times[ask.id] ?? ask.time);
       return {
         key: askId(ask.id),
         label: ask.question,
         at,
+        time: fromMinutes(at),
         kind: 'ask' as const,
         status: statusOf(answered.has(askId(ask.id)), at, false),
+        questions: [ask.question],
       };
     });
 
-  return [...slots, ...asks].sort((a, b) => a.at - b.at);
+  return [...slots, ...triggers, ...asks].sort((a, b) => a.at - b.at);
 }
 
 /**
@@ -403,4 +476,90 @@ export function shouldAutoOpen(state: State, now: Date = new Date()): boolean {
   if (answered.includes(slotSeenId(slotOf(now)))) return false;
 
   return pendingPrompts(state, now).length > 0;
+}
+
+/**
+ * What one slot still has to ask on a given day.
+ *
+ * The same rule `pendingPrompts` runs, minus the clock: it answers "what would
+ * this slot ask", not "what is due right now", which is what lets a point later
+ * in the day say what it is holding before it gets there. The two always-asked
+ * questions close the list here as they do everywhere else.
+ */
+export function slotQuestions(state: State, slot: Slot, date: string = dayKey()): string[] {
+  const skipped = new Set(answeredToday(state));
+  const own = CANDIDATES.filter(
+    (c) => c.slots.includes(slot) && c.missing(state, date) && !skipped.has(c.id),
+  ).map((c) => c.question);
+  return [...own, ...ALWAYS.map((p) => p.question)];
+}
+
+// ── the week as a strip ─────────────────────────────────────────────────
+
+export type DayCheckIns = {
+  /** YYYY-MM-DD. */
+  date: string;
+  /** One letter for the weekday column. */
+  initial: string;
+  /** Slots closed that day, out of `SLOTS.length`. */
+  done: number;
+  total: number;
+  isToday: boolean;
+  /** Days ahead of today have nothing to report and are drawn as blanks. */
+  future: boolean;
+};
+
+/**
+ * The last week of check-ins, oldest first, ending on today.
+ *
+ * The day rail above it answers "where am I in today"; this answers "have I
+ * been keeping this up", which is the question a journal is actually for and
+ * the one a single day can never show. Read from `state.answered`, the same
+ * per-day record the check-in writes its slot markers into — so it costs
+ * nothing to keep and cannot disagree with the rail.
+ */
+export function weekCheckIns(state: State, now: Date = new Date()): DayCheckIns[] {
+  const today = dayKey(now);
+  const out: DayCheckIns[] = [];
+
+  for (let back = 6; back >= 0; back--) {
+    const at = new Date(now);
+    at.setDate(at.getDate() - back);
+    const date = dayKey(at);
+    const marks = new Set(state.answered[date] ?? []);
+    out.push({
+      date,
+      initial: WEEK_INITIAL[at.getDay()],
+      done: SLOTS.filter((slot) => marks.has(slotSeenId(slot))).length,
+      total: SLOTS.length,
+      isToday: date === today,
+      future: false,
+    });
+  }
+
+  return out;
+}
+
+const WEEK_INITIAL = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+/**
+ * Everything still unanswered on a given day, for filling a day back in.
+ *
+ * `pendingPrompts` answers "what is due right now" and is bounded by a budget,
+ * because it feeds a check-in you are being interrupted by. This is the other
+ * situation: you have gone looking for a day you missed, and a cap on how much
+ * you may fill in would be the app rationing your own journal back to you. So
+ * every slot's questions, no budget, and nothing already answered that day.
+ *
+ * The always-asked pair is filtered here, unlike today, where being asked twice
+ * is the point — yesterday is finished, and a name recorded then is recorded.
+ */
+export function promptsFor(state: State, date: string): Prompt[] {
+  const skipped = new Set(state.answered[date] ?? []);
+
+  const own: Prompt[] = CANDIDATES.filter((c) => c.missing(state, date))
+    .map(({ slots: _slots, missing: _missing, ...prompt }) => prompt)
+    .filter((p) => !skipped.has(p.id));
+
+  return [...own, ...ALWAYS.filter((p) => !skipped.has(p.id))];
 }

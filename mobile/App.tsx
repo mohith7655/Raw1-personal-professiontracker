@@ -43,7 +43,6 @@ import { payloadOf, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
-import { CalendarTab } from './src/screens/CalendarTab';
 import { DayDetail } from './src/screens/DayDetail';
 import { HealthTab } from './src/screens/HealthTab';
 import { MetricDetail } from './src/screens/MetricDetail';
@@ -93,6 +92,25 @@ const TRAVEL = 56;
  */
 const VIEWPORT: ViewStyle | null =
   Platform.OS === 'web' ? ({ height: '100dvh' } as unknown as ViewStyle) : null;
+
+/**
+ * Pins the tab bar to the viewport itself on web, not to the app root.
+ *
+ * `position: absolute` anchors to the nearest positioned ancestor, which is the
+ * root view — so the bar only lands on the bottom edge of the window while the
+ * root is exactly as tall as the window. That held on the phone and on a
+ * maximised desktop window, and came apart everywhere else: a short window, a
+ * zoom level, a browser whose chrome is a different height, and the root ends
+ * up taller than what you can see, taking the bar down past the fold with it.
+ * With `body { overflow: hidden }` from Expo's reset there is no scrolling to
+ * reach it, so it is simply half a bar.
+ *
+ * `fixed` measures against the viewport regardless of what any ancestor is
+ * doing, which is the one thing this element actually needs. Native has no such
+ * value and does not need one — the root there is the window by construction.
+ */
+const NAV_PIN: ViewStyle | null =
+  Platform.OS === 'web' ? ({ position: 'fixed' } as unknown as ViewStyle) : null;
 
 export default function App() {
   // Inter at four weights — the design system's only face, and the weights are
@@ -482,9 +500,11 @@ export default function App() {
             <View style={styles.body}>
               <HealthTab onOpenAccount={() => go('account')} />
             </View>
-          ) : tab === 'calendar' ? (
+          ) : tab === 'timeline' ? (
             <View style={styles.body}>
-              <CalendarTab />
+              {/* No back chevron: as a tab this is somewhere you are, not
+                  somewhere you were sent. */}
+              <TimelineScreen />
             </View>
           ) : (
             <View style={styles.body}>
@@ -494,7 +514,7 @@ export default function App() {
 
         </View>
 
-        <BottomNav active={tab} onChange={setTab} style={styles.nav} />
+        <BottomNav active={tab} onChange={setTab} style={[styles.nav, NAV_PIN]} />
 
         {menuOpen && (
           <MoreMenu onClose={() => setMenuOpen(false)} onSelect={openDestination} />

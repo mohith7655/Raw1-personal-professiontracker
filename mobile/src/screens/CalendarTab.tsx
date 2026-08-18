@@ -442,7 +442,7 @@ function Arrow({
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 16, paddingBottom: 96 },
+  content: { padding: 16, gap: 16, paddingBottom: 120 },
 
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   nav: { flexDirection: 'row', gap: 8 },

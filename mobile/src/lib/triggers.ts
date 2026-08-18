@@ -1,0 +1,85 @@
+import type { Place, State, Trigger } from '../types';
+import { askTimes } from './asks';
+import { fromMinutes, minutesOfDay } from './date';
+
+/**
+ * Reading a trigger back as a sentence.
+ *
+ * The list on the dashboard has to say what each one actually does, and the two
+ * kinds say it differently: a time trigger has a moment, a place trigger has a
+ * condition and a wait. Kept apart from the screens so both the home page and
+ * the editor describe a trigger the same way.
+ */
+
+export type TriggerLine = {
+  trigger: Trigger;
+  /** "13:15" for a time trigger; null when there is no clock answer. */
+  at: string | null;
+  /** "20m after arriving at Gym", "Every day at 13:15". */
+  when: string;
+  /** How many questions it raises. */
+  count: number;
+  /** The place is gone, or every question it asked has been deleted. */
+  broken: boolean;
+};
+
+const placeOf = (state: State, id: string): Place | undefined =>
+  state.places.find((p) => p.id === id);
+
+/** Minutes, as a phrase: "20m", "1h 30m". */
+export function spanLabel(minutes: number): string {
+  if (minutes <= 0) return 'straight away';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+export function describe(state: State, trigger: Trigger): TriggerLine {
+  const live = trigger.askIds.filter((id) => state.asks.some((a) => a.id === id));
+  const count = live.length;
+
+  if (trigger.when.kind === 'time') {
+    const { time, anchor } = trigger.when;
+    let at = time;
+    if (anchor) {
+      // A trigger anchored to a question borrows that question's resolved time,
+      // so "ten minutes after work starts" moves when work does.
+      const times = askTimes(state);
+      const base =
+        anchor.kind === 'ask'
+          ? times[anchor.ref]
+          : anchor.kind === 'reminder'
+            ? anchor.ref === 'morning'
+              ? state.reminders.morning
+              : state.reminders.evening
+            : state.breaks.slots.find((s) => s.id === anchor.ref)?.time;
+      if (base) {
+        at = fromMinutes(Math.max(0, Math.min(1439, minutesOfDay(base) + anchor.offset)));
+      }
+    }
+    return { trigger, at, when: `Every day at ${at}`, count, broken: count === 0 };
+  }
+
+  const place = placeOf(state, trigger.when.placeId);
+  const verb = trigger.when.on === 'arrive' ? 'arriving at' : 'leaving';
+  const wait = trigger.when.after > 0 ? `${spanLabel(trigger.when.after)} after ` : 'On ';
+  return {
+    trigger,
+    at: null,
+    when: place ? `${wait}${verb} ${place.name}` : 'That place has been deleted',
+    count,
+    broken: !place || count === 0,
+  };
+}
+
+/** Every trigger, described, time ones first and in clock order. */
+export function triggerLines(state: State): TriggerLine[] {
+  return state.triggers
+    .map((t) => describe(state, t))
+    .sort((a, b) => {
+      if (a.at && b.at) return minutesOfDay(a.at) - minutesOfDay(b.at);
+      if (a.at) return -1;
+      if (b.at) return 1;
+      return a.trigger.label.localeCompare(b.trigger.label);
+    });
+}

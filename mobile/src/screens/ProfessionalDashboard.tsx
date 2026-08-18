@@ -224,7 +224,7 @@ function whenLabel(date: string): string {
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 12, paddingBottom: 96 },
+  content: { padding: 16, gap: 12, paddingBottom: 120 },
   panel: { padding: 16, gap: 12 },
   empty: { ...type.small, color: color.inkFaint },
   pressed: { opacity: 0.75 },

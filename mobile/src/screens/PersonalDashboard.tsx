@@ -2,11 +2,13 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { CheckInTimeline } from '../components/CheckInTimeline';
+import { WeekStrip } from '../components/WeekStrip';
 import { DestinationRows, type Destination } from '../components/Destinations';
+import { Triggers } from '../components/Triggers';
 import { Card } from '../components/ui';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
-import { checkPoints, pendingPrompts } from '../lib/prompts';
+import { checkPoints, pendingPrompts, weekCheckIns } from '../lib/prompts';
 import { cancelFollowUp } from '../notify';
 import {
   actions,
@@ -19,7 +21,7 @@ import {
   useStore,
 } from '../store';
 import { color, radius, type } from '../theme';
-import { MEAL_LABEL } from '../types';
+import { MEAL_LABEL, type Night } from '../types';
 
 type Props = {
   onCheckIn: () => void;
@@ -56,6 +58,7 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
   const asking = pendingPrompts(state);
   const now = new Date();
   const points = checkPoints(state, now);
+  const week = weekCheckIns(state, now);
 
   const lastMeal = meals[meals.length - 1];
   const metrics: {
@@ -67,15 +70,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
     done?: boolean;
     quiet?: boolean;
   }[] = [
-    {
-      key: 'sleep',
-      label: 'Sleep',
-      value: hoursLabel(night?.total ?? 0),
-      icon: <MoonIcon />,
-      // Only a night the watch handed over earns the mark.
-      synced: night?.source === 'health',
-      quiet: !night,
-    },
     {
       key: 'mood',
       // A mood has no zero, so an unset one is a dash rather than a number.
@@ -137,6 +131,13 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         waiting={asking.length}
         onOpen={onCheckIn}
       />
+
+      {/* Directly under the day: the rail says where you are in today, and this
+          says what the run of days around it looks like. Read together they are
+          one thought, and the metric cards were separating them. */}
+      <WeekStrip days={week} />
+
+      <SleepCard night={night} />
 
       <View style={styles.grid}>
         {metrics.map((m) => (
@@ -214,6 +215,10 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         </>
       )}
 
+      {/* What raises questions, and when. Above "everything else" because it
+          is the day's own machinery rather than another screen to visit. */}
+      <Triggers onManage={() => onOpen('questions')} />
+
       {/* The rest of the app, in the open. These used to live behind the
           hamburger only, which meant the month grid and the sleep charts were
           a sheet away from the page they belong to. */}
@@ -222,6 +227,54 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         <DestinationRows onSelect={onOpen} />
       </Card>
     </ScrollView>
+  );
+}
+
+/**
+ * Last night, in full: when you went down, when you got up, and how long it
+ * came to.
+ *
+ * It was one tile in the 2x2 grid showing hours alone, which is the least
+ * useful third of what the app already knows about a night — the two clock
+ * times are what you actually compare between days, and they were only visible
+ * by opening Sleep insights. A bed rather than a moon, because the card is
+ * about the night's shape, not the time of day.
+ */
+function SleepCard({ night }: { night: Night | undefined }) {
+  return (
+    <Card style={styles.sleepCard}>
+      <View style={styles.sleepHead}>
+        <View style={styles.metricLabel}>
+          <BedIcon />
+          <Text style={type.eyebrow}>Sleep</Text>
+        </View>
+        {night?.source === 'health' && <SyncMark />}
+      </View>
+
+      <View style={styles.sleepBody}>
+        <Text style={[styles.sleepHours, !night && styles.metricQuiet]}>
+          {hoursLabel(night?.total ?? 0)}
+        </Text>
+        {night ? (
+          <View style={styles.sleepClock}>
+            <SleepStat label="Bed" value={night.bed} />
+            <View style={styles.sleepDivider} />
+            <SleepStat label="Woke" value={night.wake} />
+          </View>
+        ) : (
+          <Text style={styles.sleepBlank}>No night recorded yet</Text>
+        )}
+      </View>
+    </Card>
+  );
+}
+
+function SleepStat({ label, value }: { label: string; value: string }) {
+  return (
+    <View>
+      <Text style={styles.sleepStatLabel}>{label}</Text>
+      <Text style={styles.sleepStatValue}>{value}</Text>
+    </View>
   );
 }
 
@@ -267,6 +320,20 @@ const CheckMark = () => (
       strokeLinejoin="round"
       fill="none"
     />
+  </Svg>
+);
+
+const BedIcon = () => (
+  <Svg width={14} height={14} viewBox="0 0 24 24">
+    <Path
+      d="M3 18v-7m0 4h18v3m0-3a3 3 0 0 0-3-3h-7v3"
+      stroke={color.sleep}
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
+    <Circle cx={7} cy={12.5} r={1.8} stroke={color.sleep} strokeWidth={1.9} fill="none" />
   </Svg>
 );
 
@@ -334,7 +401,7 @@ function relative(at: number): string {
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 12, paddingBottom: 96 },
+  content: { padding: 16, gap: 12, paddingBottom: 120 },
 
   syncBar: {
     flexDirection: 'row',
@@ -353,6 +420,16 @@ const styles = StyleSheet.create({
   metricLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   metricText: { ...type.body, fontFamily: 'InterSemiBold', color: color.warn },
   metricQuiet: { color: color.inkFaint },
+
+  sleepCard: { padding: 14, gap: 10 },
+  sleepHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sleepBody: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
+  sleepHours: { fontFamily: 'InterBold', fontSize: 30, lineHeight: 34, color: color.ink },
+  sleepClock: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  sleepDivider: { width: 1, height: 24, backgroundColor: color.line },
+  sleepStatLabel: { ...type.small, fontSize: 10.5, color: color.inkFaint },
+  sleepStatValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 15 },
+  sleepBlank: { ...type.small, color: color.inkFaint, paddingBottom: 4 },
 
   sectionLabel: { ...type.eyebrow, marginTop: 8 },
   destinations: { paddingHorizontal: 16, paddingVertical: 2 },

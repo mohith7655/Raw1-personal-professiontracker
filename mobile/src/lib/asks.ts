@@ -160,14 +160,39 @@ export function anchorOptions(state: State, exclude?: string): AnchorOption[] {
   return options.sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
 }
 
-/** "30m after Lunch", "1h 15m before Night" — how a relative time reads. */
+/**
+ * How far from the anchor, said in full: "30 min after", "1 hr 15 min before".
+ *
+ * Spelled out rather than abbreviated because this is the answer to "how long
+ * after?", and that is the one thing the row has to make obvious. It used to
+ * render "30m after it", which shrank the units to a letter and — at an offset
+ * of zero — came out as the meaningless "at it".
+ */
 export function offsetLabel(offset: number): string {
+  if (offset === 0) return 'At the same time';
   const mins = Math.abs(offset);
   const hours = Math.floor(mins / 60);
   const rest = mins % 60;
-  const span = hours === 0 ? `${rest}m` : rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
-  if (offset === 0) return 'at';
+  const span =
+    hours === 0
+      ? `${rest} min`
+      : rest === 0
+        ? `${hours} hr`
+        : `${hours} hr ${rest} min`;
   return `${span} ${offset < 0 ? 'before' : 'after'}`;
+}
+
+/**
+ * The whole relation as a phrase — "30 min after Lunch".
+ *
+ * Zero needs its own wording rather than the label plus a name: "At the same
+ * time Lunch" is not a sentence, and this is read aloud by the list rows and
+ * the toast alike.
+ */
+export function relationLabel(offset: number, name: string): string {
+  return offset === 0
+    ? `At the same time as ${name}`
+    : `${offsetLabel(offset)} ${name}`;
 }
 
 /** The offsets on the stepper. Negative is before the anchor. */

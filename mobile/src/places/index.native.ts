@@ -1,0 +1,189 @@
+import * as Location from 'expo-location';
+import * as TaskManager from 'expo-task-manager';
+import type { Place, State, Trigger } from '../types';
+import { onArrival, savePlan } from './arrive';
+
+/**
+ * Watching the places you saved, through the phone's own geofencing.
+ *
+ * The OS holds the fences and wakes the app when one is crossed, which is the
+ * only way this can work with the app closed — polling location ourselves would
+ * mean a foreground service running all day to answer a question that gets asked
+ * twice. Registering costs nothing while nothing is crossed.
+ *
+ * ── What this cannot do ─────────────────────────────────────────────────
+ * Fire the instant you cross a line. Android batches geofence transitions and
+ * may sit on one for minutes to save the battery, and it will not report a
+ * crossing at all while location is off or the phone has no fix. Every trigger
+ * here is "shortly after you arrive", never "the moment you arrive" — which is
+ * why the delay below is measured from the transition rather than the schedule.
+ */
+
+export const PLACES_SUPPORTED = true;
+
+export type PlaceAccess = 'unsupported' | 'denied' | 'foreground' | 'ready';
+
+/** One task for every fence: the OS hands back which region was crossed. */
+const TASK = 'personal-tracker:geofence';
+
+export async function placeAccess(): Promise<PlaceAccess> {
+  try {
+    const fore = await Location.getForegroundPermissionsAsync();
+    if (!fore.granted) return 'denied';
+    const back = await Location.getBackgroundPermissionsAsync();
+    return back.granted ? 'ready' : 'foreground';
+  } catch {
+    return 'denied';
+  }
+}
+
+/**
+ * Asks for location, foreground first and background second.
+ *
+ * Two prompts in that order because Android requires it: background location
+ * cannot be requested until foreground has been granted, and asking for it
+ * first simply fails. Refusing the second still leaves a usable app — the
+ * places are recognised whenever it is open — so a refusal returns
+ * `foreground` rather than an error.
+ */
+export async function requestPlaceAccess(): Promise<PlaceAccess> {
+  try {
+    const fore = await Location.requestForegroundPermissionsAsync();
+    if (!fore.granted) return 'denied';
+    const back = await Location.requestBackgroundPermissionsAsync();
+    return back.granted ? 'ready' : 'foreground';
+  } catch {
+    return 'denied';
+  }
+}
+
+export type Found = { address: string; latitude: number; longitude: number };
+
+/**
+ * Turns what was typed into coordinates, using the platform's own geocoder.
+ *
+ * No key and no account: Android answers this from Play Services and iOS from
+ * CoreLocation. It does need foreground location permission first, which is
+ * why the caller is expected to have asked.
+ *
+ * Returns at most a handful. The geocoder is rate-limited and documented as
+ * resource-hungry, so this is called when a search is submitted, never per
+ * keystroke.
+ */
+export async function findAddress(query: string): Promise<Found[]> {
+  const wanted = query.trim();
+  if (wanted.length < 3) return [];
+  try {
+    const hits = await Location.geocodeAsync(wanted);
+    return hits.slice(0, 5).map((hit) => ({
+      address: wanted,
+      latitude: hit.latitude,
+      longitude: hit.longitude,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** The fences a state actually needs: enabled place triggers, deduped by place. */
+function fencesFor(state: State): Location.LocationRegion[] {
+  const wanted = new Map<string, Location.LocationRegion>();
+  for (const trigger of state.triggers) {
+    const when = trigger.when;
+    if (!trigger.enabled || when.kind !== 'place') continue;
+    const place = state.places.find((p) => p.id === when.placeId);
+    if (!place) continue;
+    // One fence per place however many triggers watch it — the task looks up
+    // every trigger for the region it was handed.
+    wanted.set(place.id, {
+      identifier: place.id,
+      latitude: place.latitude,
+      longitude: place.longitude,
+      radius: place.radius,
+      notifyOnEnter: true,
+      notifyOnExit: true,
+    });
+  }
+  return [...wanted.values()];
+}
+
+/**
+ * Brings the OS's fences in line with the journal.
+ *
+ * Declarative, like the notification schedule: stop and restart rather than
+ * diffing. Geofence sets are small and the platform takes the whole list at
+ * once, so a rewrite is both cheaper and harder to get wrong than working out
+ * which fence changed.
+ */
+export async function syncGeofences(state: State): Promise<void> {
+  try {
+    // Written before the fences are armed, so a crossing can never arrive at a
+    // plan that still describes the previous set of triggers.
+    await savePlan(state);
+    const regions = fencesFor(state);
+    const running = await Location.hasStartedGeofencingAsync(TASK).catch(() => false);
+    if (running) await Location.stopGeofencingAsync(TASK).catch(() => {});
+    if (regions.length === 0) return;
+    if ((await placeAccess()) !== 'ready') return;
+    await Location.startGeofencingAsync(TASK, regions);
+  } catch {
+    /* the triggers stay listed in the app; only the watching is lost */
+  }
+}
+
+export async function stopGeofences(): Promise<void> {
+  try {
+    if (await Location.hasStartedGeofencingAsync(TASK)) {
+      await Location.stopGeofencingAsync(TASK);
+    }
+  } catch {
+    /* nothing registered */
+  }
+}
+
+/**
+ * Registered at import time, per the platform contract: the OS may start the
+ * app straight into this task with no UI ever having run, so defining it inside
+ * a component or an effect would mean the crossing arrives with nothing
+ * listening.
+ */
+TaskManager.defineTask(TASK, async ({ data, error }) => {
+  if (error || !data) return;
+  const { eventType, region } = data as {
+    eventType: Location.GeofencingEventType;
+    region: Location.LocationRegion;
+  };
+  if (!region.identifier) return;
+  const on = eventType === Location.GeofencingEventType.Enter ? 'arrive' : 'leave';
+  await onArrival(region.identifier, on);
+});
+
+/** Straight-line metres to a place, or null when there is no fix to compare. */
+export async function distanceOf(place: Place): Promise<number | null> {
+  try {
+    const here = await Location.getLastKnownPositionAsync();
+    if (!here) return null;
+    return metresBetween(
+      here.coords.latitude,
+      here.coords.longitude,
+      place.latitude,
+      place.longitude,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Haversine. Good to a metre at city scale, which is all a radius needs. */
+function metresBetween(aLat: number, aLon: number, bLat: number, bLon: number): number {
+  const R = 6371e3;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(bLat - aLat);
+  const dLon = rad(bLon - aLon);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+export type { Trigger };

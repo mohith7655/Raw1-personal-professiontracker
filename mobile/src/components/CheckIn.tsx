@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Animated,
+  PanResponder,
   Easing,
   Keyboard,
   Pressable,
@@ -11,9 +12,9 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { todayLabel } from '../lib/date';
+import { dayAt, dayKey, rowDate, todayLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
-import { Prompt, SLOT_GREETING, slotOf } from '../lib/prompts';
+import { Prompt, promptsFor, SLOT_GREETING, slotOf } from '../lib/prompts';
 import { armFollowUp, cancelFollowUp } from '../notify';
 import { actions, useStore } from '../store';
 import { color, hairline, radius, TRANSITION_MS, type } from '../theme';
@@ -62,6 +63,28 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
   // Follow-ups act on tap. Their id lands here and the row collapses to what
   // was chosen, so the page shows the decision rather than re-offering it.
   const [resolved, setResolved] = React.useState<Record<string, string>>({});
+  /**
+   * Which question is open for answering. The first one, to begin with.
+   *
+   * The page used to show every question with its whole apparatus underneath —
+   * a text field, a microphone, and for most of them a grid of ten moods. Four
+   * questions like that is a wall, and the thing being asked gets lost among
+   * the controls for answering it. Now the page is the questions; the controls
+   * belong to whichever one you are actually on.
+   */
+  const [openId, setOpenId] = React.useState<string | null>(prompts[0]?.id ?? null);
+  /**
+   * How many days back the sheet is showing. 0 is today.
+   *
+   * A day away from the app used to be a day lost: its questions were never
+   * asked again, because every one of them is derived from "is this missing
+   * today". Swiping back re-opens yesterday and files what you write there
+   * under yesterday, which is the only version of this feature worth having —
+   * a back-filled answer landing on today would be a wrong record, not a
+   * missing one.
+   */
+  const [back, setBack] = React.useState(0);
+  const date = back === 0 ? dayKey() : dayAt(-back);
 
   const enter = React.useRef(new Animated.Value(0)).current;
   React.useEffect(() => {
@@ -74,6 +97,42 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
   }, [enter]);
 
   const slot = slotOf();
+  // Today's queue was frozen by the caller when the sheet opened, so it does
+  // not shift under a half-typed answer. A past day is derived here instead:
+  // there is no queue to preserve, and it should reflect the journal as it is.
+  const shown = back === 0 ? prompts : promptsFor(state, date);
+
+  /** Only as far back as `markAnswered` keeps its record — see the store. */
+  const canGoBack = back < 6;
+
+  const step = React.useCallback((by: number) => {
+    setBack((current) => {
+      const next = Math.min(6, Math.max(0, current + by));
+      return next;
+    });
+    setOpenId(null);
+  }, []);
+
+  // Horizontal drag moves between days. Claimed only once the gesture is
+  // clearly sideways, so it never steals a scroll or a drag inside a field.
+  const swipe = React.useMemo(
+    () =>
+      PanResponder.create({
+        // Capture, not the plain variant: the ScrollView underneath claims the
+        // responder first otherwise, and a sideways drag inside a scroller
+        // never reaches this. The threshold is what keeps a vertical scroll
+        // from being read as a day change.
+        onMoveShouldSetPanResponderCapture: (_e, g) =>
+          Math.abs(g.dx) > 24 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+        onMoveShouldSetPanResponder: (_e, g) =>
+          Math.abs(g.dx) > 24 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+        onPanResponderRelease: (_e, g) => {
+          if (g.dx < -40) step(1);
+          else if (g.dx > 40) step(-1);
+        },
+      }),
+    [step],
+  );
 
   const patch = React.useCallback((id: string, part: Partial<Draft>) => {
     setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY), ...part } }));
@@ -94,8 +153,11 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
    * Skip recorded. Follow-ups are skipped here — tapping one already committed
    * it, and leaving one untouched should let it come due again.
    */
+  /** Undefined on today, so every existing call site keeps its old behaviour. */
+  const on = back === 0 ? undefined : date;
+
   const commit = React.useCallback(() => {
-    for (const prompt of prompts) {
+    for (const prompt of shown) {
       if (prompt.personId) continue;
 
       const draft = drafts[prompt.id] ?? EMPTY;
@@ -103,24 +165,27 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
       if (prompt.type === 'sleep') {
         const hours = Number(draft.total);
         if (Number.isFinite(hours) && hours > 0) {
-          actions.logSleep(hours, Math.min(Number(draft.deep) || 0, hours));
+          actions.logSleep(hours, Math.min(Number(draft.deep) || 0, hours), on);
         }
       } else {
         const trimmed = draft.text.trim();
-        if (trimmed) fileEntry(prompt, trimmed);
+        if (trimmed) fileEntry(prompt, trimmed, on);
       }
 
-      if (draft.tags.length) actions.addEmotions(draft.tags);
-      actions.markAnswered(prompt.id);
+      if (draft.tags.length) actions.addEmotions(draft.tags, on);
+      actions.markAnsweredOn(date, prompt.id);
     }
     leave(onDone);
-  }, [drafts, leave, onDone, prompts]);
+  }, [date, drafts, leave, on, onDone, shown]);
 
   if (prompts.length === 0) return null;
 
-  const answered = prompts.filter((p) =>
-    p.personId ? resolved[p.id] !== undefined : hasAnswer(p, drafts[p.id] ?? EMPTY),
-  ).length;
+  const answeredIds = new Set(
+    shown
+      .filter((p) => (p.personId ? resolved[p.id] !== undefined : hasAnswer(p, drafts[p.id] ?? EMPTY)))
+      .map((p) => p.id),
+  );
+  const answered = answeredIds.size;
 
   return (
     <Animated.View
@@ -139,9 +204,29 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
             the answers land on. Without it "How did you sleep?" at 00:30 and
             the same question at 08:00 are indistinguishable, and both file to
             a day the sheet never named. */}
-        <Text style={[type.label, styles.greeting]}>
-          {SLOT_GREETING[slot]} · {todayLabel()}
-        </Text>
+        <View style={styles.when}>
+          <Pressable
+            onPress={() => step(1)}
+            disabled={!canGoBack}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="The day before"
+          >
+            <Text style={[styles.stepArrow, !canGoBack && styles.stepArrowOff]}>‹</Text>
+          </Pressable>
+          <Text style={[type.label, styles.greeting]}>
+            {back === 0 ? `${SLOT_GREETING[slot]} · ${todayLabel()}` : `Filling in · ${rowDate(date)}`}
+          </Text>
+          <Pressable
+            onPress={() => step(-1)}
+            disabled={back === 0}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="The day after"
+          >
+            <Text style={[styles.stepArrow, back === 0 && styles.stepArrowOff]}>›</Text>
+          </Pressable>
+        </View>
         <Pressable
           onPress={() => leave(onDismiss)}
           hitSlop={12}
@@ -154,30 +239,58 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
       </View>
 
       <ScrollView
+        {...swipe.panHandlers}
         style={styles.scroll}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
-        {prompts.map((prompt, i) => (
-          <View key={prompt.id} style={[styles.block, i > 0 && styles.blockRule]}>
-            <Text style={styles.question}>{prompt.question}</Text>
-            {prompt.hint && (
-              <Text style={styles.hint} numberOfLines={3}>
-                {prompt.hint}
-              </Text>
-            )}
-            <Answer
-              prompt={prompt}
-              state={state}
-              draft={drafts[prompt.id] ?? EMPTY}
-              onChange={(part) => patch(prompt.id, part)}
-              resolution={resolved[prompt.id]}
-              onResolve={(label) => setResolved((prev) => ({ ...prev, [prompt.id]: label }))}
-            />
-          </View>
-        ))}
+        {shown.length === 0 && (
+          <Text style={styles.caughtUp}>Nothing left unanswered on this day.</Text>
+        )}
+
+        {shown.map((prompt, i) => {
+          const open = prompt.id === openId;
+          return (
+            <View key={prompt.id} style={[styles.block, i > 0 && styles.blockRule]}>
+              <Pressable
+                onPress={() => setOpenId(open ? null : prompt.id)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: open }}
+                accessibilityHint={open ? undefined : 'Opens this question to answer it'}
+              >
+                <Text style={[styles.question, !open && styles.questionClosed]}>
+                  {prompt.question}
+                </Text>
+              </Pressable>
+
+              {open && (
+                <>
+                  {prompt.hint && (
+                    <Text style={styles.hint} numberOfLines={3}>
+                      {prompt.hint}
+                    </Text>
+                  )}
+                  <Answer
+                    prompt={prompt}
+                    state={state}
+                    draft={drafts[prompt.id] ?? EMPTY}
+                    onChange={(part) => patch(prompt.id, part)}
+                    resolution={resolved[prompt.id]}
+                    onResolve={(label) => setResolved((prev) => ({ ...prev, [prompt.id]: label }))}
+                  />
+                </>
+              )}
+
+              {/* A closed question that already has something in it still has to
+                  show that it does, or the page reads as untouched. */}
+              {!open && answeredIds.has(prompt.id) && (
+                <Text style={styles.blockAnswered}>Answered</Text>
+              )}
+            </View>
+          );
+        })}
       </ScrollView>
 
       <View style={[styles.foot, { paddingBottom: insets.bottom + 20 }]}>
@@ -346,25 +459,26 @@ function Answer({
 }
 
 /** Routes a free-text answer to the horizon the question came from. */
-function fileEntry(prompt: Prompt, text: string) {
+/** `on` is the day being filled in, or undefined for today. */
+function fileEntry(prompt: Prompt, text: string, on?: string) {
   switch (prompt.type) {
     case 'meal':
-      return actions.addMeal(text, prompt.mealKind);
+      return actions.addMeal(text, prompt.mealKind, on);
     case 'person': {
       // The same two steps Universal Capture takes: file the name, then arm
       // the nudge that makes it worth having filed.
-      const person = actions.addPerson(text);
+      const person = actions.addPerson(text, undefined, on);
       void armFollowUp(person);
       return;
     }
     case 'idea':
-      return actions.addIdea(text);
+      return actions.addIdea(text, on);
     case 'task':
-      return actions.addTask(text);
+      return actions.addTask(text, on);
     case 'meeting':
       return actions.addMeeting(text);
     default:
-      return actions.addIdea(text);
+      return actions.addIdea(text, on);
   }
 }
 
@@ -455,6 +569,17 @@ const styles = StyleSheet.create({
   block: { paddingTop: 32, paddingBottom: 8 },
   blockRule: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
 
+  when: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  stepArrow: { ...type.body, fontSize: 22, lineHeight: 24, color: color.inkSoft },
+  stepArrowOff: { color: color.line },
+  caughtUp: { ...type.small, color: color.inkFaint, paddingVertical: 24 },
+  questionClosed: { color: color.inkSoft },
+  blockAnswered: {
+    ...type.small,
+    fontSize: 12,
+    color: color.secondary,
+    fontFamily: 'InterSemiBold',
+  },
   question: { ...type.h2 },
   hint: { ...type.body, color: color.textMuted, marginTop: 10 },
 

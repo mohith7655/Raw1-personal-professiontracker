@@ -192,6 +192,61 @@ export type Ask = {
 };
 
 /**
+ * A place worth recognising — home, the gym, the office.
+ *
+ * Stored as a point and a radius rather than an address, because that is what
+ * a geofence takes and what a phone can match offline. The address is kept
+ * alongside it only so the saved place can be read back and recognised by the
+ * person who saved it.
+ */
+export type Place = {
+  id: string;
+  /** What you call it. This is what the notification says. */
+  name: string;
+  /** What was searched for, kept for display rather than matching. */
+  address: string;
+  latitude: number;
+  longitude: number;
+  /** Metres. Small enough to mean this building, large enough to fire at all. */
+  radius: number;
+};
+
+/** Metres. Below ~100 a geofence misses as often as it fires. */
+export const DEFAULT_PLACE_RADIUS = 150;
+
+/**
+ * What sets a trigger off.
+ *
+ * `time` is the clock, and it reuses `AskAnchor` so "ten minutes after work
+ * starts" means the same thing here as it does on a question.
+ *
+ * `place` is a geofence. `after` is what makes it usable rather than
+ * intrusive: arriving somewhere is rarely the moment you want to be asked, and
+ * "twenty minutes after I get to the gym" is the shape people actually
+ * describe. Zero asks on arrival.
+ */
+export type TriggerWhen =
+  | { kind: 'time'; time: string; anchor?: AskAnchor }
+  | { kind: 'place'; placeId: string; on: 'arrive' | 'leave'; after: number };
+
+/**
+ * A named set of questions and the thing that raises them.
+ *
+ * The questions are referenced by id rather than copied, so editing a question
+ * once changes it everywhere it is asked. A trigger whose questions have all
+ * been deleted still exists and simply has nothing to ask — the same way an
+ * anchor pointing at a deleted break degrades rather than breaks.
+ */
+export type Trigger = {
+  id: string;
+  label: string;
+  enabled: boolean;
+  when: TriggerWhen;
+  /** Ids from `state.asks`. */
+  askIds: string[];
+};
+
+/**
  * One planned break: when it starts and how long it runs.
  *
  * Two nudges come out of each — one to stop at `time`, one to pick the work
@@ -313,6 +368,10 @@ export type State = {
   breaks: BreakSchedule;
   /** Questions the user set up, in the order they run through the day. */
   asks: Ask[];
+  /** Places the phone should recognise, for location triggers. */
+  places: Place[];
+  /** What raises a set of questions: a clock time, or arriving somewhere. */
+  triggers: Trigger[];
   sleepSync: SleepSync;
   /**
    * Whether opening the app may raise the check-in on its own.

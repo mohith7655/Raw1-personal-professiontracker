@@ -12,6 +12,7 @@ import {
   anchorOptions,
   askTime,
   offsetLabel,
+  relationLabel,
 } from '../lib/asks';
 import { fromMinutes, minutesOfDay } from '../lib/date';
 import { silencingIds } from '../lib/prompts';
@@ -125,7 +126,7 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
     reschedule();
     toast(
       anchored
-        ? `Asking ${offsetLabel(anchor?.offset ?? 0)} ${anchored.label} — ${firesAt} today.`
+        ? `Asking ${relationLabel(anchor?.offset ?? 0, anchored.label)} — ${firesAt} today.`
         : `Asking at ${firesAt}, daily.`,
     );
   };
@@ -191,12 +192,12 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
         {anchored && (
           <>
             <Select
-              label="When"
+              label="How long after"
               title={`How far from ${anchored.label}?`}
               value={String(anchor?.offset ?? 0)}
               options={OFFSETS.map((o) => ({
                 value: String(o),
-                label: `${offsetLabel(o)} it`,
+                label: offsetLabel(o),
                 note: fromMinutes(
                   Math.max(0, Math.min(1439, minutesOfDay(anchored.time) + o)),
                 ),
@@ -487,7 +488,7 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
       {held && target && (
         <View style={styles.askMeta}>
           <Text style={styles.askKind} numberOfLines={1}>
-            {offsetLabel(held.offset)} {target.label}
+            {relationLabel(held.offset, target.label)}
           </Text>
           <Pressable onPress={detach} hitSlop={8} accessibilityRole="button">
             <Text style={styles.detachText}>Unlink</Text>

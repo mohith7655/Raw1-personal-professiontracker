@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Platform, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { accentOf, color, radius, type Accent } from '../theme';
@@ -28,6 +28,7 @@ export function VoiceFab({
       accessibilityLabel="Capture by voice"
       style={({ pressed }) => [
         styles.fab,
+        WEB_PIN,
         { backgroundColor: tone.base, bottom: 20 + Math.max(insets.bottom, 10) + 62 },
         pressed && styles.pressed,
       ]}
@@ -54,6 +55,17 @@ export function VoiceFab({
     </Pressable>
   );
 }
+
+/**
+ * Measured against the viewport rather than the app root, on web.
+ *
+ * Same reason as the tab bar it sits above: `absolute` anchors to the root
+ * view, and a root that ends up taller than the window carries anything pinned
+ * to its bottom edge off the bottom of the screen. There is no scrolling to it
+ * either, because Expo's reset hides body overflow.
+ */
+const WEB_PIN: ViewStyle | null =
+  Platform.OS === 'web' ? ({ position: 'fixed' } as unknown as ViewStyle) : null;
 
 const styles = StyleSheet.create({
   fab: {

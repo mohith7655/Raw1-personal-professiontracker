@@ -388,7 +388,7 @@ const DropIcon = () => (
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 12, paddingBottom: 96 },
+  content: { padding: 16, gap: 12, paddingBottom: 120 },
 
   head: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 4 },
   headText: { gap: 2 },

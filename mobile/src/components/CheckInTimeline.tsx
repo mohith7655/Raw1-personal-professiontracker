@@ -1,27 +1,55 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { type CheckPoint } from '../lib/prompts';
-import { color, hairline, radius, type } from '../theme';
+import { type CheckPoint, type CheckPointStatus } from '../lib/prompts';
+import { color, radius, type } from '../theme';
 import { Card } from './ui';
 
 /**
  * The day's check-ins, drawn as one line.
  *
- * What the dashboard opens with. It replaced a card that asked the next
- * question outright — useful, but it made the first thing on the page a demand,
- * and it never showed the day it belonged to. This shows the shape instead:
- * five points for the app's own slots, one more for each question the user set
- * a time for, and a filled rail up to wherever the clock has reached.
+ * Two kinds of mark, because there are two kinds of thing on the line. The
+ * app's own slots are **ticks**: fixed, unremarkable, part of the ruler. The
+ * checkpoints the user set up are **circles**: theirs, named, and the reason
+ * anyone looks at this. A day with no checkpoints of your own is a plain ruler,
+ * which is the honest picture of it.
  *
- * Tapping anywhere on it opens the check-in, which is where the questions went.
+ * Colour carries state and only state — see `TONE`.
+ *
+ * Tapping anywhere on it opens the check-in, which is where the questions live.
  */
 
 /** Half a label's width, and the rail's inset — so the end labels stay inside. */
-const LABEL_W = 54;
+const LABEL_W = 46;
 const PAD = LABEL_W / 2;
 
-const SLOT_DOT = 12;
-const ASK_DOT = 7;
+const TICK_W = 3;
+const TICK_H = 16;
+const DOT = 13;
+
+/**
+ * What each state looks like.
+ *
+ * `missed` and `overdue` are the two worth telling apart at a glance: amber for
+ * an hour that went by, red once two further check-ins have opened since. One
+ * colour for both would make "you have not got to it" as loud as "this is being
+ * skipped", which is how a nudge becomes noise. `ahead` is the same grey as the
+ * rail — a point you have not reached yet is not news.
+ */
+const TONE: Record<CheckPointStatus, string> = {
+  done: color.secondary,
+  now: color.primary,
+  missed: color.late,
+  overdue: color.overdue,
+  ahead: color.line,
+};
+
+/** The wash inside a circle, so a checkpoint's state reads without squinting. */
+const HALO: Partial<Record<CheckPointStatus, string>> = {
+  done: color.secondaryFixed,
+  now: color.primaryFixed,
+  missed: color.lateFixed,
+  overdue: color.overdueFixed,
+};
 
 /**
  * Where a minute of the day sits along the rail.
@@ -29,12 +57,11 @@ const ASK_DOT = 7;
  * The five slots are the anchors and they are spread evenly, rather than laid
  * out to true scale. Morning and midday are seven hours apart while afternoon,
  * evening and night are three — drawn to scale on a phone that bunches the last
- * three into a corner and overlaps their labels, which costs more than the
- * proportion is worth on a line this short.
+ * three into a corner and overlaps their labels.
  *
- * Everything between the anchors is interpolated, so a question set for 12:30
- * still lands between Midday and Afternoon, and in the right order against its
- * neighbours. Only the spacing is regularised; the sequence is real.
+ * Everything between the anchors is interpolated, so a checkpoint set for 12:30
+ * still lands between the 11:00 and 16:00 ticks, and in the right order against
+ * its neighbours. Only the spacing is regularised; the sequence is real.
  */
 function positioner(anchors: CheckPoint[]): (at: number) => number {
   if (anchors.length < 2) return () => 50;
@@ -73,8 +100,10 @@ export function CheckInTimeline({
   onOpen: () => void;
 }) {
   const slots = points.filter((p) => p.kind === 'slot');
-  const asks = points.filter((p) => p.kind === 'ask');
+  // Both of the user's kinds draw as circles; only the bubble tells them apart.
+  const marks = points.filter((p) => p.kind !== 'slot');
   const done = points.filter((p) => p.status === 'done').length;
+  const behind = points.filter((p) => p.status === 'overdue').length;
   const positionOf = React.useMemo(() => positioner(slots), [slots]);
 
   /**
@@ -82,29 +111,34 @@ export function CheckInTimeline({
    *
    * `checkPoints` marks an answered slot `done` even when the clock is inside
    * it, so a `now` point existing at all means the current one has not been
-   * through yet. This is what decides between the two things the corner can
-   * say — and why it can stop reading as a demand once you have checked in.
-   * A plain count of questions would never fall silent: the two always-asked
-   * questions are exempt from "already answered", so the queue is never empty.
+   * through yet. A plain count of questions would never fall silent: the two
+   * always-asked questions are exempt from "already answered".
    */
   const openNow = slots.some((p) => p.status === 'now');
 
+  const summary =
+    behind > 0
+      ? `${behind} well past due`
+      : openNow
+        ? `${waiting} waiting`
+        : `${done} of ${slots.length} done`;
+
+  /** Which point's bubble is open, by key. Null is the plain line. */
+  const [openKey, setOpenKey] = React.useState<string | null>(null);
+  const opened = points.find((p) => p.key === openKey) ?? null;
+
+  const toggle = (point: CheckPoint) =>
+    setOpenKey((current) => (current === point.key ? null : point.key));
+
   return (
-    <Pressable
-      onPress={onOpen}
-      accessibilityRole="button"
-      accessibilityLabel={
-        openNow
-          ? `Check in. ${waiting} ${waiting === 1 ? 'question' : 'questions'} waiting.`
-          : `Check in. ${done} of ${slots.length} done today.`
-      }
-      style={({ pressed }) => pressed && styles.pressed}
-    >
+    <View>
       <Card style={styles.card}>
         <View style={styles.head}>
-          <Text style={type.eyebrow}>Today's check-ins</Text>
-          <Text style={[styles.count, openNow && styles.countOpen]}>
-            {openNow ? `${waiting} waiting` : `${done} of ${slots.length} done`}
+          <Text style={type.eyebrow}>Today&apos;s check-ins</Text>
+          <Text
+            style={[styles.count, openNow && styles.countOpen, behind > 0 && styles.countBehind]}
+          >
+            {summary}
           </Text>
         </View>
 
@@ -113,34 +147,58 @@ export function CheckInTimeline({
           {/* How far the day has got. Only ever grows to the right. */}
           <View style={[styles.lineElapsed, { width: `${positionOf(nowAt)}%` }]} />
 
-          {/* The user's own questions ride under the slots: smaller, unlabelled,
-              and drawn first so a slot sitting on the same minute wins the top. */}
-          {asks.map((point) => (
-            <View
+          {/* The app's own slots: ticks on the ruler, drawn first so a
+              checkpoint sharing a minute sits on top of one. */}
+          {slots.map((point) => (
+            <Pressable
               key={point.key}
-              style={[
-                styles.ask,
-                { left: `${positionOf(point.at)}%` },
-                point.status === 'done' && styles.askDone,
-                point.status === 'missed' && styles.askMissed,
-              ]}
-            />
+              onPress={() => toggle(point)}
+              // The tick is 3px wide; the target around it is not.
+              hitSlop={{ top: 10, bottom: 10, left: 14, right: 14 }}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: point.key === openKey }}
+              accessibilityLabel={`${point.time}, ${point.label}. ${point.questions.length} questions.`}
+              style={[styles.tickHit, { left: `${positionOf(point.at)}%` }]}
+            >
+              <View
+                style={[
+                  styles.tick,
+                  { backgroundColor: TONE[point.status] },
+                  point.key === openKey && styles.tickOpen,
+                ]}
+              />
+            </Pressable>
           ))}
 
-          {slots.map((point) => (
-            <View
+          {/* The user's own checkpoints: circles, and the only marks that stand
+              for something someone chose to be asked. */}
+          {marks.map((point) => (
+            <Pressable
               key={point.key}
-              style={[
-                styles.dot,
-                { left: `${positionOf(point.at)}%` },
-                point.status === 'done' && styles.dotDone,
-                point.status === 'now' && styles.dotNow,
-                point.status === 'missed' && styles.dotMissed,
-              ]}
-            />
+              onPress={() => toggle(point)}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: point.key === openKey }}
+              accessibilityLabel={`${point.time}. ${point.label}`}
+              style={[styles.dotHit, { left: `${positionOf(point.at)}%` }]}
+            >
+              <View
+                style={[
+                  styles.dot,
+                  {
+                    borderColor: TONE[point.status],
+                    backgroundColor: HALO[point.status] ?? color.card,
+                  },
+                  point.key === openKey && styles.dotOpen,
+                ]}
+              />
+            </Pressable>
           ))}
         </View>
 
+        {/* Clock times, not slot names: the label says when you would be putting
+            the day's entries in, which is the thing being planned around. The
+            names live on in the check-in's own greeting. */}
         <View style={styles.labels}>
           {slots.map((point) => (
             <Text
@@ -149,18 +207,80 @@ export function CheckInTimeline({
               style={[
                 styles.label,
                 { left: `${positionOf(point.at)}%` },
-                point.status === 'now' && styles.labelNow,
                 point.status === 'done' && styles.labelDone,
+                point.status === 'now' && styles.labelNow,
+                point.status === 'missed' && styles.labelLate,
+                point.status === 'overdue' && styles.labelOverdue,
               ]}
             >
-              {point.label}
+              {point.time}
             </Text>
           ))}
         </View>
+
+        {/* The bubble. Inline under the line rather than floating over it: a
+            popover would have to be positioned against a mark that moves with
+            the day, and this has to hold a list of questions rather than a
+            word. Tapping the same point again closes it. */}
+        {opened && (
+          <View style={[styles.bubble, { borderColor: TONE[opened.status] }]}>
+            <View style={styles.bubbleHead}>
+              <Text style={styles.bubbleTime}>{opened.time}</Text>
+              <Text style={styles.bubbleLabel} numberOfLines={1}>
+                {opened.kind === 'slot'
+                  ? opened.label
+                  : opened.kind === 'trigger'
+                    ? opened.label
+                    : 'Your question'}
+              </Text>
+              <Text style={[styles.bubbleState, { color: TONE[opened.status] }]}>
+                {STATE_WORD[opened.status]}
+              </Text>
+            </View>
+
+            {opened.questions.length === 0 ? (
+              <Text style={styles.bubbleEmpty}>Nothing left to ask here today.</Text>
+            ) : (
+              /* One bubble per question, wrapping. A stacked list of sentences
+                 read as prose about the point; as bubbles they read as the
+                 things they are — separate asks, countable at a glance, and
+                 each one its own way in to answering. */
+              <View style={styles.questions}>
+                {opened.questions.map((question) => (
+                  <Pressable
+                    key={question}
+                    onPress={onOpen}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Answer: ${question}`}
+                    style={({ pressed }) => [
+                      styles.questionBubble,
+                      {
+                        borderColor: TONE[opened.status],
+                        backgroundColor: HALO[opened.status] ?? color.card,
+                      },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.questionText}>{question}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
       </Card>
-    </Pressable>
+    </View>
   );
 }
+
+/** One word for the state, so the bubble says what the colour means. */
+const STATE_WORD: Record<CheckPointStatus, string> = {
+  done: 'Done',
+  now: 'Open now',
+  missed: 'Missed',
+  overdue: 'Well past due',
+  ahead: 'Later today',
+};
 
 const styles = StyleSheet.create({
   card: { padding: 16, paddingBottom: 12, gap: 10 },
@@ -169,10 +289,11 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   count: { ...type.small, fontSize: 12 },
   countOpen: { color: color.primary, fontFamily: 'InterSemiBold' },
+  countBehind: { color: color.overdue, fontFamily: 'InterSemiBold' },
 
-  // The rail is inset by half a label so the first and last names stay on the
+  // The rail is inset by half a label so the first and last times stay on the
   // card. Every position below is a percentage of what is left.
-  rail: { height: SLOT_DOT + 6, marginHorizontal: PAD, justifyContent: 'center' },
+  rail: { height: DOT + 8, marginHorizontal: PAD, justifyContent: 'center' },
   line: {
     position: 'absolute',
     left: 0,
@@ -181,9 +302,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     backgroundColor: color.line,
   },
-  // The day so far. Deliberately an ink tone rather than the accent: this says
-  // how far the clock has got, and a blue bar next to blue "done" dots would
-  // read as everything behind it being answered.
+  // The day so far. Deliberately an ink tone rather than a state colour: this
+  // says how far the clock has got, and a coloured bar would read as a verdict
+  // on everything behind it.
   lineElapsed: {
     position: 'absolute',
     left: 0,
@@ -192,42 +313,39 @@ const styles = StyleSheet.create({
     backgroundColor: color.inkFaint,
   },
 
-  dot: {
-    position: 'absolute',
-    width: SLOT_DOT,
-    height: SLOT_DOT,
-    marginLeft: -SLOT_DOT / 2,
-    borderRadius: SLOT_DOT / 2,
-    backgroundColor: color.card,
-    borderWidth: 2,
-    borderColor: color.line,
-  },
-  dotDone: { backgroundColor: color.primary, borderColor: color.primary },
-  dotMissed: { borderColor: color.inkFaint },
-  // The one the clock is in: a filled centre inside a wider ring.
-  dotNow: {
-    backgroundColor: color.primary,
-    borderColor: color.primaryFixed,
-    borderWidth: 4,
-    width: SLOT_DOT + 6,
-    height: SLOT_DOT + 6,
-    marginLeft: -(SLOT_DOT + 6) / 2,
-    borderRadius: (SLOT_DOT + 6) / 2,
-  },
+  // The hit target is positioned; the mark inside it is just drawn.
+  tickHit: { position: 'absolute', marginLeft: -TICK_W / 2, padding: 2 },
+  tick: { width: TICK_W, height: TICK_H, borderRadius: TICK_W / 2 },
+  tickOpen: { height: TICK_H + 6, width: TICK_W + 1 },
+  dotHit: { position: 'absolute', marginLeft: -DOT / 2 },
+  dot: { width: DOT, height: DOT, borderRadius: DOT / 2, borderWidth: 2.5 },
+  dotOpen: { borderWidth: 3.5 },
 
-  ask: {
-    position: 'absolute',
-    width: ASK_DOT,
-    height: ASK_DOT,
-    marginLeft: -ASK_DOT / 2,
-    marginTop: SLOT_DOT + 2,
-    borderRadius: ASK_DOT / 2,
-    backgroundColor: color.card,
-    ...hairline,
-    borderColor: color.inkFaint,
+  bubble: {
+    marginTop: 4,
+    padding: 12,
+    gap: 6,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    backgroundColor: color.surface,
   },
-  askDone: { backgroundColor: color.secondary, borderColor: color.secondary },
-  askMissed: { backgroundColor: color.line },
+  bubbleHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  bubbleTime: { ...type.body, fontFamily: 'InterBold', fontSize: 16 },
+  bubbleLabel: { ...type.small, fontSize: 12, flex: 1 },
+  bubbleState: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold' },
+  bubbleEmpty: { ...type.small, color: color.inkFaint },
+
+  questions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 },
+  questionBubble: {
+    borderRadius: radius.full,
+    borderWidth: 1,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    // Room for the longest question the app asks without it becoming a
+    // paragraph with rounded ends.
+    maxWidth: '100%',
+  },
+  questionText: { ...type.body, fontSize: 13, lineHeight: 17 },
 
   labels: { height: 16, marginHorizontal: PAD },
   label: {
@@ -242,4 +360,6 @@ const styles = StyleSheet.create({
   },
   labelDone: { color: color.inkSoft },
   labelNow: { color: color.primary, fontFamily: 'InterSemiBold' },
+  labelLate: { color: color.late, fontFamily: 'InterSemiBold' },
+  labelOverdue: { color: color.overdue, fontFamily: 'InterSemiBold' },
 });

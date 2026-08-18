@@ -337,6 +337,9 @@ export async function pushState(state: State): Promise<void> {
           question: a.question,
           type: a.type,
           enabled: a.enabled,
+          // Null, not undefined: this has to clear the column when a question
+          // is unlinked, and an absent key would leave the old anchor standing.
+          anchor: a.anchor ?? null,
         })),
         'id',
         { column: 'id', values: state.asks.map((a) => a.id) },
@@ -551,6 +554,9 @@ export async function pullState(): Promise<PullResult> {
           question: r.question,
           type: r.type,
           enabled: r.enabled,
+          // A project whose schema predates anchors returns no column at all,
+          // which is the same as an unanchored question: the time stands.
+          ...(r.anchor ? { anchor: r.anchor } : {}),
         }),
       ),
       breaks: breaks.data
