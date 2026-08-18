@@ -131,8 +131,14 @@ export default function App() {
 
   const [hydrated, setHydrated] = React.useState(false);
   const [screen, setScreen] = React.useState<Screen>('dashboard');
-  // Which of the four places the shell is showing.
-  const [tab, setTab] = React.useState<Tab>('personal');
+  /**
+   * Which of the four places the shell is showing.
+   *
+   * Timeline, because it is the one that answers "what is today". The other
+   * three are each a slice of it, and opening on a slice meant the first thing
+   * after unlocking was a set of numbers with no day around them.
+   */
+  const [tab, setTab] = React.useState<Tab>('timeline');
   // The hamburger's sheet: everything the four tabs do not hold.
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
