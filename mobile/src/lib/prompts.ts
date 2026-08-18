@@ -1,4 +1,4 @@
-import { answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
+import { answeredOn, answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
 import { PERSONAL_TYPES, type Domain, type EntryType, type MealKind, type State } from '../types';
 import { askTimes } from './asks';
 import { describe } from './triggers';
@@ -362,11 +362,21 @@ export type CheckPoint = {
  * asked for by name, and a line that showed only the five built-in slots would
  * be describing someone else's day.
  */
-export function checkPoints(state: State, now: Date = new Date()): CheckPoint[] {
-  const answered = new Set(answeredToday(state));
-  const date = dayKey(now);
-  const current = slotOf(now);
-  const clock = now.getHours() * 60 + now.getMinutes();
+export function checkPoints(state: State, now: Date = new Date(), on?: string): CheckPoint[] {
+  const date = on ?? dayKey(now);
+  const live = date === dayKey(now);
+  const answered = new Set(answeredOn(state, date));
+  /**
+   * A day that is not today is a day that is over.
+   *
+   * Read through the live clock, yesterday evening would come back as `ahead`
+   * and yesterday afternoon as `now` — the rail describing a day you cannot
+   * reach as though you were still standing in it. So a past day runs its
+   * clock to the end: nothing on it is coming, and whatever went unanswered
+   * stayed that way.
+   */
+  const current = live ? slotOf(now) : null;
+  const clock = live ? now.getHours() * 60 + now.getMinutes() : 24 * 60;
 
   /**
    * How many check-ins have opened since this point was due.
@@ -487,7 +497,7 @@ export function shouldAutoOpen(state: State, now: Date = new Date()): boolean {
  * questions close the list here as they do everywhere else.
  */
 export function slotQuestions(state: State, slot: Slot, date: string = dayKey()): string[] {
-  const skipped = new Set(answeredToday(state));
+  const skipped = new Set(answeredOn(state, date));
   const own = CANDIDATES.filter(
     (c) => c.slots.includes(slot) && c.missing(state, date) && !skipped.has(c.id),
   ).map((c) => c.question);
@@ -518,12 +528,22 @@ export type DayCheckIns = {
  * per-day record the check-in writes its slot markers into — so it costs
  * nothing to keep and cannot disagree with the rail.
  */
-export function weekCheckIns(state: State, now: Date = new Date()): DayCheckIns[] {
+export function weekCheckIns(
+  state: State,
+  now: Date = new Date(),
+  /**
+   * The last day in the strip. Defaults to today, and only moves when the
+   * screen has been swiped back past a week — a picker that cannot show the
+   * day it is pointing at is worse than one that has slid off today.
+   */
+  endOn?: string,
+): DayCheckIns[] {
   const today = dayKey(now);
+  const end = new Date(`${endOn ?? today}T12:00:00`);
   const out: DayCheckIns[] = [];
 
   for (let back = 6; back >= 0; back--) {
-    const at = new Date(now);
+    const at = new Date(end);
     at.setDate(at.getDate() - back);
     const date = dayKey(at);
     const marks = new Set(state.answered[date] ?? []);

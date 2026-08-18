@@ -1,7 +1,8 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { shortDate } from '../lib/date';
 import type { DayCheckIns } from '../lib/prompts';
-import { color, radius, type } from '../theme';
+import { color, hairline, radius, type } from '../theme';
 import { Card } from './ui';
 
 /**
@@ -16,8 +17,23 @@ import { Card } from './ui';
  * Deliberately not a score. There is no streak, no percentage and no
  * congratulation: five filled segments is a fact about the day, and dressing it
  * up as an achievement is what turns a journal into something you perform.
+ *
+ * Given `onSelect` it also becomes the week's day picker. It was already the
+ * only place showing seven days at once, and a second row of date chips beside
+ * it would have been the same week drawn twice — one row you read and one row
+ * you tap. The column you are looking at is the column you are reading about.
  */
-export function WeekStrip({ days }: { days: DayCheckIns[] }) {
+export function WeekStrip({
+  days,
+  selected,
+  onSelect,
+}: {
+  days: DayCheckIns[];
+  /** The day the rest of the screen is showing, outlined here. */
+  selected?: string;
+  /** Omitted where the strip is only a summary — then nothing is tappable. */
+  onSelect?: (date: string) => void;
+}) {
   const total = days.reduce((sum, d) => sum + d.done, 0);
 
   return (
@@ -30,26 +46,41 @@ export function WeekStrip({ days }: { days: DayCheckIns[] }) {
       </View>
 
       <View style={styles.row}>
-        {days.map((day) => (
-          <View key={day.date} style={styles.day}>
-            <View style={styles.stack}>
-              {/* Top segment first: the column fills upward. */}
-              {Array.from({ length: day.total }, (_, i) => day.total - 1 - i).map((level) => (
-                <View
-                  key={level}
-                  style={[
-                    styles.segment,
-                    level < day.done && styles.segmentOn,
-                    level < day.done && day.isToday && styles.segmentToday,
-                  ]}
-                />
-              ))}
-            </View>
-            <Text style={[styles.initial, day.isToday && styles.initialToday]}>
-              {day.initial}
-            </Text>
-          </View>
-        ))}
+        {days.map((day) => {
+          const on = day.date === selected;
+          return (
+            <Pressable
+              key={day.date}
+              onPress={onSelect ? () => onSelect(day.date) : undefined}
+              disabled={!onSelect}
+              accessibilityRole={onSelect ? 'button' : undefined}
+              accessibilityState={onSelect ? { selected: on } : undefined}
+              accessibilityLabel={`${shortDate(day.date)}. ${day.done} of ${day.total} check-ins.`}
+              style={({ pressed }) => [
+                styles.day,
+                on && styles.dayOn,
+                pressed && onSelect && styles.pressed,
+              ]}
+            >
+              <View style={styles.stack}>
+                {/* Top segment first: the column fills upward. */}
+                {Array.from({ length: day.total }, (_, i) => day.total - 1 - i).map((level) => (
+                  <View
+                    key={level}
+                    style={[
+                      styles.segment,
+                      level < day.done && styles.segmentOn,
+                      level < day.done && day.isToday && styles.segmentToday,
+                    ]}
+                  />
+                ))}
+              </View>
+              <Text style={[styles.initial, day.isToday && styles.initialToday]}>
+                {day.initial}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
     </Card>
   );
@@ -61,7 +92,20 @@ const styles = StyleSheet.create({
   total: { ...type.small, fontSize: 12 },
 
   row: { flexDirection: 'row', justifyContent: 'space-between' },
-  day: { alignItems: 'center', gap: 6, flex: 1 },
+  day: {
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+    borderWidth: hairline.borderWidth,
+    borderColor: 'transparent',
+  },
+  // The day being read, not the day it is: today keeps its accent inside the
+  // column, so the two can be the same column or different ones without
+  // either becoming ambiguous.
+  dayOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
+  pressed: { opacity: 0.6 },
   stack: { gap: 2, alignItems: 'center' },
   segment: {
     width: 14,

@@ -267,8 +267,8 @@ export const actions = {
   },
 
   /** One glass. Tapping is the only way water gets in by hand. */
-  addWater(ml: number = GLASS_ML) {
-    const date = dayKey();
+  addWater(ml: number = GLASS_ML, on?: string) {
+    const date = dayOf(on);
     const next = Math.max(0, (state.hydration[date] ?? 0) + ml);
     commit({ ...state, hydration: { ...state.hydration, [date]: next } });
   },
@@ -312,8 +312,8 @@ export const actions = {
     commit({ ...state, sleepSync: { ...state.sleepSync, ...patch } });
   },
 
-  toggleEmotion(tag: string) {
-    const date = dayKey();
+  toggleEmotion(tag: string, on?: string) {
+    const date = dayOf(on);
     const current = state.emotions[date] ?? [];
     const next = current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag];
     commit({ ...state, emotions: { ...state.emotions, [date]: next } });
@@ -407,7 +407,7 @@ export const actions = {
     });
   },
 
-  addMeeting(text: string) {
+  addMeeting(text: string, on?: string) {
     // "sync with design at 4" / "14:00 Sync" — pull a time out if one is there,
     // otherwise drop it at the next round hour.
     const match = text.match(/\b(\d{1,2})[:.](\d{2})\b/);
@@ -415,12 +415,16 @@ export const actions = {
     if (match) {
       time = fromMinutes(Number(match[1]) * 60 + Number(match[2]));
     } else {
-      const next = new Date();
-      next.setHours(next.getHours() + 1, 0, 0, 0);
-      time = clockNow(next);
+      // A back-filled meeting has no honest clock time, so keep it with the
+      // other date-only entries at midday instead of stamping it as now.
+      time = on ? clockOf(on) : (() => {
+        const next = new Date();
+        next.setHours(next.getHours() + 1, 0, 0, 0);
+        return clockNow(next);
+      })();
     }
     const title = text.replace(/\b\d{1,2}[:.]\d{2}\b/, '').trim() || 'Untitled';
-    const meetings = [...state.meetings, { id: id(), date: dayKey(), time, title, attended: false }];
+    const meetings = [...state.meetings, { id: id(), date: dayOf(on), time, title, attended: false }];
     meetings.sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
     commit({ ...state, meetings });
   },
@@ -757,7 +761,8 @@ export const todayMeetings = (s: State) => meetingsFor(s, dayKey());
 export const todayPeople = (s: State) => peopleFor(s, dayKey());
 
 /** Prompt ids already skipped or answered today. */
-export const answeredToday = (s: State) => s.answered[dayKey()] ?? [];
+export const answeredOn = (s: State, date: string) => s.answered[date] ?? [];
+export const answeredToday = (s: State) => answeredOn(s, dayKey());
 
 /** Every meeting, ordered by time — group by day for display. */
 export function meetingsByTime(s: State): Meeting[] {

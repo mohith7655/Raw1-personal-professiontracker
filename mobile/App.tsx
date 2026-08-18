@@ -504,7 +504,7 @@ export default function App() {
             <View style={styles.body}>
               {/* No back chevron: as a tab this is somewhere you are, not
                   somewhere you were sent. */}
-              <TimelineScreen />
+              <TimelineScreen onCheckIn={() => openCheckIn(true)} />
             </View>
           ) : (
             <View style={styles.body}>
@@ -587,7 +587,9 @@ export default function App() {
             {screen === 'day' && (
               <DayDetail domain={focus} date={focusDay} onBack={() => go(dayOrigin)} />
             )}
-            {screen === 'timeline' && <TimelineScreen onBack={() => go('dashboard')} />}
+            {screen === 'timeline' && (
+              <TimelineScreen onBack={() => go('dashboard')} onCheckIn={() => openCheckIn(true)} />
+            )}
             {screen === 'questions' && <QuestionsScreen onBack={() => go('dashboard')} />}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />

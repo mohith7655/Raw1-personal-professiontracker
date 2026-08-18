@@ -1,14 +1,12 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { CheckInTimeline } from '../components/CheckInTimeline';
-import { WeekStrip } from '../components/WeekStrip';
 import { DestinationRows, type Destination } from '../components/Destinations';
 import { Triggers } from '../components/Triggers';
 import { Card } from '../components/ui';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
-import { checkPoints, pendingPrompts, weekCheckIns } from '../lib/prompts';
+import { pendingPrompts } from '../lib/prompts';
 import { cancelFollowUp } from '../notify';
 import {
   actions,
@@ -56,9 +54,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
   // The check-in engine decides what is worth asking; the dashboard reports how
   // many are open rather than putting one of them on the page.
   const asking = pendingPrompts(state);
-  const now = new Date();
-  const points = checkPoints(state, now);
-  const week = weekCheckIns(state, now);
 
   const lastMeal = meals[meals.length - 1];
   const metrics: {
@@ -123,19 +118,17 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         </Pressable>
       )}
 
-      {/* The day first, the questions second. Tapping it opens the check-in,
-          which is where every one of these points is actually answered. */}
-      <CheckInTimeline
-        points={points}
-        nowAt={now.getHours() * 60 + now.getMinutes()}
-        waiting={asking.length}
-        onOpen={onCheckIn}
-      />
-
-      {/* Directly under the day: the rail says where you are in today, and this
-          says what the run of days around it looks like. Read together they are
-          one thought, and the metric cards were separating them. */}
-      <WeekStrip days={week} />
+      {/* The rail and the week moved to the Timeline tab, where the day being
+          shown can actually be changed. What is left here is this day's
+          wellbeing, with one line saying what the check-in still wants. */}
+      {asking.length > 0 && (
+        <Pressable onPress={onCheckIn} style={styles.asking} accessibilityRole="button">
+          <Text style={styles.askingText}>
+            {asking.length} {asking.length === 1 ? 'question' : 'questions'} waiting
+          </Text>
+          <Text style={styles.askingGo}>Check in</Text>
+        </Pressable>
+      )}
 
       <SleepCard night={night} />
 
@@ -412,6 +405,18 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     paddingHorizontal: 12,
   },
+  asking: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: color.primaryFixed,
+    borderRadius: radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  askingText: { ...type.body, fontFamily: 'InterMedium', fontSize: 14 },
+  askingGo: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12, color: color.primary },
+
   syncText: { ...type.small, fontSize: 12.5 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },

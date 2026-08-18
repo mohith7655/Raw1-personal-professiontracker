@@ -1,7 +1,9 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { hoursLabel, minutesOfDay } from '../lib/date';
 import { type CheckPoint, type CheckPointStatus } from '../lib/prompts';
 import { color, radius, type } from '../theme';
+import type { Night } from '../types';
 import { Card } from './ui';
 
 /**
@@ -90,6 +92,8 @@ export function CheckInTimeline({
   points,
   nowAt,
   waiting,
+  night,
+  title = "Today's check-ins",
   onOpen,
 }: {
   points: CheckPoint[];
@@ -97,6 +101,10 @@ export function CheckInTimeline({
   nowAt: number;
   /** How many questions are open right now. */
   waiting: number;
+  /** The night this day slept, if one was recorded — washed onto the rail. */
+  night?: Night;
+  /** Named, because the same rail draws days that are not today. */
+  title?: string;
   onOpen: () => void;
 }) {
   const slots = points.filter((p) => p.kind === 'slot');
@@ -130,11 +138,13 @@ export function CheckInTimeline({
   const toggle = (point: CheckPoint) =>
     setOpenKey((current) => (current === point.key ? null : point.key));
 
+  const sleep = React.useMemo(() => sleepBands(night, positionOf), [night, positionOf]);
+
   return (
     <View>
       <Card style={styles.card}>
         <View style={styles.head}>
-          <Text style={type.eyebrow}>Today&apos;s check-ins</Text>
+          <Text style={type.eyebrow}>{title}</Text>
           <Text
             style={[styles.count, openNow && styles.countOpen, behind > 0 && styles.countBehind]}
           >
@@ -143,6 +153,18 @@ export function CheckInTimeline({
         </View>
 
         <View style={styles.rail}>
+          {/* Sleep, washed under the line rather than marked on it. The hours
+              you were asleep are the reason a whole end of the rail is empty,
+              and without them a night of nine hours reads the same as a
+              morning of ignoring the app. Drawn first so every mark sits on
+              top of it. */}
+          {sleep.map((band, i) => (
+            <View
+              key={i}
+              style={[styles.sleepBand, { left: `${band.from}%`, width: `${band.to - band.from}%` }]}
+            />
+          ))}
+
           <View style={styles.line} />
           {/* How far the day has got. Only ever grows to the right. */}
           <View style={[styles.lineElapsed, { width: `${positionOf(nowAt)}%` }]} />
@@ -218,6 +240,17 @@ export function CheckInTimeline({
           ))}
         </View>
 
+        {/* What the wash on the rail is, in words — a tint alone would be
+            decoration, and the times are the point of recording it. */}
+        {night && (
+          <View style={styles.sleepNote}>
+            <View style={styles.sleepSwatch} />
+            <Text style={styles.sleepText}>
+              Asleep {night.bed} → {night.wake} · {hoursLabel(night.total)}
+            </Text>
+          </View>
+        )}
+
         {/* The bubble. Inline under the line rather than floating over it: a
             popover would have to be positioned against a mark that moves with
             the day, and this has to hold a list of questions rather than a
@@ -273,6 +306,35 @@ export function CheckInTimeline({
   );
 }
 
+/**
+ * The day's sleep as stretches of the rail, in percentages.
+ *
+ * Two of them on an ordinary night — the small hours before waking and the
+ * late hours after going to bed — and one when the bedtime itself fell after
+ * midnight, which is a single unbroken stretch inside this day rather than
+ * two ends of it.
+ *
+ * The rail only spans the slots, roughly 04:00 to 22:30, so a bedtime past the
+ * last slot lands exactly on the end and would draw nothing at all. Each band
+ * keeps a sliver of width so a recorded night is always visible; the rail
+ * already regularises spacing, and a band that vanishes would be reporting no
+ * sleep rather than sleep late.
+ */
+function sleepBands(night: Night | undefined, positionOf: (at: number) => number) {
+  if (!night) return [];
+  const wake = positionOf(minutesOfDay(night.wake));
+  const bed = positionOf(minutesOfDay(night.bed));
+  const MIN = 3;
+
+  if (minutesOfDay(night.bed) < minutesOfDay(night.wake)) {
+    return [{ from: bed, to: Math.max(wake, bed + MIN) }];
+  }
+  return [
+    { from: 0, to: Math.max(wake, MIN) },
+    { from: Math.min(bed, 100 - MIN), to: 100 },
+  ];
+}
+
 /** One word for the state, so the bubble says what the colour means. */
 const STATE_WORD: Record<CheckPointStatus, string> = {
   done: 'Done',
@@ -320,6 +382,18 @@ const styles = StyleSheet.create({
   dotHit: { position: 'absolute', marginLeft: -DOT / 2 },
   dot: { width: DOT, height: DOT, borderRadius: DOT / 2, borderWidth: 2.5 },
   dotOpen: { borderWidth: 3.5 },
+
+  sleepBand: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    borderRadius: radius.sm,
+    backgroundColor: color.sleep,
+    opacity: 0.18,
+  },
+  sleepNote: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -2 },
+  sleepSwatch: { width: 10, height: 10, borderRadius: 3, backgroundColor: color.sleep, opacity: 0.5 },
+  sleepText: { ...type.small, fontSize: 11, color: color.inkSoft },
 
   bubble: {
     marginTop: 4,

@@ -1,225 +1,286 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Card, DayHeading, EmptyState, Rule } from '../components/primitives';
+import { CheckInTimeline } from '../components/CheckInTimeline';
+import { Card, EmptyState } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { daysAgo } from '../lib/date';
-import { groupByDay } from '../lib/group';
-import { buildTimeline, KIND_DOMAIN, TimelineEvent, TimelineKind, totalsOf } from '../lib/timeline';
-import { useStore } from '../store';
+import { WeekStrip } from '../components/WeekStrip';
+import { dayKey, fromMinutes, hoursLabel, minutesOfDay, shortDate } from '../lib/date';
+import { readiness } from '../lib/health';
+import { checkPoints, pendingPrompts, slotSeenId, weekCheckIns, type Slot } from '../lib/prompts';
+import { buildTimeline, KIND_DOMAIN, type TimelineEvent } from '../lib/timeline';
+import { actions, hydrationFor, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
+import { GLASS_ML, type Night } from '../types';
 
-type Range = 7 | 30 | 0;
+type QuickKind = 'sleep' | 'emotion' | 'meal' | 'task' | 'idea' | 'meeting';
 
-const RANGES: { value: Range; label: string }[] = [
-  { value: 7, label: '7 days' },
-  { value: 30, label: '30 days' },
-  { value: 0, label: 'All' },
+const QUICK_TYPES: { key: QuickKind; label: string }[] = [
+  { key: 'sleep', label: 'Sleep' }, { key: 'emotion', label: 'Mood' },
+  { key: 'meal', label: 'Meal' }, { key: 'task', label: 'Task' },
+  { key: 'idea', label: 'Idea' }, { key: 'meeting', label: 'Meeting' },
 ];
 
-const KIND_ORDER: TimelineKind[] = [
-  'Sleep',
-  'Emotion',
-  'Meal',
-  'Person',
-  'Meeting',
-  'Task',
-  'Idea',
+const CHECK_IN_SLOTS: { key: Slot; label: string; at: number }[] = [
+  { key: 'morning', label: 'Morning', at: 8 * 60 + 30 },
+  { key: 'midday', label: 'Midday', at: 12 * 60 },
+  { key: 'afternoon', label: 'Afternoon', at: 16 * 60 + 30 },
+  { key: 'evening', label: 'Evening', at: 20 * 60 },
+  { key: 'night', label: 'Night', at: 22 * 60 + 30 },
 ];
 
 /**
- * One chronology across both horizons.
+ * The tab's single-day view. A date is always selected, and every card reads it.
  *
- * The domain split is preserved per event — sage node for personal, slate for
- * professional — so the separation the app is built on survives being read as
- * a single stream.
+ * The day rail, the week, the metrics and the manual entries all live here
+ * because they are all answers to "what happened on this day" — split across
+ * two tabs, picking a day on one of them left the other still showing today.
  */
-export function TimelineScreen({ onBack }: { onBack?: () => void }) {
+export function TimelineScreen({
+  onBack,
+  onCheckIn,
+}: {
+  onBack?: () => void;
+  /** Opens the check-in sheet. Absent where nothing can answer, e.g. a preview. */
+  onCheckIn?: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const state = useStore();
-  const [range, setRange] = React.useState<Range>(7);
+  const [selectedDate, setSelectedDate] = React.useState(dayKey());
+  const [zoomed, setZoomed] = React.useState(false);
+  const [quickKind, setQuickKind] = React.useState<QuickKind>('emotion');
+  const [draft, setDraft] = React.useState('');
 
-  const events = React.useMemo(() => {
-    const all = buildTimeline(state);
-    if (range === 0) return all;
-    const cutoff = daysAgo(range - 1);
-    return all.filter((e) => e.date >= cutoff);
-  }, [state, range]);
+  const today = dayKey();
+  const events = React.useMemo(() => buildTimeline(state).filter((event) => event.date === selectedDate), [state, selectedDate]);
+  const night = state.nights.find((item) => item.date === selectedDate);
+  const metrics = state.metrics[selectedDate];
+  const water = hydrationFor(state, selectedDate);
+  const healthScore = readiness(state, selectedDate);
+  const answered = state.answered[selectedDate] ?? [];
+  const checkIns = CHECK_IN_SLOTS.filter((slot) => answered.includes(slotSeenId(slot.key))).length;
+  const coverage = dayCoverage(events, water > 0);
 
-  const totals = React.useMemo(() => totalsOf(events, state), [events, state]);
-  const days = React.useMemo(() => groupByDay(events, (e) => e.date), [events]);
+  const isToday = selectedDate === today;
+  const now = new Date();
+  const points = checkPoints(state, now, selectedDate);
+  // Normally the seven days up to today; slid back only far enough to keep a
+  // day reached by swiping inside the strip.
+  const weekEnd = selectedDate >= shiftDate(today, -6) ? today : shiftDate(selectedDate, 3);
+  const week = weekCheckIns(state, now, weekEnd);
+  // A day that is over has no "waiting": nothing on it is still going to be
+  // asked, whatever it left unanswered.
+  const waiting = isToday ? pendingPrompts(state).length : 0;
+
+  /**
+   * Horizontal gestures change days, while vertical motion remains normal
+   * scroll.
+   *
+   * Claimed on capture, not on bubble. The page is now mostly buttons — the
+   * week's columns, the entry chips, the water tap — and a child that has
+   * already taken the responder on touch-down never hands it back, so a swipe
+   * that happens to start on one of them would do nothing at all. The
+   * thresholds keep taps and vertical scrolling out of it: nothing is claimed
+   * until the finger has travelled sideways and mostly sideways.
+   */
+  const swipe = React.useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, gesture) =>
+      Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
+    onMoveShouldSetPanResponder: (_, gesture) =>
+      Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
+    onPanResponderRelease: (_, gesture) => {
+      if (Math.abs(gesture.dx) < 72) return;
+      setSelectedDate((current) => {
+        if (gesture.dx > 0) return shiftDate(current, -1);
+        const next = shiftDate(current, 1);
+        return next > dayKey() ? current : next;
+      });
+    },
+  }), []);
+
+  /**
+   * Which day to file under, or nothing at all.
+   *
+   * Passing today's date explicitly is not the same as passing nothing: the
+   * store treats a named day as a back-fill and stamps it midday, because
+   * "some time that day" is the only honest answer for a day already gone.
+   * An entry typed today happened at a minute the clock knows, and stamping
+   * it noon would put breakfast and bedtime on the same mark.
+   */
+  const filedOn = isToday ? undefined : selectedDate;
+
+  const saveQuickEntry = () => {
+    const text = draft.trim();
+    if (quickKind === 'sleep') {
+      const total = Number(text);
+      if (!Number.isFinite(total) || total <= 0) return;
+      actions.logSleep(total, 0, filedOn);
+    } else if (!text) return;
+    else if (quickKind === 'emotion') actions.addEmotions([text.toUpperCase()], filedOn);
+    else if (quickKind === 'meal') actions.addMeal(text, undefined, filedOn);
+    else if (quickKind === 'task') actions.addTask(text, filedOn);
+    else if (quickKind === 'idea') actions.addIdea(text, filedOn);
+    else actions.addMeeting(text, filedOn);
+    setDraft('');
+  };
+
+  const canSave = quickKind === 'sleep' ? Number(draft) > 0 : !!draft.trim();
 
   return (
     <View style={styles.root}>
       <ScreenHeader title="Timeline" onBack={onBack} />
-
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Range */}
-        <View style={styles.segmented}>
-          {RANGES.map((r) => {
-            const on = r.value === range;
-            return (
-              <Pressable
-                key={r.label}
-                onPress={() => setRange(r.value)}
-                style={[styles.segment, on && styles.segmentOn]}
-              >
-                <Text style={[styles.segmentText, on && styles.segmentTextOn]}>{r.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Totals */}
-        <Card style={styles.totalsCard}>
-          <View style={styles.totalsHead}>
+      <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <View {...swipe.panHandlers}>
+          <View style={styles.dateHead}>
             <View>
-              <Text style={styles.totalsValue}>{totals.events}</Text>
-              <Text style={styles.totalsCaption}>
-                entries across {totals.days} {totals.days === 1 ? 'day' : 'days'}
-              </Text>
+              <Text style={type.h2}>{selectedDate === today ? 'Today' : shortDate(selectedDate)}</Text>
+              <Text style={styles.dateSub}>{selectedDate === today ? 'Your live day' : 'Recorded day'} · swipe to change day</Text>
             </View>
-            {totals.sleepNights > 0 && (
-              <View style={styles.alignEnd}>
-                <Text style={styles.totalsSub}>
-                  {(totals.sleepHours / totals.sleepNights).toFixed(1)}h
-                </Text>
-                <Text style={styles.totalsCaption}>mean sleep</Text>
-              </View>
-            )}
+            <Pressable onPress={() => setSelectedDate(today)} accessibilityRole="button" style={styles.todayButton}><Text style={styles.todayButtonText}>Today</Text></Pressable>
           </View>
 
-          <Rule style={styles.totalsRule} />
+          {/* The week is the day picker. Every column says how much of that day
+              got recorded, so choosing one is choosing a day you can already
+              see the shape of. */}
+          <WeekStrip days={week} selected={selectedDate} onSelect={setSelectedDate} />
 
-          <View style={styles.breakdown}>
-            {KIND_ORDER.map((kind) => (
-              <View key={kind} style={styles.breakdownItem}>
-                <View style={styles.breakdownHead}>
-                  <View
-                    style={[
-                      styles.dot,
-                      {
-                        backgroundColor:
-                          KIND_DOMAIN[kind] === 'personal' ? color.personal : color.professional,
-                      },
-                    ]}
-                  />
-                  <Text style={styles.breakdownLabel}>{kind}</Text>
-                </View>
-                <Text style={styles.breakdownValue}>{totals.byKind[kind]}</Text>
-              </View>
-            ))}
+          {/* The day's check-ins, for whichever day is selected. Sleep is
+              washed across it, so the empty end of the rail is accounted for. */}
+          <CheckInTimeline
+            points={points}
+            nowAt={isToday ? now.getHours() * 60 + now.getMinutes() : 24 * 60}
+            waiting={waiting}
+            night={night}
+            title={isToday ? "Today's check-ins" : `Check-ins · ${shortDate(selectedDate)}`}
+            onOpen={onCheckIn ?? (() => {})}
+          />
+
+          <View style={styles.topGrid}>
+            <Card style={styles.scoreCard}>
+              <Text style={type.eyebrow}>Day score</Text>
+              <View style={styles.scoreLine}><Text style={styles.scoreValue}>{coverage.score}</Text><Text style={styles.scoreDenom}>/100</Text></View>
+              <Text style={styles.scoreCaption}>{coverage.complete} of 5 daily inputs logged</Text>
+            </Card>
+            <Card style={styles.scoreCard}>
+              <Text style={type.eyebrow}>Readiness</Text>
+              <View style={styles.scoreLine}><Text style={[styles.scoreValue, !healthScore && styles.scoreOff]}>{healthScore?.score ?? '—'}</Text><Text style={styles.scoreDenom}>/100</Text></View>
+              <Text style={styles.scoreCaption} numberOfLines={2}>{healthScore ? healthScore.summary : 'Needs health history'}</Text>
+            </Card>
           </View>
-        </Card>
 
-        {/* Feed */}
-        {days.length === 0 ? (
-          <Card style={styles.pad}>
-            <EmptyState>Nothing recorded in this range.</EmptyState>
+          <Card style={styles.metricsCard}>
+            <View style={styles.sectionHead}><Text style={type.eyebrow}>Daily overview</Text><Text style={styles.sectionCount}>{events.length} entries · {checkIns}/5 check-ins</Text></View>
+            <View style={styles.metrics}>
+              <Metric label="Sleep" value={night ? hoursLabel(night.total) : '—'} accent={color.sleep} />
+              <Metric label="Steps" value={metrics?.steps?.toLocaleString() ?? '—'} accent={color.primary} />
+              <Metric label="Heart" value={metrics?.restingHr ? `${Math.round(metrics.restingHr)} bpm` : '—'} accent={color.heart} />
+              <View style={styles.metric}>
+                <Text style={styles.metricLabel}>Water</Text><Text style={[styles.metricValue, { color: color.water }]}>{(water / 1000).toFixed(1)} L</Text>
+                <Pressable onPress={() => actions.addWater(GLASS_ML, filedOn)} accessibilityRole="button" accessibilityLabel={`Add ${GLASS_ML} millilitres of water to this day`} style={styles.waterAdd}><Text style={styles.waterAddText}>+ {GLASS_ML}ml</Text></Pressable>
+              </View>
+            </View>
           </Card>
-        ) : (
-          days.map((day) => (
-            <View key={day.key} style={styles.dayBlock}>
-              <DayHeading label={day.label} count={day.items.length} />
-              {day.items.map((event, i) => (
-                <EventRow key={event.id} event={event} last={i === day.items.length - 1} />
-              ))}
+
+          <Card style={styles.railCard}>
+            <View style={styles.sectionHead}>
+              <View><Text style={type.eyebrow}>Daily timeline</Text><Text style={styles.railHint}>Hold to zoom into exact timing</Text></View>
+              {night && <Text style={styles.sleepSummary}>{night.bed} → {night.wake}</Text>}
             </View>
-          ))
-        )}
+            <Pressable onLongPress={() => setZoomed(true)} onPressOut={() => setZoomed(false)} delayLongPress={250} accessibilityRole="adjustable" accessibilityLabel="Daily timeline. Press and hold to show exact times.">
+              <DayRail events={events} night={night} answered={answered} zoomed={zoomed} />
+            </Pressable>
+            <View style={styles.railLegend}>
+              <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: color.sleep }]} /><Text style={styles.legendText}>Sleep</Text></View>
+              <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: color.good }]} /><Text style={styles.legendText}>Check-in</Text></View>
+              <Text style={styles.legendText}>{zoomed ? 'Exact hour marks' : '24-hour overview'}</Text>
+            </View>
+          </Card>
+
+          <Card style={styles.captureCard}>
+            <Text style={type.eyebrow}>Manual entry · {selectedDate === today ? 'today' : shortDate(selectedDate)}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+              {QUICK_TYPES.map((item) => <Pressable key={item.key} onPress={() => setQuickKind(item.key)} accessibilityRole="button" accessibilityState={{ selected: item.key === quickKind }} accessibilityLabel={`Record a ${item.label.toLowerCase()}`} style={[styles.chip, item.key === quickKind && styles.chipOn]}><Text style={[styles.chipText, item.key === quickKind && styles.chipTextOn]}>{item.label}</Text></Pressable>)}
+            </ScrollView>
+            <View style={styles.entryRow}>
+              <TextInput value={draft} onChangeText={setDraft} placeholder={quickKind === 'sleep' ? 'Hours slept, e.g. 7.5' : entryPlaceholder(quickKind)} placeholderTextColor={color.inkFaint} keyboardType={quickKind === 'sleep' ? 'decimal-pad' : 'default'} style={styles.entryInput} />
+              <Pressable onPress={saveQuickEntry} disabled={!canSave} accessibilityRole="button" accessibilityLabel="Add this entry" style={[styles.saveButton, !canSave && styles.saveButtonOff]}><Text style={styles.saveButtonText}>Add</Text></Pressable>
+            </View>
+          </Card>
+
+          <View style={styles.feedHead}><Text style={type.eyebrow}>Entries</Text><Text style={styles.sectionCount}>{events.length}</Text></View>
+          {events.length === 0 ? <Card style={styles.emptyCard}><EmptyState>Nothing recorded for this day yet.</EmptyState></Card> : <Card style={styles.feedCard}>{events.map((event, index) => <EventRow key={event.id} event={event} last={index === events.length - 1} />)}</Card>}
+        </View>
       </ScrollView>
     </View>
   );
 }
 
-function EventRow({ event, last }: { event: TimelineEvent; last: boolean }) {
-  const accent = event.domain === 'personal' ? color.personal : color.professional;
-
-  return (
-    <View style={styles.event}>
-      <Text style={styles.eventTime}>{event.time || '—'}</Text>
-
-      {/* Spine: continuous 1px rule with a square node per event */}
-      <View style={styles.spine}>
-        <View style={[styles.spineLine, last && styles.spineLineLast]} />
-        <View style={[styles.node, { borderColor: accent, backgroundColor: accent }]} />
-      </View>
-
-      <View style={styles.eventBody}>
-        <Text style={styles.eventKind}>{event.kind}</Text>
-        <Text style={[type.body, styles.eventTitle, event.closed && styles.closed]}>
-          {event.title}
-        </Text>
-        {event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}
-      </View>
-    </View>
-  );
+function DayRail({ events, night, answered, zoomed }: { events: TimelineEvent[]; night?: Night; answered: string[]; zoomed: boolean }) {
+  const height = zoomed ? 500 : 190;
+  const ticks = zoomed ? Array.from({ length: 25 }, (_, i) => i * 60) : [0, 360, 720, 1080, 1440];
+  const place = (minute: number) => Math.max(0, Math.min(height, (minute / 1440) * height));
+  // Ordered by where each one lands on the rail, not by the feed's order: an
+  // entry with no clock time is drawn at midday but sorts first by time, and
+  // `stack` can only push rows apart if they arrive top to bottom.
+  const marks = events
+    .filter((event) => event.kind !== 'Sleep')
+    .map((event) => ({ event, minute: event.time ? minutesOfDay(event.time) : 12 * 60 }))
+    .sort((a, b) => a.minute - b.minute);
+  return <View style={[styles.rail, { height }]}>
+    <View style={styles.railLine} />
+    {ticks.map((minute) => <View key={minute} style={[styles.hourTick, { top: place(minute) }]}><Text style={[styles.hourLabel, !zoomed && minute % 360 !== 0 && styles.hidden]}>{fromMinutes(minute)}</Text><View style={styles.hourRule} /></View>)}
+    {night && <><View style={[styles.sleepBand, { top: 0, height: place(minutesOfDay(night.wake)) }]} /><View style={[styles.sleepBand, { top: place(minutesOfDay(night.bed)), bottom: 0 }]} />{zoomed && <Text style={styles.sleepLabel}>Asleep · {night.bed} → {night.wake}</Text>}</>}
+    {CHECK_IN_SLOTS.map((slot) => <View key={slot.key} style={[styles.checkMark, { top: place(slot.at), backgroundColor: answered.includes(slotSeenId(slot.key)) ? color.good : color.line }]} />)}
+    {stack(marks.map((mark) => place(mark.minute))).map((top, i) => {
+      const { event } = marks[i];
+      const accent = KIND_DOMAIN[event.kind] === 'personal' ? color.primary : color.secondary;
+      return <View key={event.id} style={[styles.railEvent, { top }]}><View style={[styles.railEventDot, { backgroundColor: accent }]} /><Text numberOfLines={1} style={styles.railEventText}>{zoomed ? `${event.time || '12:00'} · ${event.title}` : event.kind}</Text></View>;
+    })}
+  </View>;
 }
 
+/**
+ * Nudges rows apart so two entries at the same minute are both readable.
+ *
+ * Back-filled entries all take midday and a busy hour stacks anyway, which
+ * drew every one of them on top of the last — one legible label and a pile of
+ * overprinted text behind it. Each row keeps its own line at the cost of a few
+ * pixels of accuracy, which is the trade the dot on the left already makes.
+ */
+function stack(tops: number[], gap = 15): number[] {
+  let floor = -Infinity;
+  return tops.map((top) => {
+    const at = Math.max(top, floor + gap);
+    floor = at;
+    return at;
+  });
+}
+
+function EventRow({ event, last }: { event: TimelineEvent; last: boolean }) {
+  const accent = event.domain === 'personal' ? color.primary : color.secondary;
+  return <View style={styles.event}><Text style={styles.eventTime}>{event.time || '—'}</Text><View style={styles.spine}>{!last && <View style={styles.spineLine} />}<View style={[styles.node, { backgroundColor: accent }]} /></View><View style={styles.eventBody}><Text style={styles.eventKind}>{event.kind}</Text><Text style={[type.body, event.closed && styles.closed]}>{event.title}</Text>{event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}</View></View>;
+}
+
+function Metric({ label, value, accent }: { label: string; value: string; accent: string }) {
+  return <View style={styles.metric}><Text style={styles.metricLabel}>{label}</Text><Text style={[styles.metricValue, { color: accent }]}>{value}</Text></View>;
+}
+
+function dayCoverage(events: TimelineEvent[], hasWater: boolean) {
+  const kinds = new Set(events.map((event) => event.kind));
+  const values = [kinds.has('Sleep'), kinds.has('Emotion'), kinds.has('Meal'), hasWater, kinds.has('Task') || kinds.has('Idea') || kinds.has('Meeting')];
+  const complete = values.filter(Boolean).length;
+  return { complete, score: Math.round((complete / values.length) * 100) };
+}
+
+function shiftDate(date: string, days: number): string { const at = new Date(`${date}T12:00:00`); at.setDate(at.getDate() + days); return dayKey(at); }
+function entryPlaceholder(kind: QuickKind) { return ({ emotion: 'How are you feeling?', meal: 'What did you eat?', task: 'What needs doing?', idea: 'Capture an idea', meeting: 'Meeting title, optional time' } as Record<Exclude<QuickKind, 'sleep'>, string>)[kind as Exclude<QuickKind, 'sleep'>]; }
+
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
-  scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 20 },
-  pad: { padding: 16 },
-
-  segmented: { flexDirection: 'row', gap: 8, marginBottom: 20 },
-  segment: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
-    borderRadius: radius.sm,
-  },
-  segmentOn: { backgroundColor: color.primary, borderColor: color.primary },
-  segmentText: { ...type.label, color: color.textMuted },
-  segmentTextOn: { color: color.textLight },
-
-  totalsCard: { padding: 20, marginBottom: 32 },
-  totalsHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  alignEnd: { alignItems: 'flex-end' },
-  totalsValue: { ...type.data, fontSize: 40, lineHeight: 44 },
-  totalsSub: { ...type.data, fontSize: 20 },
-  totalsCaption: { ...type.dataXs, color: color.textMuted, marginTop: 4 },
-  totalsRule: { marginVertical: 18 },
-
-  breakdown: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14 },
-  breakdownItem: { width: '33.33%' },
-  breakdownHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  dot: { width: 6, height: 6 },
-  breakdownLabel: { ...type.label, color: color.textMuted },
-  breakdownValue: { ...type.dataSm, marginTop: 4 },
-
-  dayBlock: { marginBottom: 28 },
-  event: { flexDirection: 'row' },
-  eventTime: {
-    ...type.dataXs,
-    color: color.textMuted,
-    width: 52,
-    paddingTop: 12,
-  },
-  spine: { width: 18, alignItems: 'center' },
-  spineLine: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: hairline.borderWidth,
-    backgroundColor: color.muted,
-  },
-  // The rule stops at the final node so a day reads as closed.
-  spineLineLast: { bottom: undefined, height: 18 },
-  node: {
-    width: 7,
-    height: 7,
-    marginTop: 14,
-    borderWidth: 1,
-  },
-  eventBody: { flex: 1, paddingLeft: 12, paddingVertical: 10, paddingBottom: 14 },
-  eventKind: { ...type.label, color: color.textMuted },
-  eventTitle: { marginTop: 3 },
-  eventDetail: { ...type.dataXs, color: color.textMuted, marginTop: 4 },
-  closed: { color: color.textMuted, textDecorationLine: 'line-through' },
+  root: { flex: 1, backgroundColor: color.surface }, scroll: { flex: 1 }, content: { padding: 16, gap: 14 },
+  dateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, dateSub: { ...type.small, marginTop: 2 }, todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 12, paddingVertical: 7 }, todayButtonText: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
+  topGrid: { flexDirection: 'row', gap: 10 }, scoreCard: { flex: 1, padding: 14, minHeight: 128 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 8 }, scoreValue: { ...type.metric, color: color.primary }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 4 },
+  metricsCard: { padding: 14, gap: 12 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 12, gap: 3 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 11, color: color.water },
+  railCard: { padding: 14, gap: 10 }, railHint: { ...type.small, fontSize: 11, marginTop: 2 }, sleepSummary: { ...type.small, fontFamily: 'InterSemiBold', color: color.sleep }, rail: { marginLeft: 44, position: 'relative', marginTop: 2 }, railLine: { position: 'absolute', top: 0, bottom: 0, left: 12, width: 2, backgroundColor: color.line }, hourTick: { position: 'absolute', left: -44, right: 0, flexDirection: 'row', alignItems: 'center', marginTop: -7 }, hourLabel: { ...type.small, width: 36, fontSize: 10, color: color.inkFaint }, hourRule: { flex: 1, height: hairline.borderWidth, backgroundColor: color.line }, hidden: { opacity: 0 }, sleepBand: { position: 'absolute', left: 5, width: 14, backgroundColor: color.sleep, opacity: 0.22, borderRadius: radius.full }, sleepLabel: { position: 'absolute', left: 26, top: 4, ...type.small, color: color.sleep, fontFamily: 'InterSemiBold', fontSize: 11 }, checkMark: { position: 'absolute', left: 8, width: 10, height: 10, borderRadius: radius.full, marginTop: -5, borderWidth: 2, borderColor: color.card }, railEvent: { position: 'absolute', left: 27, right: 0, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -8 }, railEventDot: { width: 8, height: 8, borderRadius: radius.full }, railEventText: { ...type.small, fontFamily: 'InterMedium', fontSize: 11, flex: 1 }, railLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }, legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, legendDot: { width: 8, height: 8, borderRadius: radius.full }, legendText: { ...type.small, fontSize: 11 },
+  captureCard: { padding: 14, gap: 12 }, chips: { gap: 8 }, chip: { borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12 }, chipTextOn: { color: color.onAccent }, entryRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.md, overflow: 'hidden' }, entryInput: { ...type.body, flex: 1, paddingHorizontal: 12, paddingVertical: 10, minWidth: 0 }, saveButton: { backgroundColor: color.primary, justifyContent: 'center', paddingHorizontal: 16 }, saveButtonOff: { backgroundColor: color.inkFaint }, saveButtonText: { ...type.button, color: color.onAccent },
+  feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }, emptyCard: { padding: 16 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 14 }, eventTime: { ...type.small, width: 48, paddingTop: 14, fontSize: 12 }, spine: { width: 16, alignItems: 'center' }, spineLine: { position: 'absolute', top: 18, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 16 }, eventBody: { flex: 1, paddingVertical: 11, paddingLeft: 10, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 3, fontSize: 12 }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
 });
