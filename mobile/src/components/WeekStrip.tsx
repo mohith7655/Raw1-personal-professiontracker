@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { shortDate } from '../lib/date';
 import type { DayCheckIns } from '../lib/prompts';
 import { color, hairline, radius, type } from '../theme';
@@ -27,19 +28,61 @@ export function WeekStrip({
   days,
   selected,
   onSelect,
+  onStep,
+  canGoForward = true,
 }: {
   days: DayCheckIns[];
   /** The day the rest of the screen is showing, outlined here. */
   selected?: string;
   /** Omitted where the strip is only a summary — then nothing is tappable. */
   onSelect?: (date: string) => void;
+  /**
+   * Moves the whole window a week. Given this, the header becomes the week's
+   * own control: stepping a day at a time to reach last Tuesday is eight
+   * gestures, and the strip is the one thing on the page that already knows
+   * what a week is.
+   */
+  onStep?: (weeks: number) => void;
+  /** False on the current week, where there is no next one to show. */
+  canGoForward?: boolean;
 }) {
   const total = days.reduce((sum, d) => sum + d.done, 0);
+  // "Last seven days" is only true of the window ending today; any other week
+  // says which one it is.
+  const title = days[days.length - 1]?.isToday
+    ? 'Last seven days'
+    : `${shortDate(days[0].date)} – ${shortDate(days[days.length - 1].date)}`;
 
   return (
     <Card style={styles.card}>
       <View style={styles.head}>
-        <Text style={type.eyebrow}>Last seven days</Text>
+        {onStep && (
+          <Pressable
+            onPress={() => onStep(-1)}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel="Previous week"
+          >
+            <Chevron direction="left" />
+          </Pressable>
+        )}
+
+        <Text style={[type.eyebrow, styles.title]} numberOfLines={1}>
+          {title}
+        </Text>
+
+        {onStep && (
+          <Pressable
+            onPress={() => canGoForward && onStep(1)}
+            disabled={!canGoForward}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel="Next week"
+          >
+            <Chevron direction="right" faded={!canGoForward} />
+          </Pressable>
+        )}
+
         <Text style={styles.total}>
           {total} {total === 1 ? 'check-in' : 'check-ins'}
         </Text>
@@ -86,10 +129,26 @@ export function WeekStrip({
   );
 }
 
+function Chevron({ direction, faded }: { direction: 'left' | 'right'; faded?: boolean }) {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24">
+      <Path
+        d={direction === 'left' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}
+        stroke={faded ? color.line : color.inkSoft}
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    </Svg>
+  );
+}
+
 const styles = StyleSheet.create({
   card: { padding: 16, paddingBottom: 12, gap: 10 },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  total: { ...type.small, fontSize: 12 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  title: { flexShrink: 1 },
+  total: { ...type.small, fontSize: 12, marginLeft: 'auto' },
 
   row: { flexDirection: 'row', justifyContent: 'space-between' },
   day: {

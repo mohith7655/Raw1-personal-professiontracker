@@ -1,7 +1,8 @@
 import React from 'react';
-import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CheckInTimeline } from '../components/CheckInTimeline';
+import { CalendarIcon, MonthPicker } from '../components/MonthPicker';
 import { Card, EmptyState } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { WeekStrip } from '../components/WeekStrip';
@@ -20,6 +21,14 @@ const QUICK_TYPES: { key: QuickKind; label: string }[] = [
   { key: 'meal', label: 'Meal' }, { key: 'task', label: 'Task' },
   { key: 'idea', label: 'Idea' }, { key: 'meeting', label: 'Meeting' },
 ];
+
+/**
+ * Nothing on this page is text to be selected, and a selection drag is the one
+ * gesture that competes with swiping the day: the browser hands the responder
+ * away mid-swipe and the day never changes. Typed loosely because `userSelect`
+ * is a web style this React Native version does not declare.
+ */
+const NO_SELECT = { userSelect: 'none' } as unknown as ViewStyle;
 
 const CHECK_IN_SLOTS: { key: Slot; label: string; at: number }[] = [
   { key: 'morning', label: 'Morning', at: 8 * 60 + 30 },
@@ -48,6 +57,7 @@ export function TimelineScreen({
   const state = useStore();
   const [selectedDate, setSelectedDate] = React.useState(dayKey());
   const [zoomed, setZoomed] = React.useState(false);
+  const [monthOpen, setMonthOpen] = React.useState(false);
   const [quickKind, setQuickKind] = React.useState<QuickKind>('emotion');
   const [draft, setDraft] = React.useState('');
 
@@ -73,6 +83,26 @@ export function TimelineScreen({
   const waiting = isToday ? pendingPrompts(state).length : 0;
 
   /**
+   * How far a swipe travels, decided by where it started.
+   *
+   * A day everywhere on the page, a week on the strip itself. Stepping one day
+   * at a time to reach last Tuesday is eight gestures, and the strip is the
+   * one element on the page that already stands for a week — dragging the
+   * thing that shows seven days should move seven days.
+   */
+  const stripRef = React.useRef<View>(null);
+  const onStrip = React.useRef(false);
+
+  const step = React.useCallback((size: number, direction: -1 | 1) => {
+    setSelectedDate((current) => {
+      const next = shiftDate(current, size * direction);
+      // Forward past today lands on today rather than doing nothing: a week
+      // forward from four days ago is not a reason to stay put.
+      return next > dayKey() ? dayKey() : next;
+    });
+  }, []);
+
+  /**
    * Horizontal gestures change days, while vertical motion remains normal
    * scroll.
    *
@@ -83,20 +113,32 @@ export function TimelineScreen({
    * thresholds keep taps and vertical scrolling out of it: nothing is claimed
    * until the finger has travelled sideways and mostly sideways.
    */
-  const swipe = React.useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (_, gesture) =>
-      Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
-    onMoveShouldSetPanResponder: (_, gesture) =>
-      Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
-    onPanResponderRelease: (_, gesture) => {
-      if (Math.abs(gesture.dx) < 72) return;
-      setSelectedDate((current) => {
-        if (gesture.dx > 0) return shiftDate(current, -1);
-        const next = shiftDate(current, 1);
-        return next > dayKey() ? current : next;
-      });
-    },
-  }), []);
+  const swipe = React.useMemo(() => {
+    const sideways = (gesture: { dx: number; dy: number }) =>
+      Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35;
+
+    return PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_, gesture) => sideways(gesture),
+      onMoveShouldSetPanResponder: (_, gesture) => sideways(gesture),
+      // Measured when the gesture starts rather than when it ends: the strip
+      // moves under the finger as soon as the days change.
+      onPanResponderGrant: (_, gesture) => {
+        onStrip.current = false;
+        stripRef.current?.measureInWindow((_x, y, _w, h) => {
+          onStrip.current = gesture.y0 >= y && gesture.y0 <= y + h;
+        });
+      },
+      // Once the swipe is claimed it is the gesture, until the finger lifts.
+      // Without this the day only changed on part of the page: a drag begun
+      // over a card full of text hands the responder away the moment the
+      // browser decides it might be selecting the text.
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (_, gesture) => {
+        if (Math.abs(gesture.dx) < 72) return;
+        step(onStrip.current ? 7 : 1, gesture.dx > 0 ? -1 : 1);
+      },
+    });
+  }, [step]);
 
   /**
    * Which day to file under, or nothing at all.
@@ -130,19 +172,31 @@ export function TimelineScreen({
     <View style={styles.root}>
       <ScreenHeader title="Timeline" onBack={onBack} />
       <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <View {...swipe.panHandlers}>
+        <View {...swipe.panHandlers} style={NO_SELECT}>
           <View style={styles.dateHead}>
-            <View>
+            <View style={styles.dateHeadText}>
               <Text style={type.h2}>{selectedDate === today ? 'Today' : shortDate(selectedDate)}</Text>
-              <Text style={styles.dateSub}>{selectedDate === today ? 'Your live day' : 'Recorded day'} · swipe to change day</Text>
+              <Text style={styles.dateSub}>{selectedDate === today ? 'Your live day' : 'Recorded day'} · swipe to change</Text>
             </View>
-            <Pressable onPress={() => setSelectedDate(today)} accessibilityRole="button" style={styles.todayButton}><Text style={styles.todayButtonText}>Today</Text></Pressable>
+            <View style={styles.headActions}>
+              {/* The month, for a day too far back to be worth swiping to. */}
+              <Pressable onPress={() => setMonthOpen(true)} accessibilityRole="button" accessibilityLabel="Open the calendar" hitSlop={10} style={styles.iconButton}><CalendarIcon /></Pressable>
+              <Pressable onPress={() => setSelectedDate(today)} accessibilityRole="button" style={styles.todayButton}><Text style={styles.todayButtonText}>Today</Text></Pressable>
+            </View>
           </View>
 
           {/* The week is the day picker. Every column says how much of that day
               got recorded, so choosing one is choosing a day you can already
               see the shape of. */}
-          <WeekStrip days={week} selected={selectedDate} onSelect={setSelectedDate} />
+          <View ref={stripRef} collapsable={false}>
+            <WeekStrip
+              days={week}
+              selected={selectedDate}
+              onSelect={setSelectedDate}
+              onStep={(weeks) => step(7, weeks > 0 ? 1 : -1)}
+              canGoForward={!isToday}
+            />
+          </View>
 
           {/* The day's check-ins, for whichever day is selected. Sleep is
               washed across it, so the empty end of the rail is accounted for. */}
@@ -211,6 +265,17 @@ export function TimelineScreen({
           {events.length === 0 ? <Card style={styles.emptyCard}><EmptyState>Nothing recorded for this day yet.</EmptyState></Card> : <Card style={styles.feedCard}>{events.map((event, index) => <EventRow key={event.id} event={event} last={index === events.length - 1} />)}</Card>}
         </View>
       </ScrollView>
+
+      {monthOpen && (
+        <MonthPicker
+          selected={selectedDate}
+          onSelect={(date) => {
+            setSelectedDate(date);
+            setMonthOpen(false);
+          }}
+          onClose={() => setMonthOpen(false)}
+        />
+      )}
     </View>
   );
 }
@@ -277,7 +342,7 @@ function entryPlaceholder(kind: QuickKind) { return ({ emotion: 'How are you fee
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface }, scroll: { flex: 1 }, content: { padding: 16, gap: 14 },
-  dateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, dateSub: { ...type.small, marginTop: 2 }, todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 12, paddingVertical: 7 }, todayButtonText: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
+  dateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }, dateHeadText: { flexShrink: 1 }, dateSub: { ...type.small, marginTop: 2 }, headActions: { flexDirection: 'row', alignItems: 'center', gap: 10 }, iconButton: { padding: 4 }, todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 12, paddingVertical: 7 }, todayButtonText: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
   topGrid: { flexDirection: 'row', gap: 10 }, scoreCard: { flex: 1, padding: 14, minHeight: 128 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 8 }, scoreValue: { ...type.metric, color: color.primary }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 4 },
   metricsCard: { padding: 14, gap: 12 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 12, gap: 3 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 11, color: color.water },
   railCard: { padding: 14, gap: 10 }, railHint: { ...type.small, fontSize: 11, marginTop: 2 }, sleepSummary: { ...type.small, fontFamily: 'InterSemiBold', color: color.sleep }, rail: { marginLeft: 44, position: 'relative', marginTop: 2 }, railLine: { position: 'absolute', top: 0, bottom: 0, left: 12, width: 2, backgroundColor: color.line }, hourTick: { position: 'absolute', left: -44, right: 0, flexDirection: 'row', alignItems: 'center', marginTop: -7 }, hourLabel: { ...type.small, width: 36, fontSize: 10, color: color.inkFaint }, hourRule: { flex: 1, height: hairline.borderWidth, backgroundColor: color.line }, hidden: { opacity: 0 }, sleepBand: { position: 'absolute', left: 5, width: 14, backgroundColor: color.sleep, opacity: 0.22, borderRadius: radius.full }, sleepLabel: { position: 'absolute', left: 26, top: 4, ...type.small, color: color.sleep, fontFamily: 'InterSemiBold', fontSize: 11 }, checkMark: { position: 'absolute', left: 8, width: 10, height: 10, borderRadius: radius.full, marginTop: -5, borderWidth: 2, borderColor: color.card }, railEvent: { position: 'absolute', left: 27, right: 0, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -8 }, railEventDot: { width: 8, height: 8, borderRadius: radius.full }, railEventText: { ...type.small, fontFamily: 'InterMedium', fontSize: 11, flex: 1 }, railLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }, legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, legendDot: { width: 8, height: 8, borderRadius: radius.full }, legendText: { ...type.small, fontSize: 11 },

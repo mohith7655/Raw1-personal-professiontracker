@@ -113,7 +113,8 @@ export const DISMISSED_ID = 'check-in:dismissed';
 /** Prompt id for one of the user's own timed questions. */
 export const askId = (id: string) => `ask:${id}`;
 
-const SLOTS: Slot[] = ['morning', 'midday', 'afternoon', 'evening', 'night'];
+/** The five the app keeps, in clock order. Exported for anything counting them. */
+export const SLOTS: Slot[] = ['morning', 'midday', 'afternoon', 'evening', 'night'];
 
 /**
  * Every marker that keeps the check-in down today — what turning it back on
