@@ -38,6 +38,7 @@ import {
   shouldAutoOpen,
   slotOf,
   slotSeenId,
+  triggerPrompts,
 } from './src/lib/prompts';
 import { payloadOf, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
 import { AccountScreen } from './src/screens/AccountScreen';
@@ -53,6 +54,7 @@ import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { QuestionsScreen } from './src/screens/QuestionsScreen';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
+import { TriggersScreen } from './src/screens/TriggersScreen';
 import { syncSleep } from './src/sleepSync';
 import { applyPulled, actions, getState, hydrate, isEmptyJournal, subscribeStore, unloadStore } from './src/store';
 import { cancelPush, pullState, resetSync, schedulePush } from './src/cloud';
@@ -69,7 +71,8 @@ type Screen =
   | 'day'
   | 'metric'
   | 'timeline'
-  | 'questions';
+  | 'questions'
+  | 'triggers';
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -254,14 +257,21 @@ export default function App() {
    * close would re-arm that effect's timer, reopening the check-in that had
    * just been dismissed, on a loop.
    */
-  const openCheckIn = React.useCallback((force = false) => {
+  const openCheckIn = React.useCallback((force = false, triggerId?: string) => {
     setCheckIn((current) => {
       // Already asking. Handing the sheet a fresh queue mid-check-in would move
       // the question out from under the answer being typed.
       if (current) return current;
       const state = getState();
       if (!force && !shouldAutoOpen(state)) return null;
-      const queue = pendingPrompts(state);
+      // A trigger's own questions lead, and are asked whatever the clock says:
+      // the reason they are being asked is that the trigger went off, not that
+      // some hour arrived. Everything else due follows, minus any duplicate.
+      const raised = triggerId ? triggerPrompts(state, triggerId) : [];
+      const queue = [
+        ...raised,
+        ...pendingPrompts(state).filter((p) => !raised.some((r) => r.id === p.id)),
+      ];
       return queue.length ? queue : null;
     });
   }, []);
@@ -449,7 +459,7 @@ export default function App() {
       setIntent(null);
       setSpeaking(false);
       go('dashboard');
-      openCheckIn(true);
+      openCheckIn(true, payload.kind === 'trigger' ? payload.triggerId : undefined);
     });
     return () => sub.remove();
   }, [go, hydrated, openCheckIn]);
@@ -597,6 +607,7 @@ export default function App() {
               <TimelineScreen onBack={() => go('dashboard')} onCheckIn={() => openCheckIn(true)} />
             )}
             {screen === 'questions' && <QuestionsScreen onBack={() => go('dashboard')} />}
+            {screen === 'triggers' && <TriggersScreen onBack={() => go('dashboard')} />}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />
             )}

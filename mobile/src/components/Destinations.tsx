@@ -4,13 +4,18 @@ import Svg, { Path } from 'react-native-svg';
 import { color, hairline, type } from '../theme';
 
 /** Everywhere the four tabs do not go. */
-export type Destination = 'timeline' | 'questions' | 'calendar' | 'sleep' | 'account';
+export type Destination = 'timeline' | 'questions' | 'triggers' | 'calendar' | 'sleep' | 'account';
 
 export const DESTINATIONS: { key: Destination; label: string; hint: string }[] = [
   {
     key: 'questions',
     label: 'Asking & reminders',
     hint: 'Every question, every nudge, and when each one happens',
+  },
+  {
+    key: 'triggers',
+    label: 'Triggers',
+    hint: 'Questions raised by a moment you named — a time, or a place',
   },
   { key: 'timeline', label: 'Timeline', hint: 'Both horizons in one chronology' },
   { key: 'calendar', label: 'Month grid', hint: 'A figure and a fill bar per day' },

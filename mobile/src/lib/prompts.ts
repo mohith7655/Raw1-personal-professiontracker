@@ -1,5 +1,5 @@
 import { answeredOn, answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
-import { PERSONAL_TYPES, type Domain, type EntryType, type MealKind, type State } from '../types';
+import { PERSONAL_TYPES, type Ask, type Domain, type EntryType, type MealKind, type State } from '../types';
 import { askTimes } from './asks';
 import { describe } from './triggers';
 import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
@@ -464,6 +464,45 @@ export function checkPoints(state: State, now: Date = new Date(), on?: string): 
     });
 
   return [...slots, ...triggers, ...asks].sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The questions one trigger raises, whatever the clock says.
+ *
+ * `pendingPrompts` is a function of the time of day, which is right for
+ * everything the app schedules for itself and wrong for a fence. Arriving at
+ * the gym at nine in the morning is exactly as much a reason to be asked as
+ * arriving at six, and the clock time a question happens to carry has nothing
+ * to do with why it is being asked this time. So the trigger's set is taken
+ * whole and put at the head of the check-in.
+ *
+ * Answered ones are still dropped: a fence you cross twice in a day should not
+ * re-ask what you already wrote the first time.
+ */
+export function triggerPrompts(
+  state: State,
+  triggerId: string,
+  now: Date = new Date(),
+): Prompt[] {
+  const trigger = state.triggers.find((t) => t.id === triggerId);
+  if (!trigger) return [];
+
+  const skipped = new Set(answeredOn(state, dayKey(now)));
+
+  return trigger.askIds
+    .map((id) => state.asks.find((ask) => ask.id === id))
+    .filter((ask): ask is Ask => !!ask && ask.enabled)
+    .map((ask) => ({
+      id: askId(ask.id),
+      question: ask.question,
+      hint: trigger.label ? `Raised by ${trigger.label}.` : 'You asked to be asked here.',
+      domain: PERSONAL_TYPES.includes(ask.type)
+        ? ('personal' as Domain)
+        : ('professional' as Domain),
+      type: ask.type,
+      withEmotion: ask.type === 'meal',
+    }))
+    .filter((prompt) => !skipped.has(prompt.id));
 }
 
 /**

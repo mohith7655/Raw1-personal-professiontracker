@@ -57,6 +57,29 @@ export async function requestPlaceAccess(): Promise<PlaceAccess> {
   }
 }
 
+export type Coords = { latitude: number; longitude: number };
+
+/**
+ * Where the phone is, right now.
+ *
+ * The most reliable way to save a place is to be standing in it: a gym's
+ * postal address geocodes to the front door of a building that may be a
+ * hundred metres from where the phone actually sits, and a fence centred on
+ * the wrong side of it fires late or not at all.
+ */
+export async function hereNow(): Promise<Coords | null> {
+  try {
+    const fore = await Location.getForegroundPermissionsAsync();
+    if (!fore.granted) return null;
+    const at = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+    });
+    return { latitude: at.coords.latitude, longitude: at.coords.longitude };
+  } catch {
+    return null;
+  }
+}
+
 export type Found = { address: string; latitude: number; longitude: number };
 
 /**

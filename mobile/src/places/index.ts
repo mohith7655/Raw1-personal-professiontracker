@@ -29,6 +29,12 @@ export async function requestPlaceAccess(): Promise<PlaceAccess> {
   return 'unsupported';
 }
 
+export type Coords = { latitude: number; longitude: number };
+
+export async function hereNow(): Promise<Coords | null> {
+  return null;
+}
+
 export type Found = { address: string; latitude: number; longitude: number };
 
 export async function findAddress(_query: string): Promise<Found[]> {
@@ -43,6 +49,7 @@ export async function stopGeofences(): Promise<void> {
   /* nothing to stop */
 }
 
-export function distanceTo(_place: Place): null {
+/** Named for its counterpart on the phone, so callers need not branch. */
+export async function distanceOf(_place: Place): Promise<number | null> {
   return null;
 }

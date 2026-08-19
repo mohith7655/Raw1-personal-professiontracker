@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 import { askTimes } from './lib/asks';
 import { agoLabel, minutesOfDay } from './lib/date';
 import { SLOT_GREETING } from './lib/prompts';
+import { describe } from './lib/triggers';
+import { stopGeofences, syncGeofences } from './places';
 import { actions } from './store';
 import type { BreakSchedule, Person, Reminders, State } from './types';
 
@@ -29,7 +31,13 @@ type Payload =
   | { kind: 'check-in'; slot: 'morning' | 'evening' }
   | { kind: 'follow-up'; personId: string }
   | { kind: 'ask'; askId: string }
-  | { kind: 'break'; slotId: string; phase: 'start' | 'resume' };
+  | { kind: 'break'; slotId: string; phase: 'start' | 'resume' }
+  /**
+   * A trigger the user built. Place triggers are not scheduled here at all —
+   * the OS holds their fence and posts the notification itself, from the
+   * background task in `places/arrive.ts`, which stamps this same payload.
+   */
+  | { kind: 'trigger'; triggerId: string };
 
 /**
  * Kept at the pre-rename id. Android never shows it — the user sees the
@@ -151,7 +159,21 @@ export async function syncAsks(state: State): Promise<void> {
   try {
     await cancelKind('ask');
 
-    const live = state.asks.filter((ask) => ask.enabled && ask.question.trim().length > 0);
+    /**
+     * A question a trigger already raises is not scheduled twice.
+     *
+     * The trigger posts one notification for the whole set it carries, and
+     * the question's own daily nudge would arrive beside it saying the same
+     * thing at a different minute. `checkPoints` draws the day rail by the
+     * same rule, so the two agree on what a trigger owns.
+     */
+    const spoken = new Set(
+      state.triggers.filter((t) => t.enabled).flatMap((t) => t.askIds),
+    );
+
+    const live = state.asks.filter(
+      (ask) => ask.enabled && ask.question.trim().length > 0 && !spoken.has(ask.id),
+    );
     if (live.length === 0) return;
     if (!(await ensurePermission())) return;
 
@@ -166,6 +188,58 @@ export async function syncAsks(state: State): Promise<void> {
     }
   } catch {
     /* the questions still appear in the check-in; only the push is lost */
+  }
+}
+
+// ── triggers ────────────────────────────────────────────────────────────
+
+/**
+ * Rewrites what the triggers the user built are waiting on.
+ *
+ * Both halves, because a trigger is one idea with two implementations. A time
+ * trigger is a daily notification like any other. A place trigger is a fence
+ * the OS holds — nothing is scheduled for it here, and the delay after
+ * arriving is applied when the crossing actually happens, because a fence that
+ * has not been crossed has no time to schedule against.
+ *
+ * The fences are rewritten even where notifications are not supported: that
+ * module already knows it is on a browser and does nothing, and gating it here
+ * would mean two places deciding the same thing.
+ */
+export async function syncTriggers(state: State): Promise<void> {
+  await syncGeofences(state);
+  if (!REMINDERS_SUPPORTED) return;
+
+  try {
+    await cancelKind('trigger');
+
+    const live = state.triggers.filter(
+      (trigger) =>
+        trigger.enabled &&
+        trigger.when.kind === 'time' &&
+        // A trigger whose questions have all been deleted still exists and is
+        // still listed; it just has nothing to interrupt anyone with.
+        trigger.askIds.some((id) => state.asks.some((ask) => ask.id === id)),
+    );
+    if (live.length === 0) return;
+    if (!(await ensurePermission())) return;
+
+    for (const trigger of live) {
+      const line = describe(state, trigger);
+      if (!line.at) continue;
+      const only =
+        line.count === 1
+          ? state.asks.find((ask) => trigger.askIds.includes(ask.id))
+          : undefined;
+      await schedule(
+        { kind: 'trigger', triggerId: trigger.id },
+        trigger.label || 'Time to answer',
+        only ? only.question.slice(0, 80) : `${line.count} questions waiting.`,
+        dailyTrigger(line.at),
+      );
+    }
+  } catch {
+    /* the trigger stays listed and the check-in still asks; only the push is lost */
   }
 }
 
@@ -275,6 +349,7 @@ export async function resyncAll(state: State): Promise<void> {
   await configureNotifications();
   await syncDailyReminders(state.reminders);
   await syncAsks(state);
+  await syncTriggers(state);
   await syncBreaks(state.breaks);
   if (!state.reminders.enabled) {
     await cancelKind('follow-up');
@@ -294,11 +369,16 @@ export async function resyncAll(state: State): Promise<void> {
 
 /** Turns reminders off completely, including anything already queued. */
 export async function disableAll(): Promise<void> {
+  // Before the support test: a fence posts its own notification from the
+  // background task, so leaving fences armed would keep one channel of
+  // reminders alive after the user turned reminders off.
+  await stopGeofences();
   if (!REMINDERS_SUPPORTED) return;
   try {
     await cancelKind('check-in');
     await cancelKind('follow-up');
     await cancelKind('ask');
+    await cancelKind('trigger');
     await cancelKind('break');
   } catch {
     /* nothing to undo */

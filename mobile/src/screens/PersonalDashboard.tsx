@@ -210,7 +210,7 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
 
       {/* What raises questions, and when. Above "everything else" because it
           is the day's own machinery rather than another screen to visit. */}
-      <Triggers onManage={() => onOpen('questions')} />
+      <Triggers onManage={() => onOpen('triggers')} />
 
       {/* The rest of the app, in the open. These used to live behind the
           hamburger only, which meant the month grid and the sleep charts were
