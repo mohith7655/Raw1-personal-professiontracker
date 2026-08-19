@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Card } from '../components/primitives';
@@ -14,6 +14,7 @@ import {
   PLACES_SUPPORTED,
   findAddress,
   hereNow,
+  openPlaceSettings,
   placeAccess,
   requestPlaceAccess,
   type PlaceAccess,
@@ -536,13 +537,35 @@ function PlaceRow({
 function LocationAccess() {
   const [access, setAccess] = React.useState<PlaceAccess | null>(null);
 
+  /**
+   * Takes the new answer, and arms the fences the moment it becomes `ready`.
+   *
+   * Without this a permission granted here would sit unused until the next
+   * cold start, because `syncGeofences` bails on anything short of `ready` and
+   * nothing re-runs it when the answer changes.
+   */
+  const settle = React.useCallback((next: PlaceAccess) => {
+    setAccess(next);
+    if (next === 'ready') void syncTriggers(getState());
+  }, []);
+
   React.useEffect(() => {
     let alive = true;
-    void placeAccess().then((next) => alive && setAccess(next));
+    void placeAccess().then((next) => alive && settle(next));
+
+    // Granting "all the time" happens in Settings, outside the app — so the
+    // answer changes while this screen is backgrounded, and re-reading it on
+    // the way back is the only way to notice.
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      void placeAccess().then((next) => alive && settle(next));
+    });
+
     return () => {
       alive = false;
+      sub.remove();
     };
-  }, []);
+  }, [settle]);
 
   if (!PLACES_SUPPORTED) {
     return (
@@ -558,9 +581,22 @@ function LocationAccess() {
     return <Text style={styles.note}>Location is on, including in the background.</Text>;
   }
 
+  /**
+   * Ask, and fall through to Settings when asking cannot help.
+   *
+   * On Android 11 and up the background half is not grantable from a prompt at
+   * all, so a request that comes back `foreground` is not a refusal — it is the
+   * platform saying this has to happen somewhere else.
+   */
+  const grant = async () => {
+    const next = await requestPlaceAccess();
+    settle(next);
+    if (next === 'foreground') await openPlaceSettings();
+  };
+
   return (
     <Pressable
-      onPress={() => void requestPlaceAccess().then(setAccess)}
+      onPress={() => void grant()}
       accessibilityRole="button"
       style={styles.grant}
     >
@@ -571,7 +607,7 @@ function LocationAccess() {
       </Text>
       <Text style={styles.grantHint}>
         {access === 'foreground'
-          ? 'Right now a place is only recognised while the app is open, which is not when you need it.'
+          ? 'Places are not being watched yet. This opens Settings — choose Permissions, then Location, then “Allow all the time”.'
           : 'Needed to recognise a place at all. Android asks twice: while using the app, then always.'}
       </Text>
     </Pressable>

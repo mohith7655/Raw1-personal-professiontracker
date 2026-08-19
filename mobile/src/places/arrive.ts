@@ -88,7 +88,9 @@ export async function onArrival(placeId: string, on: 'arrive' | 'leave'): Promis
             on === 'arrive'
               ? `You're at ${entry.placeName}. Tap to answer.`
               : `You've left ${entry.placeName}. Tap to answer.`,
-          data: { kind: 'trigger', triggerId: trigger.id },
+          // `via` keeps the schedule rewrite from cancelling this while its
+          // delay is still running — see `cancelScheduledTriggers` in notify.
+          data: { kind: 'trigger', triggerId: trigger.id, via: 'place' },
         },
         trigger:
           trigger.after > 0

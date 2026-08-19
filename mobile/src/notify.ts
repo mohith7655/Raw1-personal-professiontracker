@@ -35,9 +35,10 @@ type Payload =
   /**
    * A trigger the user built. Place triggers are not scheduled here at all —
    * the OS holds their fence and posts the notification itself, from the
-   * background task in `places/arrive.ts`, which stamps this same payload.
+   * background task in `places/arrive.ts`, which stamps this same payload and
+   * marks it `via: 'place'` so the rewrite below can tell the two apart.
    */
-  | { kind: 'trigger'; triggerId: string };
+  | { kind: 'trigger'; triggerId: string; via?: 'place' };
 
 /**
  * Kept at the pre-rename id. Android never shows it — the user sees the
@@ -211,7 +212,7 @@ export async function syncTriggers(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
 
   try {
-    await cancelKind('trigger');
+    await cancelScheduledTriggers();
 
     const live = state.triggers.filter(
       (trigger) =>
@@ -410,6 +411,26 @@ async function idsOfKind(kind: Payload['kind']): Promise<string[]> {
     .map((request) => request.identifier);
 }
 
+/**
+ * Drops the time triggers' notifications, and only those.
+ *
+ * A place trigger's notification is scheduled by the background task once the
+ * fence has actually been crossed, with the delay the user asked for still to
+ * run. It carries the same kind, so cancelling by kind alone meant that opening
+ * the app inside that delay — which a cold start does, through `resyncAll` —
+ * silently threw away the very prompt that was waiting to arrive. The default
+ * wait is twenty minutes, so this was the common case rather than the edge one.
+ */
+async function cancelScheduledTriggers(): Promise<void> {
+  const all = await Notifications.getAllScheduledNotificationsAsync();
+  for (const request of all) {
+    const data = request.content.data as Payload | undefined;
+    if (data?.kind !== 'trigger' || data.via === 'place') continue;
+    await Notifications.cancelScheduledNotificationAsync(request.identifier);
+  }
+}
+
+/** Every notification of a kind, armed fences included — see `disableAll`. */
 async function cancelKind(kind: Payload['kind']): Promise<void> {
   for (const id of await idsOfKind(kind)) {
     await Notifications.cancelScheduledNotificationAsync(id);

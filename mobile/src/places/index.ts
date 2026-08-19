@@ -15,8 +15,8 @@ export const PLACES_SUPPORTED = false;
 /**
  * - `unsupported` — not a phone.
  * - `denied` — location refused outright.
- * - `foreground` — location granted, but only while the app is open, so a
- *   trigger can be recognised on opening and never on its own.
+ * - `foreground` — location granted, but not in the background, which is the
+ *   half geofencing needs: nothing is watched at all in this state.
  * - `ready` — background location granted; geofences run with the app closed.
  */
 export type PlaceAccess = 'unsupported' | 'denied' | 'foreground' | 'ready';
@@ -27,6 +27,10 @@ export async function placeAccess(): Promise<PlaceAccess> {
 
 export async function requestPlaceAccess(): Promise<PlaceAccess> {
   return 'unsupported';
+}
+
+export async function openPlaceSettings(): Promise<void> {
+  /* no app settings page to open */
 }
 
 export type Coords = { latitude: number; longitude: number };

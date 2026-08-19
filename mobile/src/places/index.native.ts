@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
+import { Linking, Platform } from 'react-native';
 import type { Place, State, Trigger } from '../types';
 import { onArrival, savePlan } from './arrive';
 
@@ -40,20 +41,48 @@ export async function placeAccess(): Promise<PlaceAccess> {
 /**
  * Asks for location, foreground first and background second.
  *
- * Two prompts in that order because Android requires it: background location
+ * Two steps in that order because Android requires it: background location
  * cannot be requested until foreground has been granted, and asking for it
- * first simply fails. Refusing the second still leaves a usable app — the
- * places are recognised whenever it is open — so a refusal returns
- * `foreground` rather than an error.
+ * first simply fails.
+ *
+ * ── Why the second step is not a prompt ──────────────────────────
+ * Android 11 took background location out of the runtime dialog entirely.
+ * Requesting it there returns denied without ever showing the user anything —
+ * so the old second `request` was a no-op that reported `foreground`, the
+ * screen redrew unchanged, and the button looked broken. Worse, nothing is
+ * armed in that state: `syncGeofences` requires `ready`, so every place trigger
+ * silently did nothing. On 11 and up the only route is the app's own settings
+ * page, which `openPlaceSettings` opens and the caller sends the user to.
  */
 export async function requestPlaceAccess(): Promise<PlaceAccess> {
   try {
     const fore = await Location.requestForegroundPermissionsAsync();
     if (!fore.granted) return 'denied';
+
+    // Checked before asking: coming back from settings this is already granted,
+    // and a fresh request would prompt for what the user just gave.
+    const already = await Location.getBackgroundPermissionsAsync();
+    if (already.granted) return 'ready';
+
+    if (Platform.OS === 'android' && Number(Platform.Version) >= 30) return 'foreground';
+
     const back = await Location.requestBackgroundPermissionsAsync();
     return back.granted ? 'ready' : 'foreground';
   } catch {
     return 'denied';
+  }
+}
+
+/**
+ * The app's own settings page — the only place "Allow all the time" exists on
+ * Android 11 and up. Best-effort: a phone that refuses to open it leaves the
+ * user where they were rather than breaking the screen.
+ */
+export async function openPlaceSettings(): Promise<void> {
+  try {
+    await Linking.openSettings();
+  } catch {
+    /* nothing to open */
   }
 }
 
