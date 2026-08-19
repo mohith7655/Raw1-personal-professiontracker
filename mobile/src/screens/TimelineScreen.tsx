@@ -9,12 +9,26 @@ import { WeekStrip } from '../components/WeekStrip';
 import { dayKey, fromMinutes, hoursLabel, minutesOfDay, shortDate } from '../lib/date';
 import { readiness } from '../lib/health';
 import { checkPoints, pendingPrompts, slotSeenId, weekCheckIns, type Slot } from '../lib/prompts';
-import { buildTimeline, KIND_DOMAIN, type TimelineEvent } from '../lib/timeline';
+import { buildTimeline, KIND_DOMAIN, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, hydrationFor, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import { GLASS_ML, type Night } from '../types';
 
 type QuickKind = 'sleep' | 'emotion' | 'meal' | 'task' | 'idea' | 'meeting';
+
+/**
+ * The chip's kind as the timeline names it, so picking a chip can show what
+ * has been recorded under it. `meeting` is the one that differs by more than
+ * capitals, which is why this is a map rather than a title-case call.
+ */
+const QUICK_KIND: Record<QuickKind, TimelineKind> = {
+  sleep: 'Sleep',
+  emotion: 'Emotion',
+  meal: 'Meal',
+  task: 'Task',
+  idea: 'Idea',
+  meeting: 'Meeting',
+};
 
 const QUICK_TYPES: { key: QuickKind; label: string }[] = [
   { key: 'sleep', label: 'Sleep' }, { key: 'emotion', label: 'Mood' },
@@ -51,7 +65,8 @@ export function TimelineScreen({
 }: {
   onBack?: () => void;
   /** Opens the check-in sheet. Absent where nothing can answer, e.g. a preview. */
-  onCheckIn?: () => void;
+  /** Raised with the point tapped, so a missed slot reopens as itself. */
+  onCheckIn?: (target?: { at: number; date: string }) => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
@@ -59,10 +74,19 @@ export function TimelineScreen({
   const [zoomed, setZoomed] = React.useState(false);
   const [monthOpen, setMonthOpen] = React.useState(false);
   const [quickKind, setQuickKind] = React.useState<QuickKind>('emotion');
+  /**
+   * The kind the day's feed is narrowed to, or null for all of it.
+   *
+   * Held apart from `quickKind` rather than read off it: the chip has to keep
+   * saying what the box below will file, so clearing the filter cannot mean
+   * clearing the chip. Tapping a chip sets both; "Show all" releases only this.
+   */
+  const [feedFilter, setFeedFilter] = React.useState<QuickKind | null>(null);
   const [draft, setDraft] = React.useState('');
 
   const today = dayKey();
-  const events = React.useMemo(() => buildTimeline(state).filter((event) => event.date === selectedDate), [state, selectedDate]);
+  const timeline = React.useMemo(() => buildTimeline(state), [state]);
+  const events = React.useMemo(() => timeline.filter((event) => event.date === selectedDate), [timeline, selectedDate]);
   const night = state.nights.find((item) => item.date === selectedDate);
   const metrics = state.metrics[selectedDate];
   const water = hydrationFor(state, selectedDate);
@@ -70,14 +94,36 @@ export function TimelineScreen({
   const answered = state.answered[selectedDate] ?? [];
   const checkIns = CHECK_IN_SLOTS.filter((slot) => answered.includes(slotSeenId(slot.key))).length;
   const coverage = dayCoverage(events, water > 0);
+  // The rail and the day's score still read the whole day: a filter is a way
+  // of looking at the entries, not a claim about what the day contained.
+  const shown = React.useMemo(
+    () => (feedFilter ? events.filter((event) => event.kind === QUICK_KIND[feedFilter]) : events),
+    [events, feedFilter],
+  );
 
   const isToday = selectedDate === today;
   const now = new Date();
-  const points = checkPoints(state, now, selectedDate);
+  const points = checkPoints(state, now, selectedDate, events);
   // Normally the seven days up to today; slid back only far enough to keep a
   // day reached by swiping inside the strip.
   const weekEnd = selectedDate >= shiftDate(today, -6) ? today : shiftDate(selectedDate, 3);
   const week = weekCheckIns(state, now, weekEnd);
+  /**
+   * What has been recorded under the selected chip, across the week on screen.
+   *
+   * The chips used to say only what the box below would file next. Picking one
+   * is also a question — "how have I been sleeping?" — and the week already
+   * being shown above is the honest window to answer it in: it moves with the
+   * strip, so the list and the strip never describe different weeks.
+   */
+  const weekDates = React.useMemo(() => new Set(week.map((day) => day.date)), [week]);
+  const kindHistory = React.useMemo(
+    () =>
+      timeline
+        .filter((event) => event.kind === QUICK_KIND[quickKind] && weekDates.has(event.date))
+        .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)),
+    [timeline, quickKind, weekDates],
+  );
   // A day that is over has no "waiting": nothing on it is still going to be
   // asked, whatever it left unanswered.
   const waiting = isToday ? pendingPrompts(state).length : 0;
@@ -206,7 +252,11 @@ export function TimelineScreen({
             waiting={waiting}
             night={night}
             title={isToday ? "Today's check-ins" : `Check-ins · ${shortDate(selectedDate)}`}
-            onOpen={onCheckIn ?? (() => {})}
+            onOpen={(point) =>
+              // Only a slot carries a target: a trigger or a standing question
+              // is not a check-in that can be marked done for an hour.
+              onCheckIn?.(point.kind === 'slot' ? { at: point.at, date: selectedDate } : undefined)
+            }
           />
 
           <View style={styles.topGrid}>
@@ -253,16 +303,66 @@ export function TimelineScreen({
           <Card style={styles.captureCard}>
             <Text style={type.eyebrow}>Manual entry · {selectedDate === today ? 'today' : shortDate(selectedDate)}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              {QUICK_TYPES.map((item) => <Pressable key={item.key} onPress={() => setQuickKind(item.key)} accessibilityRole="button" accessibilityState={{ selected: item.key === quickKind }} accessibilityLabel={`Record a ${item.label.toLowerCase()}`} style={[styles.chip, item.key === quickKind && styles.chipOn]}><Text style={[styles.chipText, item.key === quickKind && styles.chipTextOn]}>{item.label}</Text></Pressable>)}
+              {QUICK_TYPES.map((item) => <Pressable key={item.key} onPress={() => { setQuickKind(item.key); setFeedFilter(item.key); }} accessibilityRole="button" accessibilityState={{ selected: item.key === quickKind }} accessibilityLabel={`Record a ${item.label.toLowerCase()}`} style={[styles.chip, item.key === quickKind && styles.chipOn]}><Text style={[styles.chipText, item.key === quickKind && styles.chipTextOn]}>{item.label}</Text></Pressable>)}
             </ScrollView>
             <View style={styles.entryRow}>
               <TextInput value={draft} onChangeText={setDraft} placeholder={quickKind === 'sleep' ? 'Hours slept, e.g. 7.5' : entryPlaceholder(quickKind)} placeholderTextColor={color.inkFaint} keyboardType={quickKind === 'sleep' ? 'decimal-pad' : 'default'} style={styles.entryInput} />
               <Pressable onPress={saveQuickEntry} disabled={!canSave} accessibilityRole="button" accessibilityLabel="Add this entry" style={[styles.saveButton, !canSave && styles.saveButtonOff]}><Text style={styles.saveButtonText}>Add</Text></Pressable>
             </View>
+
+            {/* What the selected chip already holds, for the week on screen.
+                Under the box rather than over it: the card is still somewhere
+                you record, and the history is what that recording joins. */}
+            <View style={styles.historyHead}>
+              <Text style={styles.historyTitle}>
+                {QUICK_TYPES.find((item) => item.key === quickKind)?.label} · this week
+              </Text>
+              <Text style={styles.sectionCount}>{kindHistory.length}</Text>
+            </View>
+            {kindHistory.length === 0 ? (
+              <Text style={styles.historyEmpty}>Nothing recorded this week.</Text>
+            ) : (
+              kindHistory.map((event) => (
+                <View key={event.id} style={styles.historyRow}>
+                  <Text style={styles.historyDay}>{shortDate(event.date)}</Text>
+                  <Text style={styles.historyText} numberOfLines={1}>
+                    {event.title}
+                  </Text>
+                  {event.time ? <Text style={styles.historyTime}>{event.time}</Text> : null}
+                </View>
+              ))
+            )}
           </Card>
 
-          <View style={styles.feedHead}><Text style={type.eyebrow}>Entries</Text><Text style={styles.sectionCount}>{events.length}</Text></View>
-          {events.length === 0 ? <Card style={styles.emptyCard}><EmptyState>Nothing recorded for this day yet.</EmptyState></Card> : <Card style={styles.feedCard}>{events.map((event, index) => <EventRow key={event.id} event={event} last={index === events.length - 1} />)}</Card>}
+          <View style={styles.feedHead}>
+            <Text style={type.eyebrow}>
+              {feedFilter ? `Entries · ${QUICK_KIND[feedFilter]}` : 'Entries'}
+            </Text>
+            <View style={styles.feedHeadRight}>
+              {feedFilter && (
+                <Pressable
+                  onPress={() => setFeedFilter(null)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Show entries of every kind"
+                  hitSlop={8}
+                >
+                  <Text style={styles.showAll}>Show all</Text>
+                </Pressable>
+              )}
+              <Text style={styles.sectionCount}>{shown.length}</Text>
+            </View>
+          </View>
+          {shown.length === 0 ? (
+            <Card style={styles.emptyCard}>
+              <EmptyState>
+                {feedFilter
+                  ? `No ${QUICK_KIND[feedFilter].toLowerCase()} entries on this day.`
+                  : 'Nothing recorded for this day yet.'}
+              </EmptyState>
+            </Card>
+          ) : (
+            <Card style={styles.feedCard}>{shown.map((event, index) => <EventRow key={event.id} event={event} last={index === shown.length - 1} />)}</Card>
+          )}
         </View>
       </ScrollView>
 
@@ -347,5 +447,25 @@ const styles = StyleSheet.create({
   metricsCard: { padding: 14, gap: 12 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 12, gap: 3 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 11, color: color.water },
   railCard: { padding: 14, gap: 10 }, railHint: { ...type.small, fontSize: 11, marginTop: 2 }, sleepSummary: { ...type.small, fontFamily: 'InterSemiBold', color: color.sleep }, rail: { marginLeft: 44, position: 'relative', marginTop: 2 }, railLine: { position: 'absolute', top: 0, bottom: 0, left: 12, width: 2, backgroundColor: color.line }, hourTick: { position: 'absolute', left: -44, right: 0, flexDirection: 'row', alignItems: 'center', marginTop: -7 }, hourLabel: { ...type.small, width: 36, fontSize: 10, color: color.inkFaint }, hourRule: { flex: 1, height: hairline.borderWidth, backgroundColor: color.line }, hidden: { opacity: 0 }, sleepBand: { position: 'absolute', left: 5, width: 14, backgroundColor: color.sleep, opacity: 0.22, borderRadius: radius.full }, sleepLabel: { position: 'absolute', left: 26, top: 4, ...type.small, color: color.sleep, fontFamily: 'InterSemiBold', fontSize: 11 }, checkMark: { position: 'absolute', left: 8, width: 10, height: 10, borderRadius: radius.full, marginTop: -5, borderWidth: 2, borderColor: color.card }, railEvent: { position: 'absolute', left: 27, right: 0, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -8 }, railEventDot: { width: 8, height: 8, borderRadius: radius.full }, railEventText: { ...type.small, fontFamily: 'InterMedium', fontSize: 11, flex: 1 }, railLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }, legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, legendDot: { width: 8, height: 8, borderRadius: radius.full }, legendText: { ...type.small, fontSize: 11 },
   captureCard: { padding: 14, gap: 12 }, chips: { gap: 8 }, chip: { borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12 }, chipTextOn: { color: color.onAccent }, entryRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.md, overflow: 'hidden' }, entryInput: { ...type.body, flex: 1, paddingHorizontal: 12, paddingVertical: 10, minWidth: 0 }, saveButton: { backgroundColor: color.primary, justifyContent: 'center', paddingHorizontal: 16 }, saveButtonOff: { backgroundColor: color.inkFaint }, saveButtonText: { ...type.button, color: color.onAccent },
-  feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }, emptyCard: { padding: 16 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 14 }, eventTime: { ...type.small, width: 48, paddingTop: 14, fontSize: 12 }, spine: { width: 16, alignItems: 'center' }, spineLine: { position: 'absolute', top: 18, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 16 }, eventBody: { flex: 1, paddingVertical: 11, paddingLeft: 10, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 3, fontSize: 12 }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
+  historyHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 16,
+    marginBottom: 6,
+  },
+  historyTitle: { ...type.eyebrow, color: color.inkFaint },
+  historyEmpty: { ...type.small, color: color.inkFaint, paddingVertical: 6 },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 10,
+    paddingVertical: 6,
+    borderTopWidth: hairline.borderWidth,
+    borderTopColor: color.line,
+  },
+  historyDay: { ...type.small, fontSize: 11, color: color.inkFaint, width: 48 },
+  historyText: { ...type.small, color: color.ink, flex: 1 },
+  historyTime: { ...type.small, fontSize: 11, color: color.inkFaint },
+  feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold', color: color.primaryInk }, emptyCard: { padding: 16 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 14 }, eventTime: { ...type.small, width: 48, paddingTop: 14, fontSize: 12 }, spine: { width: 16, alignItems: 'center' }, spineLine: { position: 'absolute', top: 18, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 16 }, eventBody: { flex: 1, paddingVertical: 11, paddingLeft: 10, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 3, fontSize: 12 }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
 });

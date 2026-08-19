@@ -29,7 +29,7 @@ import { toast, ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
 import { VoiceFab } from './src/components/VoiceFab';
-import { dayKey } from './src/lib/date';
+import { dayKey, fromMinutes } from './src/lib/date';
 import type { MetricKey } from './src/lib/metrics';
 import {
   DISMISSED_ID,
@@ -115,6 +115,9 @@ const VIEWPORT: ViewStyle | null =
 const NAV_PIN: ViewStyle | null =
   Platform.OS === 'web' ? ({ position: 'fixed' } as unknown as ViewStyle) : null;
 
+/** A point on the day rail: minutes past midnight, and the day it sits on. */
+type CheckInAt = { at: number; date: string };
+
 export default function App() {
   // Inter at four weights — the design system's only face, and the weights are
   // what carries its hierarchy, so all four have to be present before paint.
@@ -150,7 +153,15 @@ export default function App() {
   // recorder through the component's own cleanup.
   const [speaking, setSpeaking] = React.useState(false);
   // The check-in's queue, frozen for the duration of the check-in; null closed.
-  const [checkIn, setCheckIn] = React.useState<Prompt[] | null>(null);
+  /**
+   * The check-in on screen: its questions, and which point on the day it is
+   * for. Kept as one value so the "already asking" guard covers both — a
+   * target set beside the queue could be replaced while the queue it describes
+   * was still up, and the answers would be marked against the wrong hour.
+   */
+  const [checkIn, setCheckIn] = React.useState<{ prompts: Prompt[]; at: CheckInAt | null } | null>(
+    null,
+  );
   // Which horizon the calendar, day and metric views are reading.
   const [focus, setFocus] = React.useState<Domain>('personal');
   const [focusDay, setFocusDay] = React.useState<string>(dayKey());
@@ -257,7 +268,12 @@ export default function App() {
    * close would re-arm that effect's timer, reopening the check-in that had
    * just been dismissed, on a loop.
    */
-  const openCheckIn = React.useCallback((force = false, triggerId?: string) => {
+  const openCheckIn = React.useCallback((force = false, triggerId?: string, target?: CheckInAt) => {
+    // Which check-in is on screen, so closing it marks that one rather than
+    // whichever slot the clock happens to be in by the time Done is tapped.
+    // Answering the afternoon's questions at nine in the evening used to write
+    // the evening's marker: the point you answered stayed red for good, and a
+    // point you had not reached went green.
     setCheckIn((current) => {
       // Already asking. Handing the sheet a fresh queue mid-check-in would move
       // the question out from under the answer being typed.
@@ -268,11 +284,14 @@ export default function App() {
       // the reason they are being asked is that the trigger went off, not that
       // some hour arrived. Everything else due follows, minus any duplicate.
       const raised = triggerId ? triggerPrompts(state, triggerId) : [];
+      // A target reads the day at the hour that check-in belongs to, so a slot
+      // reopened from the rail asks its own questions rather than now's.
+      const at = target ? new Date(`${target.date}T${fromMinutes(target.at)}:00`) : new Date();
       const queue = [
         ...raised,
-        ...pendingPrompts(state).filter((p) => !raised.some((r) => r.id === p.id)),
+        ...pendingPrompts(state, at).filter((p) => !raised.some((r) => r.id === p.id)),
       ];
-      return queue.length ? queue : null;
+      return queue.length ? { prompts: queue, at: target ?? null } : null;
     });
   }, []);
 
@@ -289,9 +308,18 @@ export default function App() {
    */
   const closeCheckIn = React.useCallback(
     (reach: 'slot' | 'today') => {
-      const followUps = (checkIn ?? []).filter((p) => p.personId).map((p) => p.id);
+      const followUps = (checkIn?.prompts ?? []).filter((p) => p.personId).map((p) => p.id);
       const dismissal = reach === 'today' ? [DISMISSED_ID] : [];
-      actions.markAnswered(slotSeenId(slotOf()), ...followUps, ...dismissal);
+      // The check-in that was open, not the one the clock is in — and against
+      // its own day, so filling in yesterday marks yesterday.
+      const at = checkIn?.at ?? null;
+      const when = at ? new Date(`${at.date}T${fromMinutes(at.at)}:00`) : new Date();
+      actions.markAnsweredOn(
+        at ? at.date : dayKey(),
+        slotSeenId(slotOf(when)),
+        ...followUps,
+        ...dismissal,
+      );
       setCheckIn(null);
     },
     [checkIn],
@@ -520,7 +548,7 @@ export default function App() {
             <View style={styles.body}>
               {/* No back chevron: as a tab this is somewhere you are, not
                   somewhere you were sent. */}
-              <TimelineScreen onCheckIn={() => openCheckIn(true)} />
+              <TimelineScreen onCheckIn={(target) => openCheckIn(true, undefined, target)} />
             </View>
           ) : (
             <View style={styles.body}>
@@ -604,7 +632,7 @@ export default function App() {
               <DayDetail domain={focus} date={focusDay} onBack={() => go(dayOrigin)} />
             )}
             {screen === 'timeline' && (
-              <TimelineScreen onBack={() => go('dashboard')} onCheckIn={() => openCheckIn(true)} />
+              <TimelineScreen onBack={() => go('dashboard')} onCheckIn={(target) => openCheckIn(true, undefined, target)} />
             )}
             {screen === 'questions' && <QuestionsScreen onBack={() => go('dashboard')} />}
             {screen === 'triggers' && <TriggersScreen onBack={() => go('dashboard')} />}
@@ -618,7 +646,7 @@ export default function App() {
             into Universal Capture, never the other way round. */}
         {checkIn && (
           <CheckIn
-            prompts={checkIn}
+            prompts={checkIn.prompts}
             onDone={() => closeCheckIn('slot')}
             onDismiss={() => closeCheckIn('today')}
             onStopAsking={stopAsking}

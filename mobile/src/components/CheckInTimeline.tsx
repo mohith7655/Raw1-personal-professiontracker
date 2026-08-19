@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { hoursLabel, minutesOfDay } from '../lib/date';
 import { type CheckPoint, type CheckPointStatus } from '../lib/prompts';
 import { color, radius, type } from '../theme';
@@ -88,6 +88,9 @@ function positioner(anchors: CheckPoint[]): (at: number) => number {
   };
 }
 
+/** Short forms shown inline; the rest are behind the full view. */
+const MAX_SHORT = 3;
+
 export function CheckInTimeline({
   points,
   nowAt,
@@ -105,7 +108,8 @@ export function CheckInTimeline({
   night?: Night;
   /** Named, because the same rail draws days that are not today. */
   title?: string;
-  onOpen: () => void;
+  /** The point tapped, so the host can raise that check-in rather than now's. */
+  onOpen: (point: CheckPoint) => void;
 }) {
   const slots = points.filter((p) => p.kind === 'slot');
   // Both of the user's kinds draw as circles; only the bubble tells them apart.
@@ -134,6 +138,10 @@ export function CheckInTimeline({
   /** Which point's bubble is open, by key. Null is the plain line. */
   const [openKey, setOpenKey] = React.useState<string | null>(null);
   const opened = points.find((p) => p.key === openKey) ?? null;
+  /** The point whose full record is being read, over the rail. */
+  const [fullKey, setFullKey] = React.useState<string | null>(null);
+  const full = points.find((p) => p.key === fullKey) ?? null;
+  const setFull = (point: CheckPoint) => setFullKey(point.key);
 
   const toggle = (point: CheckPoint) =>
     setOpenKey((current) => (current === point.key ? null : point.key));
@@ -271,8 +279,40 @@ export function CheckInTimeline({
               </Text>
             </View>
 
+            {/* What is already down, before what is still being asked: the
+                point of opening an answered check-in is to see the answers,
+                and a list of questions above them reads as though nothing had
+                been recorded. Short forms only — one line each, and the full
+                text is a tap away. */}
+            {opened.entries.length > 0 && (
+              <Pressable
+                onPress={() => setFull(opened)}
+                accessibilityRole="button"
+                accessibilityLabel={`See all ${opened.entries.length} entries for ${opened.label}`}
+                style={({ pressed }) => [styles.filed, pressed && styles.pressed]}
+              >
+                {opened.entries.slice(0, MAX_SHORT).map((entry) => (
+                  <View key={entry.id} style={styles.filedRow}>
+                    <Text style={styles.filedTime}>{entry.time}</Text>
+                    <Text style={styles.filedText} numberOfLines={1}>
+                      {entry.title}
+                    </Text>
+                  </View>
+                ))}
+                <Text style={styles.filedMore}>
+                  {opened.entries.length > MAX_SHORT
+                    ? `+${opened.entries.length - MAX_SHORT} more · tap to read`
+                    : 'Tap to read'}
+                </Text>
+              </Pressable>
+            )}
+
             {opened.questions.length === 0 ? (
-              <Text style={styles.bubbleEmpty}>Nothing left to ask here today.</Text>
+              <Text style={styles.bubbleEmpty}>
+                {opened.entries.length > 0
+                  ? 'All answered here.'
+                  : 'Nothing left to ask here today.'}
+              </Text>
             ) : (
               /* One bubble per question, wrapping. A stacked list of sentences
                  read as prose about the point; as bubbles they read as the
@@ -282,7 +322,7 @@ export function CheckInTimeline({
                 {opened.questions.map((question) => (
                   <Pressable
                     key={question}
-                    onPress={onOpen}
+                    onPress={() => onOpen(opened)}
                     accessibilityRole="button"
                     accessibilityLabel={`Answer: ${question}`}
                     style={({ pressed }) => [
@@ -302,6 +342,67 @@ export function CheckInTimeline({
           </View>
         )}
       </Card>
+
+      {/* The full record, over the rail rather than inside it: the bubble is
+          sized to sit under a line of marks, and an entry's own words are as
+          long as they were written. Questions first, then what was filed. */}
+      <Modal
+        transparent
+        visible={full !== null}
+        animationType="fade"
+        onRequestClose={() => setFullKey(null)}
+        statusBarTranslucent
+      >
+        <Pressable style={styles.scrim} onPress={() => setFullKey(null)}>
+          {full && (
+            <Pressable style={styles.sheet} onPress={() => {}}>
+              <View style={styles.sheetHead}>
+                <Text style={styles.bubbleTime}>{full.time}</Text>
+                <Text style={styles.bubbleLabel} numberOfLines={1}>
+                  {full.label}
+                </Text>
+                <Text style={[styles.bubbleState, { color: TONE[full.status] }]}>
+                  {STATE_WORD[full.status]}
+                </Text>
+              </View>
+
+              <ScrollView style={styles.sheetBody} contentContainerStyle={styles.sheetInner}>
+                {full.entries.map((entry) => (
+                  <View key={entry.id} style={styles.record}>
+                    <Text style={styles.recordTime}>{entry.time}</Text>
+                    <Text style={styles.recordTitle}>{entry.title}</Text>
+                    {entry.detail ? <Text style={styles.recordDetail}>{entry.detail}</Text> : null}
+                  </View>
+                ))}
+
+                {full.questions.length > 0 && (
+                  <>
+                    <Text style={styles.sheetEyebrow}>Still asking</Text>
+                    {full.questions.map((question) => (
+                      <Text key={question} style={styles.recordAsk}>
+                        {question}
+                      </Text>
+                    ))}
+                  </>
+                )}
+              </ScrollView>
+
+              <Pressable
+                style={styles.sheetAction}
+                accessibilityRole="button"
+                onPress={() => {
+                  setFullKey(null);
+                  onOpen(full);
+                }}
+              >
+                <Text style={styles.sheetActionText}>
+                  {full.questions.length > 0 ? 'Answer these' : 'Open check-in'}
+                </Text>
+              </Pressable>
+            </Pressable>
+          )}
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -408,6 +509,53 @@ const styles = StyleSheet.create({
   bubbleLabel: { ...type.small, fontSize: 12, flex: 1 },
   bubbleState: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold' },
   bubbleEmpty: { ...type.small, color: color.inkFaint },
+
+  // ── what is already down ──────────────────────────────────────────────
+  filed: {
+    borderRadius: radius.sm,
+    backgroundColor: color.surface,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginBottom: 10,
+    gap: 4,
+  },
+  filedRow: { flexDirection: 'row', gap: 8, alignItems: 'baseline' },
+  filedTime: { ...type.small, fontSize: 11, color: color.inkFaint, width: 38 },
+  filedText: { ...type.small, color: color.ink, flex: 1 },
+  filedMore: { ...type.small, fontSize: 11, color: color.inkFaint, marginTop: 2 },
+
+  // ── the full record ───────────────────────────────────────────────────
+  scrim: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    backgroundColor: color.card,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+    paddingTop: 16,
+    paddingBottom: 24,
+    paddingHorizontal: 18,
+    maxHeight: '80%',
+  },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  sheetBody: { flexGrow: 0 },
+  sheetInner: { gap: 12, paddingBottom: 8 },
+  sheetEyebrow: { ...type.eyebrow, color: color.inkFaint, marginTop: 4 },
+  record: { gap: 2 },
+  recordTime: { ...type.small, fontSize: 11, color: color.inkFaint },
+  recordTitle: { ...type.body, color: color.ink },
+  recordDetail: { ...type.small, color: color.inkSoft },
+  recordAsk: { ...type.small, color: color.inkSoft },
+  sheetAction: {
+    marginTop: 16,
+    borderRadius: radius.sm,
+    backgroundColor: color.primary,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  sheetActionText: { ...type.label, color: color.card },
 
   questions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 },
   questionBubble: {

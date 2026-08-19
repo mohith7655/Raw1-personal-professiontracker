@@ -1,6 +1,7 @@
 import { answeredOn, answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
 import { PERSONAL_TYPES, type Ask, type Domain, type EntryType, type MealKind, type State } from '../types';
 import { askTimes } from './asks';
+import { buildTimeline, type TimelineEvent } from './timeline';
 import { describe } from './triggers';
 import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
 
@@ -75,6 +76,18 @@ const SLOT_BOUNDS: [Slot, number, number][] = [
 
 export function slotOf(now: Date = new Date()): Slot {
   const hour = now.getHours();
+  const found = SLOT_BOUNDS.find(([, from, to]) => hour >= from && hour < to);
+  return found ? found[0] : 'night';
+}
+
+/**
+ * The slot a clock time falls in — the same bounds `slotOf` reads, against an
+ * HH:MM rather than a Date, so a filed entry can be placed on the rail beside
+ * the check-in it answers.
+ */
+export function slotAtTime(time: string): Slot {
+  const hour = Number(time.slice(0, 2));
+  if (!Number.isFinite(hour)) return 'night';
   const found = SLOT_BOUNDS.find(([, from, to]) => hour >= from && hour < to);
   return found ? found[0] : 'night';
 }
@@ -262,7 +275,9 @@ const CANDIDATES: Candidate[] = [
 export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
   const slot = slotOf(now);
   const date = dayKey(now);
-  const skipped = new Set(answeredToday(state));
+  // Read against the day being asked about, not today: a slot reopened from
+  // the rail is filling in that day, and today's answers say nothing about it.
+  const skipped = new Set(answeredOn(state, date));
   const clock = now.getHours() * 60 + now.getMinutes();
 
   // Resolved, not stored: a question set for twenty minutes after lunch comes
@@ -347,8 +362,20 @@ export type CheckPoint = {
    * one this point is still going to ask.
    */
   questions: string[];
+  /**
+   * What was actually filed in this slot's hours, newest last.
+   *
+   * The rail used to show only what a point would still ask, which made an
+   * answered check-in look empty rather than done — the questions were gone
+   * and nothing stood where the answers had. These are the same records the
+   * day timeline lists, attributed to the point whose hours they fall in.
+   */
+  entries: CheckPointEntry[];
   status: CheckPointStatus;
 };
+
+/** One filed record, as the rail shows it. */
+export type CheckPointEntry = { id: string; time: string; title: string; detail?: string };
 
 /**
  * The day's check-ins as points on a line, in clock order.
@@ -363,7 +390,17 @@ export type CheckPoint = {
  * asked for by name, and a line that showed only the five built-in slots would
  * be describing someone else's day.
  */
-export function checkPoints(state: State, now: Date = new Date(), on?: string): CheckPoint[] {
+export function checkPoints(
+  state: State,
+  now: Date = new Date(),
+  on?: string,
+  /**
+   * The day's timeline, when the caller already has it. The Timeline screen
+   * builds this to draw the day and would otherwise pay for it twice on every
+   * render — once for the list, once for the rail.
+   */
+  timeline?: TimelineEvent[],
+): CheckPoint[] {
   const date = on ?? dayKey(now);
   const live = date === dayKey(now);
   const answered = new Set(answeredOn(state, date));
@@ -399,6 +436,23 @@ export function checkPoints(state: State, now: Date = new Date(), on?: string): 
     return slotsSince(at) >= 2 ? 'overdue' : 'missed';
   };
 
+  /**
+   * The day's filed records, per slot.
+   *
+   * Timeless entries — a mood carries a day but no clock — are left out
+   * rather than parked on an arbitrary point: the rail would be claiming an
+   * hour the record does not have. They are still listed in the day timeline.
+   */
+  const filed = new Map<Slot, CheckPointEntry[]>();
+  for (const event of timeline ?? buildTimeline(state)) {
+    if (event.date !== date || !event.time) continue;
+    const slot = slotAtTime(event.time);
+    const list = filed.get(slot) ?? [];
+    list.push({ id: event.id, time: event.time, title: event.title, detail: event.detail });
+    filed.set(slot, list);
+  }
+  for (const list of filed.values()) list.sort((a, b) => a.time.localeCompare(b.time));
+
   const slots: CheckPoint[] = SLOT_START.map(([slot, at]) => ({
     key: `slot:${slot}`,
     label: SLOT_LABEL[slot],
@@ -407,6 +461,7 @@ export function checkPoints(state: State, now: Date = new Date(), on?: string): 
     kind: 'slot' as const,
     status: statusOf(answered.has(slotSeenId(slot)), at, slot === current),
     questions: slotQuestions(state, slot, date),
+    entries: filed.get(slot) ?? [],
   }));
 
   const times = askTimes(state);
@@ -445,6 +500,10 @@ export function checkPoints(state: State, now: Date = new Date(), on?: string): 
           false,
         ),
         questions: questions.map((q) => q.question),
+        // Left empty on purpose: a record filed near a trigger is already
+        // shown against the slot whose hours it falls in, and claiming it here
+        // too would list the same entry twice on one day.
+        entries: [],
       };
     });
 
@@ -460,6 +519,8 @@ export function checkPoints(state: State, now: Date = new Date(), on?: string): 
         kind: 'ask' as const,
         status: statusOf(answered.has(askId(ask.id)), at, false),
         questions: [ask.question],
+        // As with a trigger: the slot holding this hour already lists it.
+        entries: [],
       };
     });
 
