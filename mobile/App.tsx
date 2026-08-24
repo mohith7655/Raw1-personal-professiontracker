@@ -28,6 +28,7 @@ import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
 import { toast, ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
+import { CaptureDial } from './src/components/CaptureDial';
 import { VoiceFab } from './src/components/VoiceFab';
 import { dayKey, fromMinutes } from './src/lib/date';
 import type { MetricKey } from './src/lib/metrics';
@@ -152,6 +153,8 @@ export default function App() {
   // is what it falls back to. Mounted only while open so leaving it stops the
   // recorder through the component's own cleanup.
   const [speaking, setSpeaking] = React.useState(false);
+  /** The microphone held down: every kind of entry, on an arc around it. */
+  const [dialOpen, setDialOpen] = React.useState(false);
   // The check-in's queue, frozen for the duration of the check-in; null closed.
   /**
    * The check-in on screen: its questions, and which point on the day it is
@@ -406,6 +409,12 @@ export default function App() {
         setMenuOpen(false);
         return true;
       }
+      // Above the capture sheet: the dial is what opens that sheet, so back
+      // out of the dial first or the button that raised it stays armed.
+      if (dialOpen) {
+        setDialOpen(false);
+        return true;
+      }
       if (intent) {
         setIntent(null);
         return true;
@@ -447,6 +456,7 @@ export default function App() {
     checkIn,
     closeCheckIn,
     dayOrigin,
+    dialOpen,
     focus,
     go,
     intent,
@@ -523,7 +533,6 @@ export default function App() {
             bottom padding. */}
         <View style={styles.shell}>
           <AppHeader
-            accent={tab === 'professional' ? 'secondary' : 'primary'}
             onMenu={() => setMenuOpen(true)}
             onAccount={() => go('account')}
           />
@@ -567,6 +576,16 @@ export default function App() {
         <VoiceFab
           accent={tab === 'professional' ? 'secondary' : 'primary'}
           onPress={() => setSpeaking(true)}
+          onLongPress={() => setDialOpen(true)}
+        />
+
+        <CaptureDial
+          open={dialOpen}
+          onClose={() => setDialOpen(false)}
+          onPick={(type, domain) => {
+            setDialOpen(false);
+            setIntent({ domain, type });
+          }}
         />
 
         {showOverlay && (

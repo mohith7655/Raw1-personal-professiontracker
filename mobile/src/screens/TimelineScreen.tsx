@@ -8,7 +8,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { WeekStrip } from '../components/WeekStrip';
 import { dayKey, fromMinutes, hoursLabel, minutesOfDay, shortDate } from '../lib/date';
 import { readiness } from '../lib/health';
-import { checkPoints, pendingPrompts, slotSeenId, weekCheckIns, type Slot } from '../lib/prompts';
+import { checkPoints, dayCheckIns, pendingPrompts, weekCheckIns, type Slot } from '../lib/prompts';
 import { buildTimeline, KIND_DOMAIN, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, hydrationFor, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
@@ -44,13 +44,6 @@ const QUICK_TYPES: { key: QuickKind; label: string }[] = [
  */
 const NO_SELECT = { userSelect: 'none' } as unknown as ViewStyle;
 
-const CHECK_IN_SLOTS: { key: Slot; label: string; at: number }[] = [
-  { key: 'morning', label: 'Morning', at: 8 * 60 + 30 },
-  { key: 'midday', label: 'Midday', at: 12 * 60 },
-  { key: 'afternoon', label: 'Afternoon', at: 16 * 60 + 30 },
-  { key: 'evening', label: 'Evening', at: 20 * 60 },
-  { key: 'night', label: 'Night', at: 22 * 60 + 30 },
-];
 
 /**
  * The tab's single-day view. A date is always selected, and every card reads it.
@@ -92,7 +85,7 @@ export function TimelineScreen({
   const water = hydrationFor(state, selectedDate);
   const healthScore = readiness(state, selectedDate);
   const answered = state.answered[selectedDate] ?? [];
-  const checkIns = CHECK_IN_SLOTS.filter((slot) => answered.includes(slotSeenId(slot.key))).length;
+  const counted = dayCheckIns(state, selectedDate);
   const coverage = dayCoverage(events, water > 0);
   // The rail and the day's score still read the whole day: a filter is a way
   // of looking at the entries, not a claim about what the day contained.
@@ -216,12 +209,30 @@ export function TimelineScreen({
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Timeline" onBack={onBack} />
+      {/* Only when this screen was pushed onto something. As a tab it is a
+          band saying "Timeline" directly above the bar whose Timeline icon is
+          already lit, and directly above a card that now carries the name
+          itself — three statements of the same word before any content. The
+          chevron is the part worth keeping, and it only exists here. */}
+      {onBack ? <ScreenHeader title="Timeline" onBack={onBack} /> : null}
       <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View {...swipe.panHandlers} style={NO_SELECT}>
           <View style={styles.dateHead}>
             <View style={styles.dateHeadText}>
-              <Text style={type.h2}>{selectedDate === today ? 'Today' : shortDate(selectedDate)}</Text>
+              {/* The screen's name on the live day, the day itself once you
+                  have swiped off it — the date is the thing worth saying when
+                  it is not today, and "Your live day" below already says which
+                  of the two you are looking at. */}
+              <View style={styles.titleRow}>
+                <Text style={type.h2}>{selectedDate === today ? 'Timeline' : shortDate(selectedDate)}</Text>
+                {/* The day's score against the heading it belongs to. The card
+                    below still carries it at size with the reason underneath;
+                    this is the number you came for, before any scrolling. */}
+                <View style={styles.scorePill}>
+                  <Text style={styles.scorePillValue}>{coverage.score}</Text>
+                  <Text style={styles.scorePillUnit}>/100</Text>
+                </View>
+              </View>
               <Text style={styles.dateSub}>{selectedDate === today ? 'Your live day' : 'Recorded day'} · swipe to change</Text>
             </View>
             <View style={styles.headActions}>
@@ -273,7 +284,7 @@ export function TimelineScreen({
           </View>
 
           <Card style={styles.metricsCard}>
-            <View style={styles.sectionHead}><Text style={type.eyebrow}>Daily overview</Text><Text style={styles.sectionCount}>{events.length} entries · {checkIns}/5 check-ins</Text></View>
+            <View style={styles.sectionHead}><Text style={type.eyebrow}>Daily overview</Text><Text style={styles.sectionCount}>{events.length} entries · {counted.done}/{counted.total} check-ins</Text></View>
             <View style={styles.metrics}>
               <Metric label="Sleep" value={night ? hoursLabel(night.total) : '—'} accent={color.sleep} />
               <Metric label="Steps" value={metrics?.steps?.toLocaleString() ?? '—'} accent={color.primary} />
@@ -295,7 +306,6 @@ export function TimelineScreen({
             </Pressable>
             <View style={styles.railLegend}>
               <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: color.sleep }]} /><Text style={styles.legendText}>Sleep</Text></View>
-              <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: color.good }]} /><Text style={styles.legendText}>Check-in</Text></View>
               <Text style={styles.legendText}>{zoomed ? 'Exact hour marks' : '24-hour overview'}</Text>
             </View>
           </Card>
@@ -395,7 +405,6 @@ function DayRail({ events, night, answered, zoomed }: { events: TimelineEvent[];
     <View style={styles.railLine} />
     {ticks.map((minute) => <View key={minute} style={[styles.hourTick, { top: place(minute) }]}><Text style={[styles.hourLabel, !zoomed && minute % 360 !== 0 && styles.hidden]}>{fromMinutes(minute)}</Text><View style={styles.hourRule} /></View>)}
     {night && <><View style={[styles.sleepBand, { top: 0, height: place(minutesOfDay(night.wake)) }]} /><View style={[styles.sleepBand, { top: place(minutesOfDay(night.bed)), bottom: 0 }]} />{zoomed && <Text style={styles.sleepLabel}>Asleep · {night.bed} → {night.wake}</Text>}</>}
-    {CHECK_IN_SLOTS.map((slot) => <View key={slot.key} style={[styles.checkMark, { top: place(slot.at), backgroundColor: answered.includes(slotSeenId(slot.key)) ? color.good : color.line }]} />)}
     {stack(marks.map((mark) => place(mark.minute))).map((top, i) => {
       const { event } = marks[i];
       const accent = KIND_DOMAIN[event.kind] === 'personal' ? color.primary : color.secondary;
@@ -442,6 +451,10 @@ function entryPlaceholder(kind: QuickKind) { return ({ emotion: 'How are you fee
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface }, scroll: { flex: 1 }, content: { padding: 16, gap: 14 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  scorePill: { flexDirection: 'row', alignItems: 'baseline', borderRadius: radius.full, backgroundColor: color.primaryFixed, paddingHorizontal: 9, paddingVertical: 3 },
+  scorePillValue: { ...type.small, fontFamily: 'InterBold', fontSize: 13, color: color.primaryInk },
+  scorePillUnit: { ...type.small, fontSize: 10, color: color.primaryInk },
   dateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }, dateHeadText: { flexShrink: 1 }, dateSub: { ...type.small, marginTop: 2 }, headActions: { flexDirection: 'row', alignItems: 'center', gap: 10 }, iconButton: { padding: 4 }, todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 12, paddingVertical: 7 }, todayButtonText: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
   topGrid: { flexDirection: 'row', gap: 10 }, scoreCard: { flex: 1, padding: 14, minHeight: 128 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 8 }, scoreValue: { ...type.metric, color: color.primary }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 4 },
   metricsCard: { padding: 14, gap: 12 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 12, gap: 3 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 11, color: color.water },

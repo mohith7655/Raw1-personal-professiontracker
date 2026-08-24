@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { dayKey } from '../lib/date';
 import { addMonths, isFutureMonth, monthGrid, monthLabel, WEEKDAYS } from '../lib/month';
-import { slotSeenId, SLOTS } from '../lib/prompts';
+import { dayCheckIns } from '../lib/prompts';
 import { useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 
@@ -62,11 +62,14 @@ export function MonthPicker({
   const next = addMonths(cursor.year, cursor.month, 1);
   const canGoForward = !isFutureMonth(next.year, next.month);
 
-  /** Check-ins closed that day, out of five — the strip's measure, per cell. */
-  const doneOn = (date: string) => {
-    const marks = new Set(state.answered[date] ?? []);
-    return SLOTS.filter((slot) => marks.has(slotSeenId(slot))).length;
-  };
+  /**
+   * Check-ins answered that day, out of what was set — the strip's measure.
+   *
+   * Out of the user's own questions rather than five fixed slots, which is
+   * what the rest of the app counts now. A day with nothing set has nothing to
+   * be short of, so its cell reads as empty rather than as a failure.
+   */
+  const doneOn = (date: string) => dayCheckIns(state, date);
 
   return (
     <Modal transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
@@ -114,7 +117,9 @@ export function MonthPicker({
                 // are not a choice: there is nothing recorded on them to show.
                 const ahead = cell.key > today;
                 const on = cell.key === selected;
-                const done = ahead ? 0 : doneOn(cell.key);
+                const counted = ahead ? { done: 0, total: 0 } : doneOn(cell.key);
+                const done = counted.done;
+                const fill = counted.total > 0 ? done / counted.total : 0;
 
                 return (
                   <View key={ci} style={styles.slot}>
@@ -123,7 +128,7 @@ export function MonthPicker({
                       disabled={ahead}
                       accessibilityRole="button"
                       accessibilityState={{ selected: on, disabled: ahead }}
-                      accessibilityLabel={`${cell.day} ${monthLabel(cursor.year, cursor.month)}. ${done} of ${SLOTS.length} check-ins.`}
+                      accessibilityLabel={`${cell.day} ${monthLabel(cursor.year, cursor.month)}. ${done} of ${counted.total} check-ins.`}
                       style={({ pressed }) => [
                         styles.cell,
                         cell.key === today && styles.cellToday,
@@ -149,7 +154,7 @@ export function MonthPicker({
                           <View
                             style={[
                               styles.gaugeFill,
-                              { width: `${(done / SLOTS.length) * 100}%` },
+                              { width: `${fill * 100}%` },
                               on && styles.gaugeFillOn,
                             ]}
                           />

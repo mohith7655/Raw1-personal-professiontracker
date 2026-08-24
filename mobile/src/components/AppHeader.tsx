@@ -2,26 +2,24 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { accentOf, color, hairline, type, type Accent } from '../theme';
+import { color, hairline, type } from '../theme';
 
 /**
  * The bar every screen wears: menu left, wordmark centred, account right.
  *
- * The wordmark takes the current horizon's accent, which makes it the one
- * element on screen that always says which half of the app you are standing
- * in — no label needed, and it survives being glanced at.
+ * The wordmark is the app's name in its own colour, held steady across both
+ * halves of the app. It used to take the current horizon's accent and so said
+ * which half you were standing in; a name that changes colour is a weaker name
+ * than that signal was worth, and the dashboards still differ by accent.
  */
 export function AppHeader({
-  accent = 'primary',
   onMenu,
   onAccount,
 }: {
-  accent?: Accent;
   onMenu: () => void;
   onAccount: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const tone = accentOf(accent);
 
   return (
     <View style={[styles.bar, { paddingTop: insets.top + 8 }]}>
@@ -43,7 +41,13 @@ export function AppHeader({
         </Svg>
       </Pressable>
 
-      <Text style={[styles.wordmark, { color: tone.base }]}>Horizon</Text>
+      <Text
+        style={styles.wordmark}
+        accessibilityRole="header"
+        numberOfLines={1}
+      >
+        RA1 LIFE
+      </Text>
 
       <Pressable
         onPress={onAccount}
@@ -82,5 +86,5 @@ const styles = StyleSheet.create({
   // Equal-width flanks keep the wordmark optically centred whatever sits beside it.
   side: { width: 40 },
   right: { alignItems: 'flex-end' },
-  wordmark: { ...type.h3, fontFamily: 'InterBold', fontSize: 18 },
+  wordmark: { ...type.h3, fontFamily: 'InterBold', fontSize: 18, color: color.brand },
 });

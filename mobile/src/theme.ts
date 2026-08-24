@@ -22,6 +22,16 @@ export const color = {
   secondaryFixed: '#d1fae5',
   secondaryInk: '#065f46',
 
+  /**
+   * The wordmark, and only the wordmark.
+   *
+   * Deliberately outside the accent pair: the name is the one thing on screen
+   * that does not change with which half of the app you are in. Kept clear of
+   * `warn` and `overdue` below, which are close in hue and carry meaning — an
+   * orange that reads as a state is an orange that cannot be a name.
+   */
+  brand: '#ea580c',
+
   /** The ground behind the cards. Cards themselves are white. */
   surface: '#f8f9fa',
   card: '#ffffff',

@@ -13,9 +13,12 @@ import { accentOf, color, radius, type Accent } from '../theme';
  */
 export function VoiceFab({
   onPress,
+  onLongPress,
   accent = 'primary',
 }: {
   onPress: () => void;
+  /** Held: every kind of entry, on an arc — see `CaptureDial`. */
+  onLongPress?: () => void;
   accent?: Accent;
 }) {
   const insets = useSafeAreaInsets();
@@ -24,8 +27,11 @@ export function VoiceFab({
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={260}
       accessibilityRole="button"
       accessibilityLabel="Capture by voice"
+      accessibilityHint="Hold for every kind of entry"
       style={({ pressed }) => [
         styles.fab,
         WEB_PIN,

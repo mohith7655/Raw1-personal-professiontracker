@@ -1,4 +1,4 @@
-import { answeredOn, answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
+import { answeredOn, answeredToday, dueFollowUps } from '../store';
 import { PERSONAL_TYPES, type Ask, type Domain, type EntryType, type MealKind, type State } from '../types';
 import { askTimes } from './asks';
 import { buildTimeline, type TimelineEvent } from './timeline';
@@ -135,132 +135,14 @@ export const SLOTS: Slot[] = ['morning', 'midday', 'afternoon', 'evening', 'nigh
  */
 export const silencingIds = (): string[] => [DISMISSED_ID, ...SLOTS.map(slotSeenId)];
 
-// ── asked every time ────────────────────────────────────────────────────
-
-/**
- * The two questions every check-in ends with, in every slot, answered or not.
- *
- * These are the records that are simply lost if they are not caught the day
- * they happen: a name nobody wrote down is gone by evening, and an idea that
- * was not filed was never had. Both can also happen more than once a day,
- * which is why "already answered" is not a reason to stop asking — unlike a
- * meal or a night's sleep, a second one is a second record, not a correction.
- */
-const ALWAYS: Prompt[] = [
-  {
-    id: 'met',
-    // "today", because this one is asked in every slot including the small
-    // hours, where which day is being asked about is a real question.
-    question: 'Did you meet someone today?',
-    hint: 'A name and where. The app takes it from there and asks about the follow-up.',
-    domain: 'personal',
-    type: 'person',
-  },
-  {
-    id: 'idea',
-    question: 'Any idea worth keeping?',
-    hint: 'A half-formed thought counts.',
-    domain: 'professional',
-    type: 'idea',
-  },
-];
-
-// ── asked by the clock ──────────────────────────────────────────────────
-// Ordered within each slot: the thing most likely to be forgotten first.
-
-type Candidate = Prompt & { slots: Slot[]; missing: (s: State, date: string) => boolean };
-
-const hasMeal = (s: State, date: string, kind: MealKind) =>
-  mealsFor(s, date).some((m) => m.kind === kind);
-
-const CANDIDATES: Candidate[] = [
-  {
-    id: 'sleep',
-    slots: ['morning'],
-    // Names the night on purpose. A night is filed under the day it ended, so
-    // this is asked in the morning about the sleep that just finished — and
-    // "How did you sleep?" left that to be guessed at.
-    question: 'How did you sleep last night?',
-    hint: 'Hours, how much of it was deep — and how rested it left you.',
-    domain: 'personal',
-    type: 'sleep',
-    withEmotion: true,
-    missing: (s, date) => !nightFor(s, date),
-  },
-  {
-    id: 'meal:breakfast',
-    slots: ['morning'],
-    question: 'What did you have for breakfast?',
-    domain: 'personal',
-    type: 'meal',
-    mealKind: 'breakfast',
-    withEmotion: true,
-    missing: (s, date) => !hasMeal(s, date, 'breakfast'),
-  },
-  {
-    id: 'intent',
-    slots: ['morning'],
-    question: 'What has to happen today?',
-    hint: 'One task, not the whole list.',
-    domain: 'professional',
-    type: 'task',
-    missing: (s, date) => tasksFor(s, date).length === 0,
-  },
-  {
-    id: 'meal:lunch',
-    slots: ['midday'],
-    question: 'What did you have for lunch?',
-    domain: 'personal',
-    type: 'meal',
-    mealKind: 'lunch',
-    withEmotion: true,
-    missing: (s, date) => !hasMeal(s, date, 'lunch'),
-  },
-  {
-    id: 'meal:snack',
-    slots: ['afternoon'],
-    question: 'Anything to snack on?',
-    domain: 'personal',
-    type: 'meal',
-    mealKind: 'snack',
-    withEmotion: true,
-    missing: (s, date) => !hasMeal(s, date, 'snack'),
-  },
-  {
-    id: 'mood-day',
-    slots: ['midday', 'afternoon'],
-    question: 'How is the day sitting?',
-    domain: 'personal',
-    type: 'emotion',
-    missing: (s, date) => emotionsFor(s, date).length === 0,
-  },
-  {
-    id: 'meal:dinner',
-    slots: ['evening', 'night'],
-    question: 'What did you have for dinner?',
-    domain: 'personal',
-    type: 'meal',
-    mealKind: 'dinner',
-    withEmotion: true,
-    missing: (s, date) => !hasMeal(s, date, 'dinner'),
-  },
-  {
-    id: 'mood-night',
-    slots: ['evening', 'night'],
-    question: 'How did today land?',
-    domain: 'personal',
-    type: 'emotion',
-    missing: (s, date) => emotionsFor(s, date).length === 0,
-  },
-  {
-    id: 'carry',
-    slots: ['night'],
-    question: 'Anything to carry into tomorrow?',
-    domain: 'professional',
-    type: 'task',
-    missing: (s, date) => tasksFor(s, date).length === 0,
-  },
-];
+// ── what gets asked ────────────────────────────────────────────────────
+//
+// Nothing, unless the user said so. The app used to carry sixteen questions
+// of its own plus two asked at the end of every check-in, which meant the
+// journal arrived already holding opinions about what a day should contain —
+// breakfast, a person met, an idea worth keeping. Those are now the user's to
+// write, in Questions, and to place, with a trigger. What is left here is the
+// plumbing that raises them.
 
 /**
  * The questions worth asking right now.
@@ -273,7 +155,6 @@ const CANDIDATES: Candidate[] = [
  * a day already filled in still gets asked those two.
  */
 export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
-  const slot = slotOf(now);
   const date = dayKey(now);
   // Read against the day being asked about, not today: a slot reopened from
   // the rail is filling in that day, and today's answers say nothing about it.
@@ -308,17 +189,9 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       personId: person.id,
     }));
 
-  const slotAsks: Prompt[] = CANDIDATES.filter(
-    (c) => c.slots.includes(slot) && c.missing(state, date),
-  )
-    .map(({ slots: _slots, missing: _missing, ...prompt }) => prompt)
-    .filter((p) => !skipped.has(p.id));
-
   // One budget, spent in priority order. Slicing the joined list rather than
   // each part keeps the total fixed however the day is made up.
-  const budgeted = [...timed, ...followUps, ...slotAsks].slice(0, MAX_SLOT_PROMPTS);
-
-  return [...budgeted, ...ALWAYS];
+  return [...timed, ...followUps].slice(0, MAX_SLOT_PROMPTS);
 }
 
 // ── the day as a line ───────────────────────────────────────────────────
@@ -524,7 +397,21 @@ export function checkPoints(
       };
     });
 
-  return [...slots, ...triggers, ...asks].sort((a, b) => a.at - b.at);
+  /**
+   * A slot earns its place on the rail by holding something.
+   *
+   * The five slots used to carry the app's own questions, so each was always
+   * worth drawing. With only the user's questions and triggers left, a slot
+   * asks nothing of its own — so one that neither holds a record nor has a
+   * question falling in its hours would be a mark standing for an hour that
+   * happened, which the clock already says. The user's own points are never
+   * dropped: they were asked for by name.
+   */
+  const heldSlots = slots.filter(
+    (point) => point.questions.length > 0 || point.entries.length > 0,
+  );
+
+  return [...heldSlots, ...triggers, ...asks].sort((a, b) => a.at - b.at);
 }
 
 /**
@@ -597,12 +484,8 @@ export function shouldAutoOpen(state: State, now: Date = new Date()): boolean {
  * in the day say what it is holding before it gets there. The two always-asked
  * questions close the list here as they do everywhere else.
  */
-export function slotQuestions(state: State, slot: Slot, date: string = dayKey()): string[] {
-  const skipped = new Set(answeredOn(state, date));
-  const own = CANDIDATES.filter(
-    (c) => c.slots.includes(slot) && c.missing(state, date) && !skipped.has(c.id),
-  ).map((c) => c.question);
-  return [...own, ...ALWAYS.map((p) => p.question)];
+export function slotQuestions(_state: State, _slot: Slot, _date: string = dayKey()): string[] {
+  return [];
 }
 
 // ── the week as a strip ─────────────────────────────────────────────────
@@ -647,18 +530,53 @@ export function weekCheckIns(
     const at = new Date(end);
     at.setDate(at.getDate() - back);
     const date = dayKey(at);
-    const marks = new Set(state.answered[date] ?? []);
+    const counted = dayCheckIns(state, date);
     out.push({
       date,
       initial: WEEK_INITIAL[at.getDay()],
-      done: SLOTS.filter((slot) => marks.has(slotSeenId(slot))).length,
-      total: SLOTS.length,
+      done: counted.done,
+      total: counted.total,
       isToday: date === today,
       future: false,
     });
   }
 
   return out;
+}
+
+/**
+ * A day's check-ins, counted from the user's own questions.
+ *
+ * Was the five fixed slots, which stopped meaning anything once they stopped
+ * asking: a day could read 0 of 5 while every question the user actually set
+ * had been answered. A trigger counts once however many questions it raises —
+ * it is one moment being answered — and is done when all of them are.
+ */
+export function dayCheckIns(state: State, date: string): { done: number; total: number } {
+  const answered = new Set(answeredOn(state, date));
+  const spoken = new Set<string>();
+  let done = 0;
+  let total = 0;
+
+  for (const trigger of state.triggers) {
+    // Place triggers are left out for the same reason the rail leaves them
+    // out: the day does not know whether you went.
+    if (!trigger.enabled || describe(state, trigger).at === null) continue;
+    const asks = trigger.askIds
+      .map((id) => state.asks.find((a) => a.id === id))
+      .filter((a): a is NonNullable<typeof a> => !!a);
+    for (const ask of asks) spoken.add(ask.id);
+    total += 1;
+    if (asks.length > 0 && asks.every((ask) => answered.has(askId(ask.id)))) done += 1;
+  }
+
+  for (const ask of state.asks) {
+    if (!ask.enabled || spoken.has(ask.id)) continue;
+    total += 1;
+    if (answered.has(askId(ask.id))) done += 1;
+  }
+
+  return { done, total };
 }
 
 const WEEK_INITIAL = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -678,9 +596,13 @@ const WEEK_INITIAL = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 export function promptsFor(state: State, date: string): Prompt[] {
   const skipped = new Set(state.answered[date] ?? []);
 
-  const own: Prompt[] = CANDIDATES.filter((c) => c.missing(state, date))
-    .map(({ slots: _slots, missing: _missing, ...prompt }) => prompt)
-    .filter((p) => !skipped.has(p.id));
-
-  return [...own, ...ALWAYS.filter((p) => !skipped.has(p.id))];
+  return state.asks
+    .filter((ask) => ask.enabled && !skipped.has(askId(ask.id)))
+    .map((ask) => ({
+      id: askId(ask.id),
+      question: ask.question,
+      domain: PERSONAL_TYPES.includes(ask.type) ? ('personal' as Domain) : ('professional' as Domain),
+      type: ask.type,
+      withEmotion: ask.type === 'meal',
+    }));
 }

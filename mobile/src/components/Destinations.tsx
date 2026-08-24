@@ -6,20 +6,28 @@ import { color, hairline, type } from '../theme';
 /** Everywhere the four tabs do not go. */
 export type Destination = 'timeline' | 'questions' | 'triggers' | 'calendar' | 'sleep' | 'account';
 
+/**
+ * What the menu offers: the two places you decide what the app asks, and the
+ * account behind them.
+ *
+ * Timeline, the month grid and sleep insights are deliberately absent. Timeline
+ * is a tab — a menu row pointing at a lit tab icon is a second door into the
+ * room you are standing in. The other two are reached from the places that
+ * raise them: the calendar from the day header's icon, sleep insights from the
+ * Personal horizon. A menu listing everywhere is a table of contents; this one
+ * lists the things you come here to change.
+ */
 export const DESTINATIONS: { key: Destination; label: string; hint: string }[] = [
-  {
-    key: 'questions',
-    label: 'Asking & reminders',
-    hint: 'Every question, every nudge, and when each one happens',
-  },
   {
     key: 'triggers',
     label: 'Triggers',
     hint: 'Questions raised by a moment you named — a time, or a place',
   },
-  { key: 'timeline', label: 'Timeline', hint: 'Both horizons in one chronology' },
-  { key: 'calendar', label: 'Month grid', hint: 'A figure and a fill bar per day' },
-  { key: 'sleep', label: 'Sleep insights', hint: 'The last fortnight, night by night' },
+  {
+    key: 'questions',
+    label: 'Asking & reminders',
+    hint: 'Every question, every nudge, and when each one happens',
+  },
   { key: 'account', label: 'Account', hint: 'Sign-in, Health Connect, reminders' },
 ];
 
