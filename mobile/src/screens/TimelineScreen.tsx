@@ -7,8 +7,9 @@ import { Card, EmptyState } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { WeekStrip } from '../components/WeekStrip';
 import { dayKey, fromMinutes, hoursLabel, minutesOfDay, shortDate } from '../lib/date';
+import { dayFeeling } from '../lib/feeling';
 import { readiness } from '../lib/health';
-import { checkPoints, dayCheckIns, pendingPrompts, weekCheckIns, type Slot } from '../lib/prompts';
+import { checkPoints, pendingPrompts, slotSeenId, weekCheckIns, type Slot } from '../lib/prompts';
 import { buildTimeline, KIND_DOMAIN, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, hydrationFor, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
@@ -21,6 +22,14 @@ type QuickKind = 'sleep' | 'emotion' | 'meal' | 'task' | 'idea' | 'meeting';
  * has been recorded under it. `meeting` is the one that differs by more than
  * capitals, which is why this is a map rather than a title-case call.
  */
+const CHECK_IN_SLOTS: { key: Slot; label: string; at: number }[] = [
+  { key: 'morning', label: 'Morning', at: 8 * 60 + 30 },
+  { key: 'midday', label: 'Midday', at: 12 * 60 },
+  { key: 'afternoon', label: 'Afternoon', at: 16 * 60 + 30 },
+  { key: 'evening', label: 'Evening', at: 20 * 60 },
+  { key: 'night', label: 'Night', at: 22 * 60 + 30 },
+];
+
 const QUICK_KIND: Record<QuickKind, TimelineKind> = {
   sleep: 'Sleep',
   emotion: 'Emotion',
@@ -85,8 +94,8 @@ export function TimelineScreen({
   const water = hydrationFor(state, selectedDate);
   const healthScore = readiness(state, selectedDate);
   const answered = state.answered[selectedDate] ?? [];
-  const counted = dayCheckIns(state, selectedDate);
-  const coverage = dayCoverage(events, water > 0);
+  const checkIns = CHECK_IN_SLOTS.filter((slot) => answered.includes(slotSeenId(slot.key))).length;
+  const feeling = dayFeeling(state, selectedDate);
   // The rail and the day's score still read the whole day: a filter is a way
   // of looking at the entries, not a claim about what the day contained.
   const shown = React.useMemo(
@@ -100,7 +109,24 @@ export function TimelineScreen({
   // Normally the seven days up to today; slid back only far enough to keep a
   // day reached by swiping inside the strip.
   const weekEnd = selectedDate >= shiftDate(today, -6) ? today : shiftDate(selectedDate, 3);
-  const week = weekCheckIns(state, now, weekEnd);
+  /**
+   * Each column carries its own day's score, so the week reads as seven days
+   * rather than seven bars.
+   *
+   * Memoised because scoring a day reads a fortnight of health history behind
+   * it, and this does it seven times. `now` is deliberately not a dependency:
+   * it is a fresh Date every render, so listing it would rebuild this on every
+   * keystroke in the entry box while changing nothing — the strip's window is
+   * `weekEnd`, and that is in the list.
+   */
+  const week = React.useMemo(
+    () =>
+      weekCheckIns(state, now, weekEnd).map((day) => ({
+        ...day,
+        score: dayFeeling(state, day.date).score,
+      })),
+    [state, weekEnd], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   /**
    * What has been recorded under the selected chip, across the week on screen.
    *
@@ -223,16 +249,7 @@ export function TimelineScreen({
                   have swiped off it — the date is the thing worth saying when
                   it is not today, and "Your live day" below already says which
                   of the two you are looking at. */}
-              <View style={styles.titleRow}>
-                <Text style={type.h2}>{selectedDate === today ? 'Timeline' : shortDate(selectedDate)}</Text>
-                {/* The day's score against the heading it belongs to. The card
-                    below still carries it at size with the reason underneath;
-                    this is the number you came for, before any scrolling. */}
-                <View style={styles.scorePill}>
-                  <Text style={styles.scorePillValue}>{coverage.score}</Text>
-                  <Text style={styles.scorePillUnit}>/100</Text>
-                </View>
-              </View>
+              <Text style={type.h2}>{selectedDate === today ? 'Timeline' : shortDate(selectedDate)}</Text>
               <Text style={styles.dateSub}>{selectedDate === today ? 'Your live day' : 'Recorded day'} · swipe to change</Text>
             </View>
             <View style={styles.headActions}>
@@ -273,8 +290,14 @@ export function TimelineScreen({
           <View style={styles.topGrid}>
             <Card style={styles.scoreCard}>
               <Text style={type.eyebrow}>Day score</Text>
-              <View style={styles.scoreLine}><Text style={styles.scoreValue}>{coverage.score}</Text><Text style={styles.scoreDenom}>/100</Text></View>
-              <Text style={styles.scoreCaption}>{coverage.complete} of 5 daily inputs logged</Text>
+              <View style={styles.scoreLine}><Text style={[styles.scoreValue, feeling.score === null && styles.scoreOff]}>{feeling.score ?? '—'}</Text><Text style={styles.scoreDenom}>/100</Text></View>
+              {/* The two halves the figure is an average of. Shown because the
+                  average hides the thing worth knowing: a 60 built from a good
+                  mood and a tired body is a different day from a 60 built the
+                  other way round, and only one of them is worth acting on. */}
+              <Half label="Emotional" value={feeling.mood} tone={color.primary} />
+              <Half label="Physical" value={feeling.body} tone={color.secondary} />
+              <Text style={styles.scoreCaption} numberOfLines={2}>{feeling.caption}</Text>
             </Card>
             <Card style={styles.scoreCard}>
               <Text style={type.eyebrow}>Readiness</Text>
@@ -284,7 +307,7 @@ export function TimelineScreen({
           </View>
 
           <Card style={styles.metricsCard}>
-            <View style={styles.sectionHead}><Text style={type.eyebrow}>Daily overview</Text><Text style={styles.sectionCount}>{events.length} entries · {counted.done}/{counted.total} check-ins</Text></View>
+            <View style={styles.sectionHead}><Text style={type.eyebrow}>Daily overview</Text><Text style={styles.sectionCount}>{events.length} entries · {checkIns}/5 check-ins</Text></View>
             <View style={styles.metrics}>
               <Metric label="Sleep" value={night ? hoursLabel(night.total) : '—'} accent={color.sleep} />
               <Metric label="Steps" value={metrics?.steps?.toLocaleString() ?? '—'} accent={color.primary} />
@@ -306,6 +329,7 @@ export function TimelineScreen({
             </Pressable>
             <View style={styles.railLegend}>
               <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: color.sleep }]} /><Text style={styles.legendText}>Sleep</Text></View>
+              <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: color.good }]} /><Text style={styles.legendText}>Check-in</Text></View>
               <Text style={styles.legendText}>{zoomed ? 'Exact hour marks' : '24-hour overview'}</Text>
             </View>
           </Card>
@@ -405,6 +429,7 @@ function DayRail({ events, night, answered, zoomed }: { events: TimelineEvent[];
     <View style={styles.railLine} />
     {ticks.map((minute) => <View key={minute} style={[styles.hourTick, { top: place(minute) }]}><Text style={[styles.hourLabel, !zoomed && minute % 360 !== 0 && styles.hidden]}>{fromMinutes(minute)}</Text><View style={styles.hourRule} /></View>)}
     {night && <><View style={[styles.sleepBand, { top: 0, height: place(minutesOfDay(night.wake)) }]} /><View style={[styles.sleepBand, { top: place(minutesOfDay(night.bed)), bottom: 0 }]} />{zoomed && <Text style={styles.sleepLabel}>Asleep · {night.bed} → {night.wake}</Text>}</>}
+    {CHECK_IN_SLOTS.map((slot) => <View key={slot.key} style={[styles.checkMark, { top: place(slot.at), backgroundColor: answered.includes(slotSeenId(slot.key)) ? color.good : color.line }]} />)}
     {stack(marks.map((mark) => place(mark.minute))).map((top, i) => {
       const { event } = marks[i];
       const accent = KIND_DOMAIN[event.kind] === 'personal' ? color.primary : color.secondary;
@@ -430,33 +455,64 @@ function stack(tops: number[], gap = 15): number[] {
   });
 }
 
+/**
+ * One record on the day.
+ *
+ * A task still open is drawn in the overdue red, and its node with it. Every
+ * other row on this list is a thing that happened and is finished happening —
+ * a meal eaten, a person met. A task is the one record that is a claim about
+ * the future, so it is the one worth marking while it is still outstanding.
+ */
 function EventRow({ event, last }: { event: TimelineEvent; last: boolean }) {
-  const accent = event.domain === 'personal' ? color.primary : color.secondary;
-  return <View style={styles.event}><Text style={styles.eventTime}>{event.time || '—'}</Text><View style={styles.spine}>{!last && <View style={styles.spineLine} />}<View style={[styles.node, { backgroundColor: accent }]} /></View><View style={styles.eventBody}><Text style={styles.eventKind}>{event.kind}</Text><Text style={[type.body, event.closed && styles.closed]}>{event.title}</Text>{event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}</View></View>;
+  const open = event.kind === 'Task' && !event.closed;
+  const accent = open
+    ? color.overdue
+    : event.domain === 'personal'
+      ? color.primary
+      : color.secondary;
+  return <View style={styles.event}><Text style={styles.eventTime}>{event.time || '—'}</Text><View style={styles.spine}>{!last && <View style={styles.spineLine} />}<View style={[styles.node, { backgroundColor: accent }]} /></View><View style={styles.eventBody}><Text style={[styles.eventKind, open && styles.kindDue]}>{open ? 'Task · due' : event.kind}</Text><Text style={[type.body, open && styles.due, event.closed && styles.closed]}>{event.title}</Text>{event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}</View></View>;
 }
 
 function Metric({ label, value, accent }: { label: string; value: string; accent: string }) {
   return <View style={styles.metric}><Text style={styles.metricLabel}>{label}</Text><Text style={[styles.metricValue, { color: accent }]}>{value}</Text></View>;
 }
 
-function dayCoverage(events: TimelineEvent[], hasWater: boolean) {
-  const kinds = new Set(events.map((event) => event.kind));
-  const values = [kinds.has('Sleep'), kinds.has('Emotion'), kinds.has('Meal'), hasWater, kinds.has('Task') || kinds.has('Idea') || kinds.has('Meeting')];
-  const complete = values.filter(Boolean).length;
-  return { complete, score: Math.round((complete / values.length) * 100) };
-}
-
 function shiftDate(date: string, days: number): string { const at = new Date(`${date}T12:00:00`); at.setDate(at.getDate() + days); return dayKey(at); }
 function entryPlaceholder(kind: QuickKind) { return ({ emotion: 'How are you feeling?', meal: 'What did you eat?', task: 'What needs doing?', idea: 'Capture an idea', meeting: 'Meeting title, optional time' } as Record<Exclude<QuickKind, 'sleep'>, string>)[kind as Exclude<QuickKind, 'sleep'>]; }
 
+/**
+ * One half of the day score: a word, a bar, a figure.
+ *
+ * The bar is the point — two numbers side by side have to be compared, where
+ * two bars are compared for you. An absent half draws its track empty rather
+ * than at zero, because "not recorded" and "as bad as it gets" are opposite
+ * things that a bar at nought would say identically.
+ */
+function Half({ label, value, tone }: { label: string; value: number | null; tone: string }) {
+  return (
+    <View style={styles.half}>
+      <Text style={styles.halfLabel}>{label}</Text>
+      <View style={styles.halfTrack}>
+        {value !== null && (
+          <View style={[styles.halfFill, { width: `${value}%`, backgroundColor: tone }]} />
+        )}
+      </View>
+      <Text style={[styles.halfValue, value === null && styles.scoreOff]}>{value ?? '–'}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface }, scroll: { flex: 1 }, content: { padding: 16, gap: 14 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  scorePill: { flexDirection: 'row', alignItems: 'baseline', borderRadius: radius.full, backgroundColor: color.primaryFixed, paddingHorizontal: 9, paddingVertical: 3 },
-  scorePillValue: { ...type.small, fontFamily: 'InterBold', fontSize: 13, color: color.primaryInk },
-  scorePillUnit: { ...type.small, fontSize: 10, color: color.primaryInk },
   dateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }, dateHeadText: { flexShrink: 1 }, dateSub: { ...type.small, marginTop: 2 }, headActions: { flexDirection: 'row', alignItems: 'center', gap: 10 }, iconButton: { padding: 4 }, todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 12, paddingVertical: 7 }, todayButtonText: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
   topGrid: { flexDirection: 'row', gap: 10 }, scoreCard: { flex: 1, padding: 14, minHeight: 128 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 8 }, scoreValue: { ...type.metric, color: color.primary }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 4 },
+  due: { color: color.overdue },
+  kindDue: { color: color.overdue },
+  half: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
+  halfLabel: { ...type.small, fontSize: 10, color: color.inkFaint, width: 56 },
+  halfTrack: { flex: 1, height: 4, borderRadius: radius.full, backgroundColor: color.line, overflow: 'hidden' },
+  halfFill: { height: 4, borderRadius: radius.full },
+  halfValue: { ...type.small, fontSize: 10, fontFamily: 'InterSemiBold', width: 20, textAlign: 'right' },
   metricsCard: { padding: 14, gap: 12 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 12, gap: 3 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 11, color: color.water },
   railCard: { padding: 14, gap: 10 }, railHint: { ...type.small, fontSize: 11, marginTop: 2 }, sleepSummary: { ...type.small, fontFamily: 'InterSemiBold', color: color.sleep }, rail: { marginLeft: 44, position: 'relative', marginTop: 2 }, railLine: { position: 'absolute', top: 0, bottom: 0, left: 12, width: 2, backgroundColor: color.line }, hourTick: { position: 'absolute', left: -44, right: 0, flexDirection: 'row', alignItems: 'center', marginTop: -7 }, hourLabel: { ...type.small, width: 36, fontSize: 10, color: color.inkFaint }, hourRule: { flex: 1, height: hairline.borderWidth, backgroundColor: color.line }, hidden: { opacity: 0 }, sleepBand: { position: 'absolute', left: 5, width: 14, backgroundColor: color.sleep, opacity: 0.22, borderRadius: radius.full }, sleepLabel: { position: 'absolute', left: 26, top: 4, ...type.small, color: color.sleep, fontFamily: 'InterSemiBold', fontSize: 11 }, checkMark: { position: 'absolute', left: 8, width: 10, height: 10, borderRadius: radius.full, marginTop: -5, borderWidth: 2, borderColor: color.card }, railEvent: { position: 'absolute', left: 27, right: 0, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -8 }, railEventDot: { width: 8, height: 8, borderRadius: radius.full }, railEventText: { ...type.small, fontFamily: 'InterMedium', fontSize: 11, flex: 1 }, railLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }, legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, legendDot: { width: 8, height: 8, borderRadius: radius.full }, legendText: { ...type.small, fontSize: 11 },
   captureCard: { padding: 14, gap: 12 }, chips: { gap: 8 }, chip: { borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12 }, chipTextOn: { color: color.onAccent }, entryRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.md, overflow: 'hidden' }, entryInput: { ...type.body, flex: 1, paddingHorizontal: 12, paddingVertical: 10, minWidth: 0 }, saveButton: { backgroundColor: color.primary, justifyContent: 'center', paddingHorizontal: 16 }, saveButtonOff: { backgroundColor: color.inkFaint }, saveButtonText: { ...type.button, color: color.onAccent },

@@ -23,6 +23,23 @@ import { PERSONAL_TYPES, TYPE_LABEL, type Domain, type EntryType } from '../type
 /** In the order asked for: what gets filed most, nearest the thumb. */
 const DIAL: EntryType[] = ['idea', 'person', 'emotion', 'meal', 'sleep', 'task', 'meeting'];
 
+/**
+ * Shorter than `TYPE_LABEL`, because a bubble is not a row.
+ *
+ * "Emotion" and "Meeting" both wrap inside 46 points, and a word broken across
+ * two lines in a circle reads as damage. These are the same seven things said
+ * in one line each; the sheet that opens still names them in full.
+ */
+const SHORT: Record<EntryType, string> = {
+  idea: 'Idea',
+  person: 'Person',
+  emotion: 'Mood',
+  meal: 'Meal',
+  sleep: 'Sleep',
+  task: 'Task',
+  meeting: 'Meet',
+};
+
 /** The arc, in degrees: 180° is due left of the microphone, 90° straight up. */
 const FROM = 184;
 const TO = 92;
@@ -32,10 +49,13 @@ const BUBBLE = 46;
 
 export function CaptureDial({
   open,
+  pending,
   onPick,
   onClose,
 }: {
   open: boolean;
+  /** Kinds the day is still waiting on — marked, not reordered. */
+  pending?: Set<EntryType>;
   onPick: (type: EntryType, domain: Domain) => void;
   onClose: () => void;
 }) {
@@ -86,7 +106,21 @@ export function CaptureDial({
         const right = centreRight - RADIUS * Math.cos(angle) - BUBBLE / 2;
         const bottom = centreBottom + RADIUS * Math.sin(angle) - BUBBLE / 2;
         const domain: Domain = PERSONAL_TYPES.includes(entry) ? 'personal' : 'professional';
-        const tone = accentOf(domain === 'personal' ? 'primary' : 'secondary');
+        const due = pending?.has(entry) === true;
+        /**
+         * Outstanding beats which half of the app it belongs to.
+         *
+         * The accent says where a record files, which is a fact you already
+         * know by the time you are holding the button — you picked the word.
+         * What you cannot know by looking is which of them the day has asked
+         * for and not been given, and a dot in the corner of a blue circle is
+         * not an answer to that: the circle still reads as blue. So a kind
+         * that is waiting takes the overdue tone outright, and the two states
+         * are told apart at the distance the dial is actually read from.
+         */
+        const tone = due
+          ? { base: color.overdue, fixed: color.overdueFixed, ink: color.overdue }
+          : accentOf(domain === 'personal' ? 'primary' : 'secondary');
 
         return (
           <Animated.View
@@ -109,15 +143,15 @@ export function CaptureDial({
             <Pressable
               onPress={() => onPick(entry, domain)}
               accessibilityRole="button"
-              accessibilityLabel={`Record ${TYPE_LABEL[entry].toLowerCase()}`}
+              accessibilityLabel={`Record ${TYPE_LABEL[entry].toLowerCase()}${due ? ', still to answer today' : ''}`}
               style={({ pressed }) => [
                 styles.bubble,
                 { backgroundColor: tone.fixed, borderColor: tone.base },
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={[styles.label, { color: tone.ink }]} numberOfLines={2}>
-                {TYPE_LABEL[entry]}
+              <Text style={[styles.label, { color: tone.ink }]} numberOfLines={1}>
+                {SHORT[entry]}
               </Text>
             </Pressable>
           </Animated.View>

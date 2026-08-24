@@ -5,7 +5,7 @@ import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type Place, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State } from './types';
+import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type Place, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -33,6 +33,7 @@ const EMPTY: State = {
   asks: [],
   places: [],
   triggers: [],
+  tags: [],
   sleepSync: DEFAULT_SLEEP_SYNC,
   autoCheckIn: true,
   answered: {},
@@ -656,6 +657,34 @@ export const actions = {
 
   removeTrigger(triggerId: string) {
     commit({ ...state, triggers: state.triggers.filter((t) => t.id !== triggerId) });
+  },
+
+  // ── tags ──────────────────────────────────────────────────────────────
+
+  /**
+   * A label of the user's own. Duplicate names are refused rather than merged:
+   * two tags reading "knowledge" are indistinguishable in a list, and picking
+   * the wrong one is a mistake with no visible symptom.
+   */
+  addTag(label: string, icon: string, color: string): Tag | null {
+    const name = label.trim();
+    if (!name) return null;
+    if (state.tags.some((t) => t.label.toLowerCase() === name.toLowerCase())) return null;
+
+    const tag: Tag = { id: id(), label: name, icon, color };
+    commit({ ...state, tags: [...state.tags, tag] });
+    return tag;
+  },
+
+  updateTag(tagId: string, patch: Partial<Omit<Tag, 'id'>>) {
+    commit({
+      ...state,
+      tags: state.tags.map((t) => (t.id === tagId ? { ...t, ...patch } : t)),
+    });
+  },
+
+  removeTag(tagId: string) {
+    commit({ ...state, tags: state.tags.filter((t) => t.id !== tagId) });
   },
 
   removeAsk(askId: string) {

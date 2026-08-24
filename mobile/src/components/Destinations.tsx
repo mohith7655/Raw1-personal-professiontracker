@@ -4,7 +4,7 @@ import Svg, { Path } from 'react-native-svg';
 import { color, hairline, type } from '../theme';
 
 /** Everywhere the four tabs do not go. */
-export type Destination = 'timeline' | 'questions' | 'triggers' | 'calendar' | 'sleep' | 'account';
+export type Destination = 'timeline' | 'questions' | 'triggers' | 'tags' | 'calendar' | 'sleep' | 'account';
 
 /**
  * What the menu offers: the two places you decide what the app asks, and the
@@ -22,6 +22,11 @@ export const DESTINATIONS: { key: Destination; label: string; hint: string }[] =
     key: 'triggers',
     label: 'Triggers',
     hint: 'Questions raised by a moment you named — a time, or a place',
+  },
+  {
+    key: 'tags',
+    label: 'Tags',
+    hint: 'Your own labels for what you record — a word, an icon, a colour',
   },
   {
     key: 'questions',

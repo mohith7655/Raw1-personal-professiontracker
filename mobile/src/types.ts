@@ -342,6 +342,60 @@ export const DEFAULT_REMINDERS: Reminders = {
 /** A renamed reminder still has to say something. */
 export const MAX_REMINDER_LABEL = 24;
 
+/**
+ * A label the user made, laid across the records they already keep.
+ *
+ * Not a replacement for `EntryType`, which is the shape of a record — a meal
+ * has a kind, a night has hours. A tag is what the user calls a thing:
+ * "knowledge", "eating out", "deep work". The seven types are the app's
+ * vocabulary and these are the user's, which is why they sit on top rather
+ * than instead.
+ *
+ * The colour dresses the text and nothing else. A row tinted end to end reads
+ * as a status — something is wrong, something is due — and a tag is not a
+ * status; it is a name. Colouring only the word keeps it a name.
+ */
+export type Tag = {
+  id: string;
+  label: string;
+  /** One of `TAG_ICONS`. Stored by name so the set can grow without migration. */
+  icon: string;
+  /** One of `TAG_COLORS`. Applied to the tag's own text, never to a surface. */
+  color: string;
+};
+
+/** The icons a tag can wear. Drawn in `TagGlyph`. */
+export const TAG_ICONS = [
+  'book',
+  'bulb',
+  'meal',
+  'heart',
+  'star',
+  'flag',
+  'box',
+  'tag',
+] as const;
+
+export type TagIcon = (typeof TAG_ICONS)[number];
+
+/**
+ * The colours a tag can take.
+ *
+ * Text colours, so every one of these is dark enough to read on white — the
+ * palette's own accents plus enough spread that eight tags stay tellable
+ * apart at a glance.
+ */
+export const TAG_COLORS = [
+  '#1d4ed8',
+  '#065f46',
+  '#b45309',
+  '#be123c',
+  '#6d28d9',
+  '#0e7490',
+  '#4d7c0f',
+  '#374151',
+] as const;
+
 export type State = {
   nights: Night[];
   /** date -> what the watch measured that day. Read-only, from Health Connect. */
@@ -372,6 +426,8 @@ export type State = {
   places: Place[];
   /** What raises a set of questions: a clock time, or arriving somewhere. */
   triggers: Trigger[];
+  /** The user's own labels, laid across the records the app already keeps. */
+  tags: Tag[];
   sleepSync: SleepSync;
   /**
    * Whether opening the app may raise the check-in on its own.

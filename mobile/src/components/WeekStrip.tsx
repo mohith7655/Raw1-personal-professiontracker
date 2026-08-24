@@ -31,7 +31,8 @@ export function WeekStrip({
   onStep,
   canGoForward = true,
 }: {
-  days: DayCheckIns[];
+  /** Each day's counts, optionally carrying that day's score. */
+  days: (DayCheckIns & { score?: number | null })[];
   /** The day the rest of the screen is showing, outlined here. */
   selected?: string;
   /** Omitted where the strip is only a summary — then nothing is tappable. */
@@ -98,13 +99,24 @@ export function WeekStrip({
               disabled={!onSelect}
               accessibilityRole={onSelect ? 'button' : undefined}
               accessibilityState={onSelect ? { selected: on } : undefined}
-              accessibilityLabel={`${shortDate(day.date)}. ${day.done} of ${day.total} check-ins.`}
+              accessibilityLabel={`${shortDate(day.date)}. ${
+                day.score === null || day.score === undefined
+                  ? 'no score'
+                  : `scored ${day.score} out of 100`
+              }. ${day.done} of ${day.total} check-ins.`}
               style={({ pressed }) => [
                 styles.day,
                 on && styles.dayOn,
                 pressed && onSelect && styles.pressed,
               ]}
             >
+              {/* The day's figure over its own column. The bars say how much
+                  was recorded; the number says how the day went, and the two
+                  are not the same question. A dash where nothing was tagged,
+                  so an unscored day reads as unanswered rather than as zero. */}
+              <Text style={[styles.score, day.isToday && styles.scoreToday]}>
+                {day.score ?? '–'}
+              </Text>
               <View style={styles.stack}>
                 {/* Top segment first: the column fills upward. */}
                 {Array.from({ length: day.total }, (_, i) => day.total - 1 - i).map((level) => (
@@ -176,6 +188,14 @@ const styles = StyleSheet.create({
   // Today is the one column still in progress, so it takes the live accent
   // rather than the settled green the finished days wear.
   segmentToday: { backgroundColor: color.primaryFixed },
+  score: {
+    ...type.small,
+    fontSize: 10,
+    fontFamily: 'InterSemiBold',
+    color: color.inkFaint,
+    marginBottom: 3,
+  },
+  scoreToday: { color: color.primaryInk },
   initial: { ...type.small, fontSize: 10.5, color: color.inkFaint },
   initialToday: { color: color.primary, fontFamily: 'InterSemiBold' },
 });

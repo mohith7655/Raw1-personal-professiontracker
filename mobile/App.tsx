@@ -55,12 +55,13 @@ import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { QuestionsScreen } from './src/screens/QuestionsScreen';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
+import { TagsScreen } from './src/screens/TagsScreen';
 import { TriggersScreen } from './src/screens/TriggersScreen';
 import { syncSleep } from './src/sleepSync';
 import { applyPulled, actions, getState, hydrate, isEmptyJournal, subscribeStore, unloadStore } from './src/store';
 import { cancelPush, pullState, resetSync, schedulePush } from './src/cloud';
 import { color, TRANSITION_MS, type } from './src/theme';
-import type { Domain } from './src/types';
+import type { Domain, EntryType } from './src/types';
 
 type Screen =
   | 'dashboard'
@@ -73,7 +74,8 @@ type Screen =
   | 'metric'
   | 'timeline'
   | 'questions'
-  | 'triggers';
+  | 'triggers'
+  | 'tags';
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -155,6 +157,23 @@ export default function App() {
   const [speaking, setSpeaking] = React.useState(false);
   /** The microphone held down: every kind of entry, on an arc around it. */
   const [dialOpen, setDialOpen] = React.useState(false);
+
+  /**
+   * Which kinds the day is still waiting on, for the dial to mark.
+   *
+   * Read from the same queue the check-in raises, so a dot on the dial and a
+   * question in the sheet can never disagree about what is outstanding. Only
+   * computed while the dial is open — it walks the day, and nothing looks at
+   * it the rest of the time.
+   */
+  const pendingKinds = React.useMemo(() => {
+    if (!dialOpen) return undefined;
+    const kinds = new Set<EntryType>();
+    for (const prompt of pendingPrompts(getState())) {
+      if (prompt.type) kinds.add(prompt.type);
+    }
+    return kinds;
+  }, [dialOpen]);
   // The check-in's queue, frozen for the duration of the check-in; null closed.
   /**
    * The check-in on screen: its questions, and which point on the day it is
@@ -581,6 +600,7 @@ export default function App() {
 
         <CaptureDial
           open={dialOpen}
+          pending={pendingKinds}
           onClose={() => setDialOpen(false)}
           onPick={(type, domain) => {
             setDialOpen(false);
@@ -655,6 +675,7 @@ export default function App() {
             )}
             {screen === 'questions' && <QuestionsScreen onBack={() => go('dashboard')} />}
             {screen === 'triggers' && <TriggersScreen onBack={() => go('dashboard')} />}
+            {screen === 'tags' && <TagsScreen onBack={() => go('dashboard')} />}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />
             )}
