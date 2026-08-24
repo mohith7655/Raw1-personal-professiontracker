@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
-import type { State } from '../types';
+import { runsOn, type State } from '../types';
 
 /**
  * What happens when a fence is crossed.
@@ -23,7 +23,14 @@ export type FencePlan = Record<
   string,
   {
     placeName: string;
-    triggers: { id: string; label: string; on: 'arrive' | 'leave'; after: number }[];
+    triggers: {
+      id: string;
+      label: string;
+      on: 'arrive' | 'leave';
+      after: number;
+      /** Days it runs on, 0–6 with Sunday at 0. Absent is every day. */
+      days?: number[];
+    }[];
   }
 >;
 
@@ -41,6 +48,7 @@ export function planOf(state: State): FencePlan {
     plan[place.id].triggers.push({
       id: trigger.id,
       label: trigger.label,
+      ...(trigger.days ? { days: trigger.days } : {}),
       on: when.on,
       after: when.after,
     });
@@ -74,12 +82,59 @@ async function readPlan(): Promise<FencePlan> {
  * never arrives. Handing the delay to the notification scheduler means the OS
  * owns it.
  */
+/**
+ * Crossings the app has not seen yet.
+ *
+ * The task can run with no UI ever having started, so the journal may not be
+ * loaded and writing to it from here could overwrite a copy that was never
+ * read. Crossings are queued instead, and drained into the store the next time
+ * the app opens — which is the same bargain `savePlan` makes in the other
+ * direction.
+ */
+const CROSSINGS_KEY = 'personal-tracker:crossings';
+
+type Crossing = { placeId: string; on: 'arrive' | 'leave'; at: string };
+
+async function queueCrossing(crossing: Crossing): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(CROSSINGS_KEY);
+    const queued: Crossing[] = raw ? JSON.parse(raw) : [];
+    // Capped: a phone left unopened for a month should not accumulate an
+    // unbounded list of doorways.
+    const next = [...queued, crossing].slice(-200);
+    await AsyncStorage.setItem(CROSSINGS_KEY, JSON.stringify(next));
+  } catch {
+    /* a lost crossing is a gap in the log, not a broken trigger */
+  }
+}
+
+/** Hands over everything queued and clears it. Called when the app opens. */
+export async function drainCrossings(): Promise<Crossing[]> {
+  try {
+    const raw = await AsyncStorage.getItem(CROSSINGS_KEY);
+    if (!raw) return [];
+    await AsyncStorage.removeItem(CROSSINGS_KEY);
+    return JSON.parse(raw) as Crossing[];
+  } catch {
+    return [];
+  }
+}
+
 export async function onArrival(placeId: string, on: 'arrive' | 'leave'): Promise<void> {
   const entry = (await readPlan())[placeId];
   if (!entry) return;
 
+  // Logged whether or not a trigger cares about this crossing: the travel log
+  // is a record of where you were, not of what you were asked.
+  await queueCrossing({ placeId, on, at: new Date().toISOString() });
+
   for (const trigger of entry.triggers) {
     if (trigger.on !== on) continue;
+    // A crossing on a day this trigger does not run is not a crossing it cares
+    // about. Checked here rather than when the fence is armed: the fence is
+    // shared by every trigger watching the place, and one of them being off
+    // today is no reason to stop watching for the others.
+    if (!runsOn(trigger.days, new Date())) continue;
     try {
       await Notifications.scheduleNotificationAsync({
         content: {

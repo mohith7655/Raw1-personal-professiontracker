@@ -14,6 +14,8 @@ export type TimelineEvent = {
   detail?: string;
   /** An attended meeting or a completed task. */
   closed?: boolean;
+  /** Ids from `state.tags`, carried through so a row can wear its labels. */
+  tagIds?: string[];
 };
 
 export const KIND_DOMAIN: Record<TimelineKind, Domain> = {
@@ -70,6 +72,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       domain: 'personal',
       kind: 'Meal',
       title: meal.text,
+      tagIds: meal.tagIds,
     });
   }
 
@@ -83,6 +86,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       title: `Met ${person.name}`,
       detail: person.note,
       closed: person.followedUp,
+      tagIds: person.tagIds,
     });
   }
 
@@ -110,6 +114,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       title: task.text,
       detail: task.done ? 'Done' : undefined,
       closed: task.done,
+      tagIds: task.tagIds,
     });
   }
 
@@ -122,6 +127,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       domain: 'professional',
       kind: 'Idea',
       title: idea.text,
+      tagIds: idea.tagIds,
     });
   }
 

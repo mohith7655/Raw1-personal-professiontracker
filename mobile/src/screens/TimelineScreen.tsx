@@ -5,6 +5,8 @@ import { CheckInTimeline } from '../components/CheckInTimeline';
 import { CalendarIcon, MonthPicker } from '../components/MonthPicker';
 import { Card, EmptyState } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { TagGlyph } from '../components/TagGlyph';
+import { TravelCard } from '../components/TravelCard';
 import { WeekStrip } from '../components/WeekStrip';
 import { dayKey, fromMinutes, hoursLabel, minutesOfDay, shortDate } from '../lib/date';
 import { dayFeeling } from '../lib/feeling';
@@ -13,7 +15,7 @@ import { checkPoints, pendingPrompts, slotSeenId, weekCheckIns, type Slot } from
 import { buildTimeline, KIND_DOMAIN, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, hydrationFor, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
-import { GLASS_ML, type Night } from '../types';
+import { GLASS_ML, type Night, type Tag } from '../types';
 
 type QuickKind = 'sleep' | 'emotion' | 'meal' | 'task' | 'idea' | 'meeting';
 
@@ -306,6 +308,10 @@ export function TimelineScreen({
             </Card>
           </View>
 
+          {/* Under the day's measures, because it is one of them: how far you
+              went and where you stopped belong beside how far you walked. */}
+          <TravelCard state={state} date={selectedDate} distance={metrics?.distance} />
+
           <Card style={styles.metricsCard}>
             <View style={styles.sectionHead}><Text style={type.eyebrow}>Daily overview</Text><Text style={styles.sectionCount}>{events.length} entries · {checkIns}/5 check-ins</Text></View>
             <View style={styles.metrics}>
@@ -395,7 +401,7 @@ export function TimelineScreen({
               </EmptyState>
             </Card>
           ) : (
-            <Card style={styles.feedCard}>{shown.map((event, index) => <EventRow key={event.id} event={event} last={index === shown.length - 1} />)}</Card>
+            <Card style={styles.feedCard}>{shown.map((event, index) => <EventRow key={event.id} event={event} last={index === shown.length - 1} tags={state.tags} />)}</Card>
           )}
         </View>
       </ScrollView>
@@ -463,14 +469,29 @@ function stack(tops: number[], gap = 15): number[] {
  * a meal eaten, a person met. A task is the one record that is a claim about
  * the future, so it is the one worth marking while it is still outstanding.
  */
-function EventRow({ event, last }: { event: TimelineEvent; last: boolean }) {
+function EventRow({
+  event,
+  last,
+  tags,
+}: {
+  event: TimelineEvent;
+  last: boolean;
+  tags: Tag[];
+}) {
+  // Resolved here rather than stored on the event: a tag renamed or recoloured
+  // has to change everywhere it appears, and a deleted one has to disappear
+  // rather than leave a row referring to a label nobody can see any more.
+  const worn = (event.tagIds ?? [])
+    .map((id) => tags.find((tag) => tag.id === id))
+    .filter((tag): tag is Tag => !!tag);
+
   const open = event.kind === 'Task' && !event.closed;
   const accent = open
     ? color.overdue
     : event.domain === 'personal'
       ? color.primary
       : color.secondary;
-  return <View style={styles.event}><Text style={styles.eventTime}>{event.time || '—'}</Text><View style={styles.spine}>{!last && <View style={styles.spineLine} />}<View style={[styles.node, { backgroundColor: accent }]} /></View><View style={styles.eventBody}><Text style={[styles.eventKind, open && styles.kindDue]}>{open ? 'Task · due' : event.kind}</Text><Text style={[type.body, open && styles.due, event.closed && styles.closed]}>{event.title}</Text>{event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}</View></View>;
+  return <View style={styles.event}><Text style={styles.eventTime}>{event.time || '—'}</Text><View style={styles.spine}>{!last && <View style={styles.spineLine} />}<View style={[styles.node, { backgroundColor: accent }]} /></View><View style={styles.eventBody}><Text style={[styles.eventKind, open && styles.kindDue]}>{open ? 'Task · due' : event.kind}</Text><Text style={[type.body, open && styles.due, event.closed && styles.closed]}>{event.title}</Text>{event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}{worn.length > 0 && <View style={styles.eventTags}>{worn.map((tag) => <View key={tag.id} style={styles.eventTag}><TagGlyph name={tag.icon} color={tag.color} size={11} /><Text style={[styles.eventTagText, { color: tag.color }]}>{tag.label}</Text></View>)}</View>}</View></View>;
 }
 
 function Metric({ label, value, accent }: { label: string; value: string; accent: string }) {
@@ -537,4 +558,7 @@ const styles = StyleSheet.create({
   historyText: { ...type.small, color: color.ink, flex: 1 },
   historyTime: { ...type.small, fontSize: 11, color: color.inkFaint },
   feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold', color: color.primaryInk }, emptyCard: { padding: 16 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 14 }, eventTime: { ...type.small, width: 48, paddingTop: 14, fontSize: 12 }, spine: { width: 16, alignItems: 'center' }, spineLine: { position: 'absolute', top: 18, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 16 }, eventBody: { flex: 1, paddingVertical: 11, paddingLeft: 10, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 3, fontSize: 12 }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
+  eventTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 5 },
+  eventTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  eventTagText: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold' },
 });

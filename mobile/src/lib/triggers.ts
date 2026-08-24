@@ -17,9 +17,17 @@ export type TriggerLine = {
   at: string | null;
   /** "20m after arriving at Gym", "Every day at 13:15". */
   when: string;
-  /** How many questions it raises. */
+  /** How many questions it raises. Zero is allowed — see `broken`. */
   count: number;
-  /** The place is gone, or every question it asked has been deleted. */
+  /**
+   * Something it depends on has gone: the place was deleted, or every question
+   * it was built around was.
+   *
+   * Not the same as having no questions. A trigger with an empty `askIds` was
+   * built that way on purpose — a nudge at a time or a place, with nothing to
+   * answer — and there is nothing wrong with it. A trigger that named three
+   * questions and can now find none of them is broken, and says so.
+   */
   broken: boolean;
 };
 
@@ -57,7 +65,13 @@ export function describe(state: State, trigger: Trigger): TriggerLine {
         at = fromMinutes(Math.max(0, Math.min(1439, minutesOfDay(base) + anchor.offset)));
       }
     }
-    return { trigger, at, when: `Every day at ${at}`, count, broken: count === 0 };
+    return {
+      trigger,
+      at,
+      when: `Every day at ${at}`,
+      count,
+      broken: trigger.askIds.length > 0 && count === 0,
+    };
   }
 
   const place = placeOf(state, trigger.when.placeId);
@@ -68,7 +82,7 @@ export function describe(state: State, trigger: Trigger): TriggerLine {
     at: null,
     when: place ? `${wait}${verb} ${place.name}` : 'That place has been deleted',
     count,
-    broken: !place || count === 0,
+    broken: !place || (trigger.askIds.length > 0 && count === 0),
   };
 }
 

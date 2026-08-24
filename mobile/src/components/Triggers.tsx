@@ -53,7 +53,7 @@ export function Triggers({ onManage }: { onManage: () => void }) {
                   {line.trigger.label}
                 </Text>
                 <Text style={[type.small, line.broken && styles.broken]} numberOfLines={1}>
-                  {line.broken && line.count === 0 ? 'No questions attached' : line.when}
+                  {line.broken ? 'Its questions are gone' : line.when}
                 </Text>
               </View>
               <Text style={styles.count}>

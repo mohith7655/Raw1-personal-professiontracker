@@ -13,13 +13,20 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dayAt, dayKey, rowDate, todayLabel } from '../lib/date';
-import { emotionLabel } from '../lib/emotion';
 import { Prompt, promptsFor, SLOT_GREETING, slotOf } from '../lib/prompts';
 import { armFollowUp, cancelFollowUp } from '../notify';
-import { actions, useStore } from '../store';
+import { actions, feelFor, useStore } from '../store';
 import { color, hairline, radius, TRANSITION_MS, type } from '../theme';
-import { EMOTIONS } from '../types';
+import {
+  ENERGY_FACES,
+  ENERGY_WORDS,
+  MOOD_FACES,
+  MOOD_WORDS,
+  type DayFeel,
+} from '../types';
 import { joinDraft } from '../voice';
+import { FeelScale } from './FeelScale';
+import { TagRow } from './TagRow';
 import { MicButton } from './MicButton';
 
 type Props = {
@@ -33,9 +40,17 @@ type Props = {
 };
 
 /** One question's working answer, held by the page until it is filed. */
-type Draft = { text: string; total: string; deep: string; tags: string[] };
+type Draft = {
+  text: string;
+  total: string;
+  deep: string;
+  /** Legacy mood words. Nothing writes these now — see `EMOTIONS`. */
+  tags: string[];
+  /** Ids from `state.tags`, chosen for this answer. */
+  tagIds: string[];
+};
 
-const EMPTY: Draft = { text: '', total: '', deep: '', tags: [] };
+const EMPTY: Draft = { text: '', total: '', deep: '', tags: [], tagIds: [] };
 
 /**
  * The check-in — what the app asks when you open it.
@@ -169,7 +184,7 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
         }
       } else {
         const trimmed = draft.text.trim();
-        if (trimmed) fileEntry(prompt, trimmed, on);
+        if (trimmed) fileEntry(prompt, trimmed, on, draft.tagIds);
       }
 
       if (draft.tags.length) actions.addEmotions(draft.tags, on);
@@ -180,9 +195,35 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
 
   if (prompts.length === 0) return null;
 
+  /**
+   * Questions waved past on purpose.
+   *
+   * A blank left at Done was already read as a skip, but only once the whole
+   * page was submitted, and only if you knew that. This is the same decision
+   * made deliberately and one question at a time: it collapses the block so
+   * the page stops asking, and `commit` marks it like any other — a skip is
+   * respected for the rest of the day rather than raised again at the next
+   * opening.
+   */
+  const feel = feelFor(state, date);
+  const [skipped, setSkipped] = React.useState<Set<string>>(() => new Set());
+  const skip = React.useCallback((id: string) => {
+    setSkipped((prev) => new Set(prev).add(id));
+    setOpenId((current) => (current === id ? null : current));
+  }, []);
+
   const answeredIds = new Set(
     shown
-      .filter((p) => (p.personId ? resolved[p.id] !== undefined : hasAnswer(p, drafts[p.id] ?? EMPTY)))
+      .filter((p) =>
+        p.personId
+          ? resolved[p.id] !== undefined
+          : // The scales write to the day rather than to a draft, so a mood
+            // question is answered when the day has an answer — not when this
+            // page is holding one.
+            p.type === 'emotion'
+            ? feel.mood !== undefined || feel.energy !== undefined
+            : hasAnswer(p, drafts[p.id] ?? EMPTY),
+      )
       .map((p) => p.id),
   );
   const answered = answeredIds.size;
@@ -279,15 +320,20 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
                     onChange={(part) => patch(prompt.id, part)}
                     resolution={resolved[prompt.id]}
                     onResolve={(label) => setResolved((prev) => ({ ...prev, [prompt.id]: label }))}
+                    onSkip={() => skip(prompt.id)}
+                    date={date}
+                    feel={feel}
                   />
                 </>
               )}
 
               {/* A closed question that already has something in it still has to
                   show that it does, or the page reads as untouched. */}
-              {!open && answeredIds.has(prompt.id) && (
+              {!open && skipped.has(prompt.id) ? (
+                <Text style={styles.blockSkipped}>Skipped</Text>
+              ) : !open && answeredIds.has(prompt.id) ? (
                 <Text style={styles.blockAnswered}>Answered</Text>
-              )}
+              ) : null}
             </View>
           );
         })}
@@ -332,6 +378,9 @@ function Answer({
   onChange,
   resolution,
   onResolve,
+  onSkip,
+  date,
+  feel,
 }: {
   prompt: Prompt;
   state: ReturnType<typeof useStore>;
@@ -339,14 +388,12 @@ function Answer({
   onChange: (part: Partial<Draft>) => void;
   resolution?: string;
   onResolve: (label: string) => void;
+  onSkip: () => void;
+  /** The day being filled in — the scales write straight to it. */
+  date: string;
+  feel: DayFeel;
 }) {
   const speak = (spoken: string) => onChange({ text: joinDraft(draft.text, spoken) });
-  const toggleTag = (tag: string) =>
-    onChange({
-      tags: draft.tags.includes(tag)
-        ? draft.tags.filter((t) => t !== tag)
-        : [...draft.tags, tag],
-    });
 
   // ── a due follow-up: three plain outcomes, committed on tap ──
   if (prompt.type === 'person' && prompt.personId) {
@@ -416,18 +463,37 @@ function Answer({
         </View>
         {prompt.withEmotion && (
           <Aside label="And how rested?">
-            <EmotionGrid tags={draft.tags} onToggle={toggleTag} />
+            <FeelScale
+              label="Energy"
+              faces={ENERGY_FACES}
+              words={ENERGY_WORDS}
+              value={feel.energy}
+              onChange={(energy) => actions.setFeel(date, { energy })}
+            />
           </Aside>
         )}
       </View>
     );
   }
 
-  // ── mood: the canonical grid, multi-select ──
+  // ── mood: two scales of five ──
   if (prompt.type === 'emotion') {
     return (
-      <View style={styles.answer}>
-        <EmotionGrid tags={draft.tags} onToggle={toggleTag} />
+      <View style={[styles.answer, styles.scales]}>
+        <FeelScale
+          label="Mood"
+          faces={MOOD_FACES}
+          words={MOOD_WORDS}
+          value={feel.mood}
+          onChange={(mood) => actions.setFeel(date, { mood })}
+        />
+        <FeelScale
+          label="Energy"
+          faces={ENERGY_FACES}
+          words={ENERGY_WORDS}
+          value={feel.energy}
+          onChange={(energy) => actions.setFeel(date, { energy })}
+        />
       </View>
     );
   }
@@ -446,12 +512,39 @@ function Answer({
         multiline
         style={styles.input}
       />
+      <TagRow
+        tags={state.tags}
+        chosen={draft.tagIds}
+        onToggle={(tagId) =>
+          onChange({
+            tagIds: draft.tagIds.includes(tagId)
+              ? draft.tagIds.filter((id) => id !== tagId)
+              : [...draft.tagIds, tagId],
+          })
+        }
+      />
+
       <View style={styles.micRow}>
         <MicButton onText={speak} />
+        <Pressable
+          onPress={onSkip}
+          accessibilityRole="button"
+          accessibilityLabel="Skip this question for today"
+          hitSlop={8}
+          style={({ pressed }) => [styles.skip, pressed && styles.skipPressed]}
+        >
+          <Text style={styles.skipText}>Skip</Text>
+        </Pressable>
       </View>
       {prompt.withEmotion && (
         <Aside label="And how did it sit?">
-          <EmotionGrid tags={draft.tags} onToggle={toggleTag} />
+          <FeelScale
+            label="Mood"
+            faces={MOOD_FACES}
+            words={MOOD_WORDS}
+            value={feel.mood}
+            onChange={(mood) => actions.setFeel(date, { mood })}
+          />
         </Aside>
       )}
     </View>
@@ -460,47 +553,30 @@ function Answer({
 
 /** Routes a free-text answer to the horizon the question came from. */
 /** `on` is the day being filled in, or undefined for today. */
-function fileEntry(prompt: Prompt, text: string, on?: string) {
+function fileEntry(prompt: Prompt, text: string, on?: string, tagIds?: string[]) {
   switch (prompt.type) {
     case 'meal':
-      return actions.addMeal(text, prompt.mealKind, on);
+      return actions.addMeal(text, prompt.mealKind, on, tagIds);
     case 'person': {
       // The same two steps Universal Capture takes: file the name, then arm
       // the nudge that makes it worth having filed.
-      const person = actions.addPerson(text, undefined, on);
+      const person = actions.addPerson(text, undefined, on, tagIds);
       void armFollowUp(person);
       return;
     }
     case 'idea':
-      return actions.addIdea(text, on);
+      return actions.addIdea(text, on, tagIds);
     case 'task':
-      return actions.addTask(text, on);
+      return actions.addTask(text, on, tagIds);
     case 'meeting':
+      // Meetings have no tag field yet; the title is filed as it was.
       return actions.addMeeting(text);
     default:
-      return actions.addIdea(text, on);
+      return actions.addIdea(text, on, tagIds);
   }
 }
 
 /** The eight canonical tags, multi-select. */
-function EmotionGrid({ tags, onToggle }: { tags: string[]; onToggle: (tag: string) => void }) {
-  return (
-    <View style={styles.grid}>
-      {EMOTIONS.map((tag) => {
-        const on = tags.includes(tag);
-        return (
-          <Pressable
-            key={tag}
-            onPress={() => onToggle(tag)}
-            style={[styles.tag, on && styles.tagOn]}
-          >
-            <Text style={[styles.tagText, on && styles.tagTextOn]}>{emotionLabel(tag)}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
 
 /** A second, optional input under the question's main one. */
 function Aside({ label, children }: { label: string; children: React.ReactNode }) {
@@ -580,6 +656,13 @@ const styles = StyleSheet.create({
     color: color.secondary,
     fontFamily: 'InterSemiBold',
   },
+  scales: { gap: 18 },
+  blockSkipped: {
+    ...type.small,
+    fontSize: 12,
+    color: color.inkFaint,
+    fontFamily: 'InterSemiBold',
+  },
   question: { ...type.h2 },
   hint: { ...type.body, color: color.textMuted, marginTop: 10 },
 
@@ -593,7 +676,10 @@ const styles = StyleSheet.create({
     minHeight: 32,
     textAlignVertical: 'top',
   },
-  micRow: { flexDirection: 'row', marginTop: 16 },
+  micRow: { flexDirection: 'row', alignItems: 'center', marginTop: 16 },
+  skip: { marginLeft: 'auto', paddingHorizontal: 10, paddingVertical: 6 },
+  skipPressed: { opacity: 0.6 },
+  skipText: { ...type.small, fontFamily: 'InterSemiBold', color: color.inkFaint },
 
   aside: { marginTop: 24 },
   asideLabel: { ...type.label, color: color.textMuted, marginBottom: 12 },

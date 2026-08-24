@@ -1,5 +1,5 @@
 import { readiness } from './health';
-import { emotionsFor } from '../store';
+import { feelFor } from '../store';
 import { dayKey } from './date';
 import type { State } from '../types';
 
@@ -18,15 +18,9 @@ import type { State } from '../types';
  * scored and already explained.
  */
 
-/**
- * The eight tags, split by direction.
- *
- * Not a ranking: ANXIETY is not worse than LOW, and JOY is not better than
- * CALM. A day is scored by which way its tags lean and how one-sided that
- * lean is, which is as much as eight words can honestly carry.
- */
-const LIFTS = new Set(['JOY', 'CALM', 'FOCUS', 'GRATEFUL']);
-const WEIGHS = new Set(['ANXIETY', 'TIRED', 'RESTLESS', 'LOW']);
+/** A 1–5 answer as a 0–100 reading. 3 is the middle, and lands on 50. */
+const scaled = (step: number | undefined): number | null =>
+  step === undefined ? null : Math.round(((step - 1) / 4) * 100);
 
 export type Feeling = {
   /** 0–100, or null when the day says nothing either way. */
@@ -39,36 +33,23 @@ export type Feeling = {
   caption: string;
 };
 
-/**
- * A day's tags as a 0–100 lean.
- *
- * 50 is the middle and also the answer for a day tagged both ways — mixed is a
- * real state, not a missing one, and a day that held both JOY and ANXIETY was
- * genuinely both. Tags can be recorded more than once; repeats count, because
- * feeling anxious three times is not the same day as feeling it once.
- */
-function moodOf(state: State, date: string): number | null {
-  const tags = emotionsFor(state, date);
-  if (tags.length === 0) return null;
-
-  let lift = 0;
-  let weigh = 0;
-  for (const tag of tags) {
-    if (LIFTS.has(tag)) lift += 1;
-    else if (WEIGHS.has(tag)) weigh += 1;
-  }
-
-  const counted = lift + weigh;
-  if (counted === 0) return null;
-  return Math.round((lift / counted) * 100);
-}
-
 export function dayFeeling(state: State, date: string = dayKey()): Feeling {
-  const mood = moodOf(state, date);
-  const body = readiness(state, date)?.score ?? null;
+  const feel = feelFor(state, date);
+  const mood = scaled(feel.mood);
+
+  /**
+   * The watch first, your own answer second.
+   *
+   * `readiness` is measured — sleep, steps, resting heart rate against your own
+   * fortnight — and a measurement beats a self-report when both exist. But the
+   * energy scale is the physical half for everyone who has no health history
+   * at all, which used to leave that side permanently blank and the day score
+   * running on mood alone.
+   */
+  const body = readiness(state, date)?.score ?? scaled(feel.energy);
 
   if (mood === null && body === null) {
-    return { score: null, mood, body, caption: 'Tag how you feel to score the day' };
+    return { score: null, mood, body, caption: 'Say how the day felt to score it' };
   }
 
   // Whichever half is present carries it alone. Halving a score because the
@@ -76,8 +57,8 @@ export function dayFeeling(state: State, date: string = dayKey()): Feeling {
   const halves = [mood, body].filter((half): half is number => half !== null);
   const score = Math.round(halves.reduce((sum, half) => sum + half, 0) / halves.length);
 
-  if (mood === null) return { score, mood, body, caption: 'Body only — tag how you feel' };
-  if (body === null) return { score, mood, body, caption: 'Mood only — needs health history' };
+  if (mood === null) return { score, mood, body, caption: 'Body only — say how you feel' };
+  if (body === null) return { score, mood, body, caption: 'Mood only — no energy or health data' };
 
   const gap = mood - body;
   const caption =

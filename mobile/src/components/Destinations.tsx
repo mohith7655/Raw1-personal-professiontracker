@@ -10,12 +10,14 @@ export type Destination = 'timeline' | 'questions' | 'triggers' | 'tags' | 'cale
  * What the menu offers: the two places you decide what the app asks, and the
  * account behind them.
  *
- * Timeline, the month grid and sleep insights are deliberately absent. Timeline
- * is a tab — a menu row pointing at a lit tab icon is a second door into the
- * room you are standing in. The other two are reached from the places that
- * raise them: the calendar from the day header's icon, sleep insights from the
+ * Timeline, the month grid, sleep insights and the account are deliberately
+ * absent. Timeline is a tab — a menu row pointing at a lit tab icon is a second
+ * door into the room you are standing in. The account has its own control in
+ * the top right of every screen, and a thing reachable from everywhere does not
+ * also need a row here. The other two are reached from the places that raise
+ * them: the calendar from the day header's icon, sleep insights from the
  * Personal horizon. A menu listing everywhere is a table of contents; this one
- * lists the things you come here to change.
+ * lists the three places you decide what the app asks.
  */
 export const DESTINATIONS: { key: Destination; label: string; hint: string }[] = [
   {
@@ -24,16 +26,15 @@ export const DESTINATIONS: { key: Destination; label: string; hint: string }[] =
     hint: 'Questions raised by a moment you named — a time, or a place',
   },
   {
-    key: 'tags',
-    label: 'Tags',
-    hint: 'Your own labels for what you record — a word, an icon, a colour',
-  },
-  {
     key: 'questions',
     label: 'Asking & reminders',
     hint: 'Every question, every nudge, and when each one happens',
   },
-  { key: 'account', label: 'Account', hint: 'Sign-in, Health Connect, reminders' },
+  {
+    key: 'tags',
+    label: 'Tags',
+    hint: 'Your own labels for what you record — a word, an icon, a colour',
+  },
 ];
 
 /**

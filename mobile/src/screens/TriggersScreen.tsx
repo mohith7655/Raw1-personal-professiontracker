@@ -3,7 +3,9 @@ import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Switch,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Card } from '../components/primitives';
+import { DayPicker } from '../components/DayPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { TagGlyph } from '../components/TagGlyph';
 import { Select } from '../components/Select';
 import { toast } from '../components/Toast';
 import { OFFSETS, anchorOptions, offsetLabel } from '../lib/asks';
@@ -23,10 +25,11 @@ import { actions, getState, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import {
   DEFAULT_PLACE_RADIUS,
+  daysLabel,
   TYPE_LABEL,
   type AskAnchor,
-  type EntryType,
   type Place,
+  type Tag,
   type Trigger,
   type TriggerWhen,
 } from '../types';
@@ -60,15 +63,47 @@ const CLOCK = [
 const WAITS = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120];
 
 /** Metres. Below ~100 a fence misses as often as it fires — see `Place`. */
-const RADII = [100, 150, 250, 500, 1000];
+/**
+ * What a radius is allowed to be, in metres.
+ *
+ * Not a list of choices — those were five round numbers standing in for a
+ * measurement the user is better placed to judge than the app is, and a flat
+ * that needs 60m and a campus that needs 800m were both being asked to pick
+ * 150. The bounds are the platform's, not a preference: below `MIN_RADIUS` a
+ * geofence misses more often than it fires, and Android stops honouring one
+ * long before `MAX_RADIUS`.
+ */
+export const MIN_RADIUS = 50;
+export const MAX_RADIUS = 5000;
 
-const TYPES: EntryType[] = ['idea', 'task', 'meal', 'emotion', 'person', 'meeting'];
+/** Whatever was typed, brought inside what a geofence can actually do. */
+export function clampRadius(metres: number): number {
+  if (!Number.isFinite(metres) || metres <= 0) return DEFAULT_PLACE_RADIUS;
+  return Math.round(Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, metres)));
+}
+
+/** The reading under the field, so a number means something before it is saved. */
+function radiusNote(metres: number): string {
+  if (!Number.isFinite(metres) || metres <= 0) return 'Metres from the centre';
+  if (metres < 100) return `${metres}m — tight; the phone may miss a crossing`;
+  if (metres <= 150) return `${metres}m — this building`;
+  if (metres <= 500) return `${metres}m — this block`;
+  return `${metres}m — this area`;
+}
+
 
 const anchorKey = (kind: AskAnchor['kind'], ref: string) => `${kind}:${ref}`;
 const NO_ANCHOR = 'none';
 const NEW_PLACE = 'new';
 
-export function TriggersScreen({ onBack }: { onBack: () => void }) {
+export function TriggersScreen({
+  onBack,
+  onOpenQuestions,
+}: {
+  onBack: () => void;
+  /** Questions live on their own screen; this is the way to it. */
+  onOpenQuestions?: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
@@ -86,8 +121,8 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
 
   // questions
   const [picked, setPicked] = React.useState<string[]>([]);
-  const [draft, setDraft] = React.useState('');
-  const [draftType, setDraftType] = React.useState<EntryType>('idea');
+  /** How the saved trigger will be recognised in the list. */
+  const [days, setDays] = React.useState<number[] | undefined>(undefined);
 
   const options = React.useMemo(() => anchorOptions(state), [state]);
   const anchored = anchor
@@ -114,16 +149,16 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
     );
 
   /** Writes the typed question into the journal and ticks it for this trigger. */
-  const addQuestion = () => {
-    const question = draft.trim();
-    if (!question) return;
-    const ask = actions.addAsk(question, firesAt, draftType);
-    setPicked((current) => [...current, ask.id]);
-    setDraft('');
-  };
 
-  const ready =
-    picked.length > 0 && (kind === 'time' || (!!place && placeId !== NEW_PLACE));
+  /**
+   * A trigger needs a moment, not a question.
+   *
+   * Questions used to be required, which made the commonest thing you might
+   * want — a nudge at six, a nudge when you get to the gym — impossible to
+   * build. A trigger with none is a notification that says its own name; the
+   * questions are what it carries when it has some.
+   */
+  const ready = kind === 'time' || (!!place && placeId !== NEW_PLACE);
 
   const add = () => {
     if (!ready) return;
@@ -133,11 +168,12 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
         : { kind: 'place', placeId, on, after: wait };
 
     const named = label.trim() || defaultLabel(kind, when, place, firesAt);
-    actions.addTrigger(named, when, picked);
+    actions.addTrigger(named, when, picked, { days });
 
     setLabel('');
     setPicked([]);
     setAnchor(null);
+    setDays(undefined);
     resync();
 
     toast(
@@ -151,6 +187,25 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
     );
   };
 
+  /**
+   * The two halves said back as sentences.
+   *
+   * A summary under each heading, so the form reads as the thing it is
+   * building rather than as a set of fields — and so an unfinished half says
+   * what it is still missing instead of going quiet.
+   */
+  const ifLine =
+    kind === 'time'
+      ? `${daysLabel(days)} at ${firesAt}`
+      : placeId && placeId !== NEW_PLACE
+        ? `${wait > 0 ? `${spanLabel(wait)} after ` : 'On '}${on === 'arrive' ? 'arriving at' : 'leaving'} ${state.places.find((p) => p.id === placeId)?.name ?? 'a place'}`
+        : 'Pick a place';
+
+  const thenLine =
+    picked.length === 0
+      ? 'Just nudge me — pick questions below to ask something'
+      : `Ask ${picked.length} ${picked.length === 1 ? 'question' : 'questions'}`;
+
   return (
     <View style={styles.root}>
       <ScreenHeader title="Triggers" onBack={onBack} compact />
@@ -162,9 +217,10 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
         showsVerticalScrollIndicator={false}
       >
         <Text style={styles.note}>
-          A trigger raises a set of your questions when something happens — at a time you pick, or
-          when you get somewhere. The questions come from Asking, and answering one here is the
-          same as answering it anywhere else.
+          A trigger is a sentence: <Text style={styles.strong}>if</Text> something happens,{' '}
+          <Text style={styles.strong}>then</Text> ask these. The something is a time you pick or a
+          place you reach; the questions come from Asking, and answering one here is the same as
+          answering it anywhere else.
         </Text>
 
         {state.triggers.length > 0 && (
@@ -180,13 +236,13 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
 
         <Text style={[type.label, styles.label, styles.gap]}>New trigger</Text>
 
-        <TextInput
-          value={label}
-          onChangeText={setLabel}
-          placeholder="Name it — “After work”, “At the gym”"
-          placeholderTextColor={color.textMuted}
-          style={styles.input}
-        />
+        {/* If, then. Borrowed from the shape phone routines have settled on,
+            because a trigger is the same sentence: something happens, and then
+            something is asked. Two named halves make the sentence visible —
+            without them this was one long column of controls, and which of
+            them were the condition and which the consequence had to be worked
+            out from their names. */}
+        <Section step="If" summary={ifLine} />
 
         <Select
           label="Raised by"
@@ -194,7 +250,7 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
           value={kind}
           options={[
             { value: 'time', label: 'A time of day' },
-            { value: 'place', label: 'Getting somewhere' },
+            { value: 'place', label: 'Location' },
           ]}
           onChange={(next) => setKind(next as 'time' | 'place')}
         />
@@ -299,11 +355,14 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
           </>
         )}
 
-        <Text style={[type.label, styles.label, styles.gap]}>Questions to raise</Text>
+        <DayPicker days={days} onChange={setDays} />
+
+        <Section step="Then" summary={thenLine} />
 
         {state.asks.length === 0 ? (
           <Text style={styles.note}>
-            Nothing written yet. Type one below, or set them up in Asking.
+            Nothing written yet. Questions are written in Asking — a trigger
+            picks from them.
           </Text>
         ) : (
           <Card style={styles.pickCard}>
@@ -333,34 +392,32 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
           </Card>
         )}
 
-        <View style={styles.newQuestion}>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Or write a new one"
-            placeholderTextColor={color.textMuted}
-            style={[styles.input, styles.newQuestionInput]}
-          />
-          <Pressable
-            onPress={addQuestion}
-            disabled={!draft.trim()}
-            accessibilityRole="button"
-            accessibilityLabel="Add this question"
-            style={[styles.smallButton, !draft.trim() && styles.smallButtonOff]}
-          >
-            <Text style={styles.smallButtonText}>Add</Text>
-          </Pressable>
-        </View>
+        {/* Written in Asking, chosen here. A second place to write a question
+            meant two ways in to the same list, and a question typed here that
+            fires at the trigger's own time is not the same object as one given
+            a time of its own — which is what the other screen is for. */}
+        <Pressable
+          onPress={onOpenQuestions}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.linkOut, pressed && styles.pressed]}
+        >
+          <Text style={styles.linkOutText}>Write a new question in Asking →</Text>
+        </Pressable>
 
-        {!!draft.trim() && (
-          <Select
-            label="File the answer as"
-            title="File the answer as"
-            value={draftType}
-            options={TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
-            onChange={setDraftType}
-          />
-        )}
+        {/* Named last, and given a face. A routine is recognised in a list by
+            its icon and its colour long before its name is read, which is why
+            phone routines ask for all three at the point of saving rather than
+            opening with a blank name field. */}
+        <Section step="Call it" summary={label.trim() || 'Unnamed trigger'} />
+
+        <TextInput
+          value={label}
+          onChangeText={setLabel}
+          placeholder="“After work”, “At the gym”"
+          placeholderTextColor={color.textMuted}
+          style={styles.input}
+        />
+
 
         <Pressable
           onPress={add}
@@ -369,10 +426,10 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
           style={[styles.primary, !ready && styles.primaryOff]}
         >
           <Text style={styles.primaryText}>
-            {picked.length === 0
-              ? 'Pick at least one question'
-              : kind === 'place' && placeId === NEW_PLACE
-                ? 'Pick a place'
+            {kind === 'place' && placeId === NEW_PLACE
+              ? 'Pick a place'
+              : picked.length === 0
+                ? 'Add trigger · just a nudge'
                 : `Add trigger · ${picked.length} ${picked.length === 1 ? 'question' : 'questions'}`}
           </Text>
         </Pressable>
@@ -410,9 +467,30 @@ function defaultLabel(
 
 // ── existing triggers ───────────────────────────────────────────────────
 
+/**
+ * One half of the sentence: the step, and what it currently says.
+ *
+ * The word is the anchor — "If" and "Then" are what make a column of controls
+ * legible as a rule — and the line under it is that half read back, so the two
+ * can be checked against each other without scrolling between them.
+ */
+function Section({ step, summary }: { step: string; summary: string }) {
+  return (
+    <View style={styles.step}>
+      <Text style={styles.stepWord}>{step}</Text>
+      <Text style={styles.stepLine} numberOfLines={2}>
+        {summary}
+      </Text>
+    </View>
+  );
+}
+
 function TriggerRow({ trigger, onChanged }: { trigger: Trigger; onChanged: () => void }) {
   const state = useStore();
   const line = describe(state, trigger);
+  const worn = (trigger.tagIds ?? [])
+    .map((id) => state.tags.find((tag) => tag.id === id))
+    .filter((tag): tag is Tag => !!tag);
   const [confirming, setConfirming] = React.useState(false);
 
   return (
@@ -422,8 +500,20 @@ function TriggerRow({ trigger, onChanged }: { trigger: Trigger; onChanged: () =>
           <Text style={[styles.rowLabel, !trigger.enabled && styles.off]} numberOfLines={1}>
             {trigger.label}
           </Text>
+          {/* Its tags, resolved now rather than stored: a tag renamed or
+              deleted has to change here too. Attached in the Tags screen. */}
+          {worn.length > 0 && (
+            <View style={styles.rowTags}>
+              {worn.map((tag) => (
+                <View key={tag.id} style={styles.rowTag}>
+                  <TagGlyph name={tag.icon} color={tag.color} size={11} />
+                  <Text style={[styles.rowTagText, { color: tag.color }]}>{tag.label}</Text>
+                </View>
+              ))}
+            </View>
+          )}
           <Text style={[type.small, line.broken && styles.broken]} numberOfLines={2}>
-            {line.count === 0 ? 'No questions attached' : line.when}
+            {line.broken ? 'Its questions are gone' : line.when}
           </Text>
         </View>
         <Switch
@@ -482,6 +572,26 @@ function PlaceRow({
   onChanged: () => void;
 }) {
   const [confirming, setConfirming] = React.useState(false);
+  /**
+   * The radius, editable in place.
+   *
+   * A radius is a guess until you have stood at the edge of it and watched
+   * whether the phone noticed — which is exactly the point at which the app
+   * used to offer no way to change it. Committed on blur rather than per
+   * keystroke, so half-typed numbers never reach the saved fence.
+   */
+  const [radiusText, setRadiusText] = React.useState(String(place.radius));
+
+  const commitRadius = () => {
+    const next = clampRadius(Number(radiusText));
+    setRadiusText(String(next));
+    if (next !== place.radius) {
+      actions.updatePlace(place.id, { radius: next });
+      // The fences carry the old radius until they are rewritten.
+      onChanged();
+      toast(`${place.name} is now ${next}m`);
+    }
+  };
 
   return (
     <View style={[styles.pick, !first && styles.divided]}>
@@ -490,9 +600,22 @@ function PlaceRow({
           {place.name}
         </Text>
         <Text style={type.small} numberOfLines={1}>
-          {place.address || `${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)}`} ·{' '}
-          {place.radius}m
+          {place.address || `${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)}`}
         </Text>
+      </View>
+
+      <View style={styles.radiusEdit}>
+        <TextInput
+          value={radiusText}
+          onChangeText={setRadiusText}
+          onBlur={commitRadius}
+          onSubmitEditing={commitRadius}
+          keyboardType="number-pad"
+          returnKeyType="done"
+          style={styles.radiusEditInput}
+          accessibilityLabel={`Radius for ${place.name}, in metres`}
+        />
+        <Text style={styles.radiusUnit}>m</Text>
       </View>
       {confirming ? (
         <View style={styles.confirm}>
@@ -625,7 +748,16 @@ function LocationAccess() {
 function NewPlace({ onSaved }: { onSaved: (placeId: string) => void }) {
   const [name, setName] = React.useState('');
   const [query, setQuery] = React.useState('');
-  const [radius, setRadius] = React.useState(DEFAULT_PLACE_RADIUS);
+  /**
+   * Held as text, not as a number.
+   *
+   * A numeric field parsed on every keystroke cannot be cleared — deleting the
+   * last digit gives NaN, which falls back to a default that reappears under
+   * the cursor. The text is what the user is typing; `radius` is what it means
+   * once it is worth reading.
+   */
+  const [radiusText, setRadiusText] = React.useState(String(DEFAULT_PLACE_RADIUS));
+  const radius = clampRadius(Number(radiusText));
   const [busy, setBusy] = React.useState(false);
 
   const save = (address: string, latitude: number, longitude: number) => {
@@ -666,17 +798,20 @@ function NewPlace({ onSaved }: { onSaved: (placeId: string) => void }) {
         style={styles.input}
       />
 
-      <Select
-        label="How close counts"
-        title="Radius"
-        value={String(radius)}
-        options={RADII.map((r) => ({
-          value: String(r),
-          label: `${r}m`,
-          note: r <= 150 ? 'this building' : r <= 500 ? 'this block' : 'this area',
-        }))}
-        onChange={(next) => setRadius(Number(next))}
-      />
+      <View style={styles.radiusRow}>
+        <Text style={styles.radiusLabel}>How close counts</Text>
+        <TextInput
+          value={radiusText}
+          onChangeText={setRadiusText}
+          keyboardType="number-pad"
+          placeholder={String(DEFAULT_PLACE_RADIUS)}
+          placeholderTextColor={color.textMuted}
+          style={[styles.input, styles.radiusInput]}
+          accessibilityLabel="Radius in metres"
+        />
+        <Text style={styles.radiusUnit}>m</Text>
+      </View>
+      <Text style={styles.note}>{radiusNote(radius)}</Text>
 
       <Pressable
         onPress={() => void useHere()}
@@ -735,6 +870,44 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
 
   label: { marginTop: 2 },
+
+  // ── if / then ─────────────────────────────────────────────────────────
+  strong: { fontFamily: 'InterSemiBold', color: color.ink },
+  radiusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  radiusLabel: { ...type.body, flex: 1 },
+  radiusInput: { width: 92, textAlign: 'right' },
+  radiusUnit: { ...type.small, color: color.inkSoft },
+  radiusEdit: { flexDirection: 'row', alignItems: 'center', gap: 3, marginRight: 10 },
+  radiusEditInput: {
+    ...type.small,
+    minWidth: 46,
+    textAlign: 'right',
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+    borderRadius: radius.sm,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    color: color.ink,
+  },
+  step: { marginTop: 14, gap: 2 },
+  stepWord: { ...type.h3, fontSize: 17, color: color.ink },
+  stepLine: { ...type.small, color: color.inkSoft },
+  lookRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
+  lookName: { flex: 1 },
+  look: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  lookSwatch: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    borderColor: color.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lookLetter: { ...type.body, fontFamily: 'InterBold', fontSize: 16 },
+  rowTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  rowTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  rowTagText: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold' },
   gap: { marginTop: 10 },
   note: { ...type.small, lineHeight: 18 },
 
@@ -758,6 +931,8 @@ const styles = StyleSheet.create({
   primaryOff: { backgroundColor: color.inkFaint },
   primaryText: { ...type.button, color: color.onAccent },
 
+  linkOut: { paddingVertical: 10 },
+  linkOutText: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
   newQuestion: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
   newQuestionInput: { flex: 1, minWidth: 0 },
   smallButton: {

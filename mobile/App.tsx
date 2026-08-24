@@ -1,5 +1,6 @@
 // Deep imports: the package root re-exports every weight and italic, which
 // drags megabytes of unused .ttf into the bundle.
+import { DancingScript_600SemiBold } from '@expo-google-fonts/dancing-script/600SemiBold';
 import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
 import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
 import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
@@ -42,6 +43,7 @@ import {
   triggerPrompts,
 } from './src/lib/prompts';
 import { payloadOf, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
+import { applyCrossings } from './src/places';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
@@ -124,11 +126,17 @@ type CheckInAt = { at: number; date: string };
 export default function App() {
   // Inter at four weights — the design system's only face, and the weights are
   // what carries its hierarchy, so all four have to be present before paint.
+  //
+  // Dancing Script is the exception and appears in exactly one place: the
+  // second half of the wordmark. A script face is a logo, not a typeface for
+  // reading, and letting it anywhere else would make the app look like two
+  // apps.
   const [fontsLoaded] = useFonts({
     Inter: Inter_400Regular,
     InterMedium: Inter_500Medium,
     InterSemiBold: Inter_600SemiBold,
     InterBold: Inter_700Bold,
+    Script: DancingScript_600SemiBold,
   });
 
   const auth = useAuth();
@@ -257,6 +265,10 @@ export default function App() {
       // follow-ups that nothing is scheduled for. After the pull, so a freshly
       // downloaded journal arms its reminders too.
       void resyncAll(getState());
+      // Doorways the OS reported while nothing was running. Before the sleep
+      // pull only because it is instant: it reads a queue and writes what it
+      // finds, where the sleep sync talks to Health Connect.
+      void applyCrossings(getState());
       // Ahead of the check-in below, which stops asking how you slept the
       // moment the night it would ask about is already filed.
       void syncSleep();
@@ -674,7 +686,12 @@ export default function App() {
               <TimelineScreen onBack={() => go('dashboard')} onCheckIn={(target) => openCheckIn(true, undefined, target)} />
             )}
             {screen === 'questions' && <QuestionsScreen onBack={() => go('dashboard')} />}
-            {screen === 'triggers' && <TriggersScreen onBack={() => go('dashboard')} />}
+            {screen === 'triggers' && (
+              <TriggersScreen
+                onBack={() => go('dashboard')}
+                onOpenQuestions={() => go('questions')}
+              />
+            )}
             {screen === 'tags' && <TagsScreen onBack={() => go('dashboard')} />}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />

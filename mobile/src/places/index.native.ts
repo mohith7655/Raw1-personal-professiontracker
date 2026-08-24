@@ -2,8 +2,9 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Linking, Platform } from 'react-native';
 import { geocode } from '../ai';
+import { actions } from '../store';
 import type { Place, State, Trigger } from '../types';
-import { onArrival, savePlan } from './arrive';
+import { drainCrossings, onArrival, savePlan } from './arrive';
 
 /**
  * Watching the places you saved, through the phone's own geofencing.
@@ -213,6 +214,26 @@ export async function syncGeofences(state: State): Promise<void> {
     await Location.startGeofencingAsync(TASK, regions);
   } catch {
     /* the triggers stay listed in the app; only the watching is lost */
+  }
+}
+
+/**
+ * Turns queued crossings into visits.
+ *
+ * Run when the app opens, because that is the first moment the journal is
+ * loaded and safe to write to. Ordered by time so an arrival is always applied
+ * before the departure that closes it, whatever order the OS reported them in.
+ */
+export async function applyCrossings(state: State): Promise<void> {
+  const queued = await drainCrossings();
+  if (queued.length === 0) return;
+
+  for (const crossing of [...queued].sort((a, b) => a.at.localeCompare(b.at))) {
+    const place = state.places.find((p) => p.id === crossing.placeId);
+    if (!place) continue;
+    const at = new Date(crossing.at);
+    if (crossing.on === 'arrive') actions.arriveAt(place, at);
+    else actions.leaveFrom(place.id, at);
   }
 }
 

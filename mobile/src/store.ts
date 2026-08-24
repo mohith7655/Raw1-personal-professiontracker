@@ -5,7 +5,7 @@ import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type Place, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Meal, type MealKind, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag } from './types';
+import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type Place, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type Visit, type DayFeel } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -20,6 +20,7 @@ const EMPTY: State = {
   nights: [],
   metrics: {},
   emotions: {},
+  feels: {},
   meals: [],
   people: [],
   ideas: [],
@@ -34,6 +35,7 @@ const EMPTY: State = {
   places: [],
   triggers: [],
   tags: [],
+  visits: [],
   sleepSync: DEFAULT_SLEEP_SYNC,
   autoCheckIn: true,
   answered: {},
@@ -334,13 +336,23 @@ export const actions = {
     commit({ ...state, emotions: { ...state.emotions, [date]: next } });
   },
 
-  addMeal(text: string, kind?: MealKind, on?: string) {
-    const meal: Meal = { id: id(), date: dayOf(on), time: clockOf(on), text, kind };
+  addMeal(text: string, kind?: MealKind, on?: string, tagIds?: string[]) {
+    const meal: Meal = {
+      id: id(),
+      date: dayOf(on),
+      time: clockOf(on),
+      text,
+      kind,
+      // Omitted rather than stored empty, so an untagged record looks the same
+      // as every record filed before tags existed.
+      ...(tagIds?.length ? { tagIds } : {}),
+    };
     commit({ ...state, meals: [...state.meals, meal] });
   },
 
-  addIdea(text: string, on?: string) {
-    commit({ ...state, ideas: [{ id: id(), ts: momentOf(on), text }, ...state.ideas] });
+  addIdea(text: string, on?: string, tagIds?: string[]) {
+    const idea: Idea = { id: id(), ts: momentOf(on), text, ...(tagIds?.length ? { tagIds } : {}) };
+    commit({ ...state, ideas: [idea, ...state.ideas] });
   },
 
   updateIdea(ideaId: string, text: string) {
@@ -350,8 +362,15 @@ export const actions = {
     });
   },
 
-  addTask(text: string, on?: string) {
-    commit({ ...state, tasks: [{ id: id(), ts: momentOf(on), text, done: false }, ...state.tasks] });
+  addTask(text: string, on?: string, tagIds?: string[]) {
+    const task: Task = {
+      id: id(),
+      ts: momentOf(on),
+      text,
+      done: false,
+      ...(tagIds?.length ? { tagIds } : {}),
+    };
+    commit({ ...state, tasks: [task, ...state.tasks] });
   },
 
   toggleTask(taskId: string) {
@@ -365,7 +384,12 @@ export const actions = {
    * Files someone you met and sets the follow-up nudge. Returns the record so
    * the caller can schedule a notification and hand back its id.
    */
-  addPerson(text: string, followUpDays = state.reminders.followUpDays, on?: string): Person {
+  addPerson(
+    text: string,
+    followUpDays = state.reminders.followUpDays,
+    on?: string,
+    tagIds?: string[],
+  ): Person {
     const person: Person = {
       id: id(),
       date: dayOf(on),
@@ -375,6 +399,7 @@ export const actions = {
       followUpAt: followUpDays > 0 ? inDaysAt(followUpDays, '10:00') : null,
       followedUp: false,
       reminderId: null,
+      ...(tagIds?.length ? { tagIds } : {}),
     };
     commit({ ...state, people: [person, ...state.people] });
     return person;
@@ -642,8 +667,20 @@ export const actions = {
     });
   },
 
-  addTrigger(label: string, when: TriggerWhen, askIds: string[]): Trigger {
-    const trigger: Trigger = { id: id(), label: label.trim(), when, askIds, enabled: true };
+  addTrigger(
+    label: string,
+    when: TriggerWhen,
+    askIds: string[],
+    look?: { days?: number[] },
+  ): Trigger {
+    const trigger: Trigger = {
+      id: id(),
+      label: label.trim(),
+      when,
+      askIds,
+      enabled: true,
+      ...(look ?? {}),
+    };
     commit({ ...state, triggers: [...state.triggers, trigger] });
     return trigger;
   },
@@ -657,6 +694,63 @@ export const actions = {
 
   removeTrigger(triggerId: string) {
     commit({ ...state, triggers: state.triggers.filter((t) => t.id !== triggerId) });
+  },
+
+  /**
+   * How the day felt. Tapping the face already chosen clears it — an answer
+   * given by accident needs a way back that is not "pick a different lie".
+   */
+  setFeel(date: string, part: DayFeel) {
+    const current = state.feels[date] ?? {};
+    const next: DayFeel = { ...current, ...part };
+    for (const key of ['mood', 'energy'] as const) {
+      if (next[key] === undefined) delete next[key];
+    }
+    commit({ ...state, feels: { ...state.feels, [date]: next } });
+  },
+
+  // ── where you have been ───────────────────────────────────────────────
+
+  /**
+   * Opens a visit, or leaves the open one alone.
+   *
+   * Android reports a crossing when it notices one, which means the same
+   * arrival can be delivered twice — so an arrival at a place you are already
+   * recorded as being at is a repeat, not a second visit.
+   */
+  arriveAt(place: Place, at: Date = new Date()) {
+    const date = dayKey(at);
+    const open = state.visits.find((v) => v.placeId === place.id && !v.left);
+    if (open) return;
+
+    const visit: Visit = {
+      id: id(),
+      date,
+      placeId: place.id,
+      // Copied rather than referenced: deleting a place should not erase the
+      // fact that you were there.
+      name: place.name,
+      latitude: place.latitude,
+      longitude: place.longitude,
+      arrived: clockNow(at),
+    };
+    commit({ ...state, visits: [...state.visits, visit] });
+  },
+
+  /**
+   * Closes the open visit at a place.
+   *
+   * A departure with no matching arrival is dropped rather than invented: it
+   * means the app was not running when you arrived, and a visit that starts
+   * when you leave is worse than no visit at all.
+   */
+  leaveFrom(placeId: string, at: Date = new Date()) {
+    const open = state.visits.find((v) => v.placeId === placeId && !v.left);
+    if (!open) return;
+    commit({
+      ...state,
+      visits: state.visits.map((v) => (v.id === open.id ? { ...v, left: clockNow(at) } : v)),
+    });
   },
 
   // ── tags ──────────────────────────────────────────────────────────────
@@ -680,6 +774,35 @@ export const actions = {
     commit({
       ...state,
       tags: state.tags.map((t) => (t.id === tagId ? { ...t, ...patch } : t)),
+    });
+  },
+
+  /**
+   * Puts a tag on a question or a trigger, or takes it off.
+   *
+   * Written onto the question or the trigger rather than held as a list on the
+   * tag, so everything that wears a tag wears it the same way — a meal, an
+   * idea and a question all carry `tagIds`, and a screen showing one never has
+   * to know which direction the link was made from.
+   */
+  toggleTagOn(target: { kind: 'ask' | 'trigger'; id: string }, tagId: string) {
+    const put = (ids: string[] | undefined) =>
+      (ids ?? []).includes(tagId)
+        ? (ids ?? []).filter((existing) => existing !== tagId)
+        : [...(ids ?? []), tagId];
+
+    if (target.kind === 'ask') {
+      commit({
+        ...state,
+        asks: state.asks.map((a) => (a.id === target.id ? { ...a, tagIds: put(a.tagIds) } : a)),
+      });
+      return;
+    }
+    commit({
+      ...state,
+      triggers: state.triggers.map((t) =>
+        t.id === target.id ? { ...t, tagIds: put(t.tagIds) } : t,
+      ),
     });
   },
 
@@ -743,6 +866,15 @@ export function hydrationFor(s: State, date: string): number {
 
 export function emotionsFor(s: State, date: string): string[] {
   return s.emotions[date] ?? [];
+}
+
+/** A day's visits, in the order they happened. */
+export function feelFor(s: State, date: string): DayFeel {
+  return s.feels[date] ?? {};
+}
+
+export function visitsFor(s: State, date: string): Visit[] {
+  return s.visits.filter((v) => v.date === date).sort((a, b) => a.arrived.localeCompare(b.arrived));
 }
 
 export function mealsFor(s: State, date: string) {

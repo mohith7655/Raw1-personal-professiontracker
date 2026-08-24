@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, Rule } from '../components/primitives';
+import { DayPicker } from '../components/DayPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
 import { TimePicker } from '../components/TimePicker';
@@ -74,6 +75,8 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
   const [kind, setKind] = React.useState<EntryType>('idea');
   /** Null means the clock time above is the real one. */
   const [anchor, setAnchor] = React.useState<AskAnchor | null>(null);
+  /** Which days the new question runs on. Undefined is every day. */
+  const [days, setDays] = React.useState<number[] | undefined>(undefined);
 
   const options = React.useMemo(() => anchorOptions(state), [state]);
   const anchored = anchor
@@ -110,9 +113,16 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
 
     // The resolved time goes in as the clock time too: it is what the question
     // falls back to if whatever it hangs off is ever deleted.
-    actions.addAsk(question, firesAt, kind, anchored ? (anchor ?? undefined) : undefined);
+    const made = actions.addAsk(
+      question,
+      firesAt,
+      kind,
+      anchored ? (anchor ?? undefined) : undefined,
+    );
+    if (days) actions.updateAsk(made.id, { days });
     setDraft('');
     setAnchor(null);
+    setDays(undefined);
 
     if (!REMINDERS_SUPPORTED) {
       toast('Saved. Notifications need the phone app; the check-in will still ask.');
@@ -217,6 +227,8 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
           options={TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
           onChange={setKind}
         />
+
+        <DayPicker days={days} onChange={setDays} />
 
         <Pressable
           onPress={() => void add()}
@@ -483,6 +495,19 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
         >
           <Text style={styles.deleteText}>{confirming ? 'Sure?' : 'Delete'}</Text>
         </Pressable>
+      </View>
+
+      {/* Editable in place: how often a question is asked is the thing most
+          worth changing about it, and it is the reason a question gets
+          deleted when it was only ever asked too often. */}
+      <View style={styles.askDays}>
+        <DayPicker
+          days={ask.days}
+          onChange={(next) => {
+            actions.updateAsk(ask.id, { days: next });
+            onChanged();
+          }}
+        />
       </View>
 
       {held && target && (
@@ -832,6 +857,7 @@ const styles = StyleSheet.create({
   askHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
   askText: { ...type.body, fontSize: 16, flex: 1 },
   askMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
+  askDays: { marginTop: 10 },
   askTime: { ...type.dataSm, color: color.primary },
   askKind: { ...type.dataXs, flex: 1 },
   delete: { paddingHorizontal: 4 },

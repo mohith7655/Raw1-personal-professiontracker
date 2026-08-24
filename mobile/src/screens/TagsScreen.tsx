@@ -161,7 +161,8 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
         ) : (
           <Card style={styles.list}>
             {state.tags.map((tag, index) => (
-              <View key={tag.id} style={[styles.row, index > 0 && styles.divided]}>
+              <View key={tag.id} style={[styles.rowBlock, index > 0 && styles.divided]}>
+              <View style={styles.row}>
                 <TagGlyph name={tag.icon} color={tag.color} />
                 <Pressable
                   style={styles.rowBody}
@@ -186,10 +187,73 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
                   <Text style={styles.remove}>Remove</Text>
                 </Pressable>
               </View>
+
+              {/* What this tag is on. Managed from here rather than from each
+                  question and trigger, because attaching one label to six
+                  things is one job, and doing it from the other side is six. */}
+              <Applies tag={tag} />
+              </View>
             ))}
           </Card>
         )}
       </ScrollView>
+    </View>
+  );
+}
+
+/**
+ * The questions and triggers a tag is attached to.
+ *
+ * Both lists in one place because they are the same decision — "this label
+ * belongs on that" — and splitting them by what kind of thing it is would make
+ * the user hold the distinction the app already knows.
+ */
+function Applies({ tag }: { tag: Tag }) {
+  const state = useStore();
+  const targets = [
+    ...state.asks.map((ask) => ({ kind: 'ask' as const, id: ask.id, label: ask.question })),
+    ...state.triggers.map((t) => ({ kind: 'trigger' as const, id: t.id, label: t.label })),
+  ];
+
+  if (targets.length === 0) return null;
+
+  return (
+    <View style={styles.applies}>
+      <Text style={styles.appliesLabel}>On</Text>
+      <View style={styles.appliesRow}>
+        {targets.map((target) => {
+          const source =
+            target.kind === 'ask'
+              ? state.asks.find((a) => a.id === target.id)?.tagIds
+              : state.triggers.find((t) => t.id === target.id)?.tagIds;
+          const on = (source ?? []).includes(tag.id);
+          return (
+            <Pressable
+              key={`${target.kind}:${target.id}`}
+              onPress={() => actions.toggleTagOn({ kind: target.kind, id: target.id }, tag.id)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on }}
+              accessibilityLabel={`${tag.label} on ${target.label}`}
+              style={({ pressed }) => [
+                styles.target,
+                on && { borderColor: tag.color },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.targetText,
+                  { color: on ? tag.color : color.inkSoft },
+                  on && styles.targetOn,
+                ]}
+                numberOfLines={1}
+              >
+                {target.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -256,7 +320,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 13,
   },
+  rowBlock: { paddingBottom: 4 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
+  applies: { paddingHorizontal: 14, paddingBottom: 12, gap: 6 },
+  appliesLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint },
+  appliesRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  target: {
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    maxWidth: '100%',
+  },
+  targetText: { ...type.small, fontSize: 11 },
+  targetOn: { fontFamily: 'InterSemiBold' },
+  pressed: { opacity: 0.7 },
   rowBody: { flex: 1 },
   rowLabel: { ...type.body, fontFamily: 'InterSemiBold' },
   remove: { ...type.small, fontSize: 11, color: color.danger },

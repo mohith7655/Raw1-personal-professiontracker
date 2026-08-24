@@ -32,6 +32,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/staticmap"
+  to = "/.netlify/functions/staticmap"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/geocode"
   to = "/.netlify/functions/geocode"
   status = 200

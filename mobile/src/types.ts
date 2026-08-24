@@ -16,6 +16,41 @@ export const TYPE_LABEL: Record<EntryType, string> = {
   meeting: 'Meeting',
 };
 
+/**
+ * How a day felt, on two scales of five.
+ *
+ * Replaces the eight mood words. Picking from JOY / CALM / FOCUS / GRATEFUL /
+ * ANXIETY / TIRED / RESTLESS / LOW meant choosing a vocabulary before
+ * answering, and it could not be compared across days — three words on Monday
+ * and one on Tuesday says nothing about which was better. A position on a
+ * scale is one tap, and it is a number, so a week of them is a line.
+ *
+ * Two scales rather than one because they come apart constantly: a good day
+ * exhausted and a flat day full of energy are both ordinary, and a single
+ * "how was it" flattens them into the same middling answer.
+ */
+export type DayFeel = {
+  /** 1–5, worst to best. Absent when it was not answered. */
+  mood?: number;
+  /** 1–5, drained to buzzing. */
+  energy?: number;
+};
+
+export const FEEL_SCALE = [1, 2, 3, 4, 5] as const;
+
+export const MOOD_FACES = ['😢', '🙁', '😐', '🙂', '😄'];
+export const MOOD_WORDS = ['Rough', 'Low', 'Okay', 'Good', 'Great'];
+
+export const ENERGY_FACES = ['🪫', '🥱', '😐', '⚡', '🚀'];
+export const ENERGY_WORDS = ['Drained', 'Tired', 'Okay', 'Charged', 'Buzzing'];
+
+/**
+ * Kept for the days already tagged with them.
+ *
+ * Nothing writes these any more. They are still read so a history recorded
+ * under the old model is not silently blanked — a record you made is a record,
+ * whatever the app has since decided it prefers.
+ */
 export const EMOTIONS = [
   'JOY',
   'CALM',
@@ -118,7 +153,15 @@ export const MEAL_LABEL: Record<MealKind, string> = {
  * asked. Universal Capture files a meal without one — "grabbed a samosa" at
  * 16:40 is a real record, and guessing a sitting for it would invent data.
  */
-export type Meal = { id: string; date: string; time: string; text: string; kind?: MealKind };
+export type Meal = {
+  id: string;
+  date: string;
+  time: string;
+  text: string;
+  kind?: MealKind;
+  /** Ids from `state.tags`. Absent on everything filed before tags existed. */
+  tagIds?: string[];
+};
 
 /**
  * Someone you met. The only record in the journal that expects to be revisited:
@@ -136,10 +179,12 @@ export type Person = {
   followedUp: boolean;
   /** Local notification id, so closing a follow-up can cancel its reminder. */
   reminderId?: string | null;
+  /** Ids from `state.tags` — a person is labelled like anything else. */
+  tagIds?: string[];
 };
 
-export type Idea = { id: string; ts: number; text: string };
-export type Task = { id: string; ts: number; text: string; done: boolean };
+export type Idea = { id: string; ts: number; text: string; tagIds?: string[] };
+export type Task = { id: string; ts: number; text: string; done: boolean; tagIds?: string[] };
 export type Meeting = {
   id: string;
   date: string;
@@ -172,6 +217,43 @@ export type AskAnchor = {
   offset: number;
 };
 
+/**
+ * Which days of the week something runs, as 0–6 with Sunday at 0.
+ *
+ * `undefined` means every day, which is what everything built before this
+ * existed meant and what most questions want. An empty array is not a valid
+ * state and is read as every day too: a question scheduled for no days is a
+ * question that has been switched off, and there is already a switch for that.
+ */
+export type Days = number[] | undefined;
+
+/** Sunday-first, matching `Date.getDay()`. */
+export const DAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+export const DAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+/** Whether a day-of-week set covers a given date. */
+export function runsOn(days: Days, date: Date): boolean {
+  if (!days || days.length === 0) return true;
+  return days.includes(date.getDay());
+}
+
+/** "Every day", "Weekdays", "Mon, Wed, Fri" — how a repeat reads in a list. */
+export function daysLabel(days: Days): string {
+  if (!days || days.length === 0 || days.length === 7) return 'Every day';
+  const set = [...days].sort();
+  if (set.join() === '1,2,3,4,5') return 'Weekdays';
+  if (set.join() === '0,6') return 'Weekends';
+  return set.map((d) => DAY_NAMES[d].slice(0, 3)).join(', ');
+}
+
 export type Ask = {
   id: string;
   /**
@@ -189,6 +271,15 @@ export type Ask = {
   enabled: boolean;
   /** Absent means the clock time above is the real one. */
   anchor?: AskAnchor;
+  /**
+   * Which days it is asked on. Absent is every day.
+   *
+   * The same question every day is how a journal turns into a chore — nobody
+   * needs to be asked what they had for lunch on a Sunday they slept through.
+   */
+  days?: number[];
+  /** Tags this question wears — attached from the Tags screen. */
+  tagIds?: string[];
 };
 
 /**
@@ -244,6 +335,18 @@ export type Trigger = {
   when: TriggerWhen;
   /** Ids from `state.asks`. */
   askIds: string[];
+  /** Which days it runs. Absent is every day — see `Ask.days`. */
+  days?: number[];
+  /**
+   * Tags this trigger wears, from `state.tags`.
+   *
+   * Instead of an icon and colour of its own. A trigger asking to be given a
+   * face meant inventing a second identity for something the user had already
+   * named once — and two vocabularies of icons, one for tags and one for
+   * triggers, that could only ever drift apart. Attached from the Tags screen,
+   * where a tag says what it applies to, rather than here.
+   */
+  tagIds?: string[];
 };
 
 /**
@@ -396,12 +499,40 @@ export const TAG_COLORS = [
   '#374151',
 ] as const;
 
+/**
+ * Somewhere you were, and for how long.
+ *
+ * Written from the geofences the app already holds, not from Google. There is
+ * no API that returns a Maps Timeline — Google never exposed one and moved the
+ * data on-device — so this is the journal keeping its own, from the crossings
+ * it is already being woken for. The consequence worth knowing: it can only
+ * see places you saved. A cafe you have never told the app about is not a gap
+ * in the record so much as a place the record was never watching.
+ */
+export type Visit = {
+  id: string;
+  /** The day it began, which is the day it is filed under even if it ran past midnight. */
+  date: string;
+  /** The saved place it happened at. */
+  placeId: string;
+  /** Copied, not looked up: a deleted place should not erase where you were. */
+  name: string;
+  latitude: number;
+  longitude: number;
+  /** HH:MM. */
+  arrived: string;
+  /** HH:MM, absent while you are still there. */
+  left?: string;
+};
+
 export type State = {
   nights: Night[];
   /** date -> what the watch measured that day. Read-only, from Health Connect. */
   metrics: Record<string, DayMetrics>;
-  /** date -> active emotion tags */
+  /** date -> active emotion tags. Legacy; see `EMOTIONS`. */
   emotions: Record<string, string[]>;
+  /** date -> how the day felt, on the two scales. */
+  feels: Record<string, DayFeel>;
   meals: Meal[];
   people: Person[];
   ideas: Idea[];
@@ -428,6 +559,8 @@ export type State = {
   triggers: Trigger[];
   /** The user's own labels, laid across the records the app already keeps. */
   tags: Tag[];
+  /** Where you have been, from the fences — see `Visit`. */
+  visits: Visit[];
   sleepSync: SleepSync;
   /**
    * Whether opening the app may raise the check-in on its own.

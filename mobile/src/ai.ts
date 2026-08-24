@@ -30,7 +30,7 @@ const EXTRACT_TIMEOUT_MS = 15000;
  * sheet said "Nothing to transcribe", which is what it also says when the
  * microphone genuinely heard silence. A build with no server should say so.
  */
-function apiBase(): string | null {
+export function apiBase(): string | null {
   const explicit = process.env.EXPO_PUBLIC_API_URL;
   if (explicit) return explicit.replace(/\/+$/, '');
 

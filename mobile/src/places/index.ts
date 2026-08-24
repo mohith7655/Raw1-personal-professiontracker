@@ -30,6 +30,10 @@ export async function requestPlaceAccess(): Promise<PlaceAccess> {
   return 'unsupported';
 }
 
+export async function applyCrossings(_state: State): Promise<void> {
+  /* no fences here, so nothing ever crossed one */
+}
+
 export async function openPlaceSettings(): Promise<void> {
   /* no app settings page to open */
 }

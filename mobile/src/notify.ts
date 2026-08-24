@@ -139,6 +139,31 @@ function dailyTrigger(hhmm: string): Notifications.DailyTriggerInput {
   };
 }
 
+/**
+ * The schedules one thing needs, given the days it runs on.
+ *
+ * Every day is one daily repeat, as before. Anything narrower is one weekly
+ * repeat per day, because the platform has no "these four days" trigger — it
+ * has DAILY and it has WEEKLY, and a set of days is the second one, several
+ * times over. `weekday` is 1–7 with Sunday at 1, where `Date.getDay()` puts
+ * Sunday at 0, so the day numbers this app stores are shifted on the way out.
+ */
+function repeatsFor(
+  hhmm: string,
+  days: number[] | undefined,
+): (Notifications.DailyTriggerInput | Notifications.WeeklyTriggerInput)[] {
+  if (!days || days.length === 0 || days.length === 7) return [dailyTrigger(hhmm)];
+
+  const minutes = minutesOfDay(hhmm);
+  return days.map((day) => ({
+    type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+    weekday: day + 1,
+    hour: Math.floor(minutes / 60),
+    minute: minutes % 60,
+    channelId: CHANNEL,
+  }));
+}
+
 // ── questions you set up yourself ───────────────────────────────────────
 
 /**
@@ -180,12 +205,15 @@ export async function syncAsks(state: State): Promise<void> {
 
     const times = askTimes(state);
     for (const ask of live) {
-      await schedule(
-        { kind: 'ask', askId: ask.id },
-        ask.question.slice(0, 60),
-        'Tap to answer.',
-        dailyTrigger(times[ask.id] ?? ask.time),
-      );
+      // One notification per day it runs on — see `repeatsFor`.
+      for (const repeat of repeatsFor(times[ask.id] ?? ask.time, ask.days)) {
+        await schedule(
+          { kind: 'ask', askId: ask.id },
+          ask.question.slice(0, 60),
+          'Tap to answer.',
+          repeat,
+        );
+      }
     }
   } catch {
     /* the questions still appear in the check-in; only the push is lost */
@@ -218,9 +246,12 @@ export async function syncTriggers(state: State): Promise<void> {
       (trigger) =>
         trigger.enabled &&
         trigger.when.kind === 'time' &&
-        // A trigger whose questions have all been deleted still exists and is
-        // still listed; it just has nothing to interrupt anyone with.
-        trigger.askIds.some((id) => state.asks.some((ask) => ask.id === id)),
+        // Either it asks something, or it was built to ask nothing — a nudge at
+        // a time, which is a whole reason to want a trigger. What is skipped is
+        // the one in between: questions were named and every one has since been
+        // deleted, so the notification would arrive promising nothing.
+        (trigger.askIds.length === 0 ||
+          trigger.askIds.some((id) => state.asks.some((ask) => ask.id === id))),
     );
     if (live.length === 0) return;
     if (!(await ensurePermission())) return;
@@ -232,12 +263,18 @@ export async function syncTriggers(state: State): Promise<void> {
         line.count === 1
           ? state.asks.find((ask) => trigger.askIds.includes(ask.id))
           : undefined;
-      await schedule(
-        { kind: 'trigger', triggerId: trigger.id },
-        trigger.label || 'Time to answer',
-        only ? only.question.slice(0, 80) : `${line.count} questions waiting.`,
-        dailyTrigger(line.at),
-      );
+      for (const repeat of repeatsFor(line.at, trigger.days)) {
+        await schedule(
+          { kind: 'trigger', triggerId: trigger.id },
+          trigger.label || 'Time to answer',
+          only
+            ? only.question.slice(0, 80)
+            : line.count === 0
+              ? 'Tap to open your check-in.'
+              : `${line.count} questions waiting.`,
+          repeat,
+        );
+      }
     }
   } catch {
     /* the trigger stays listed and the check-in still asks; only the push is lost */

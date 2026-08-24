@@ -1,5 +1,13 @@
 import { answeredOn, answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFor, tasksFor } from '../store';
-import { PERSONAL_TYPES, type Ask, type Domain, type EntryType, type MealKind, type State } from '../types';
+import {
+  PERSONAL_TYPES,
+  runsOn,
+  type Ask,
+  type Domain,
+  type EntryType,
+  type MealKind,
+  type State,
+} from '../types';
 import { askTimes } from './asks';
 import { buildTimeline, type TimelineEvent } from './timeline';
 import { describe } from './triggers';
@@ -285,7 +293,14 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
   const times = askTimes(state);
 
   const timed: Prompt[] = state.asks
-    .filter((ask) => ask.enabled && minutesOfDay(times[ask.id] ?? ask.time) <= clock)
+    .filter(
+      (ask) =>
+        ask.enabled &&
+        // Not due today is not the same as not due yet: a Monday question is
+        // not waiting on a Thursday, it simply is not this day's business.
+        runsOn(ask.days, now) &&
+        minutesOfDay(times[ask.id] ?? ask.time) <= clock,
+    )
     .map((ask) => ({
       id: askId(ask.id),
       question: ask.question,
@@ -476,8 +491,12 @@ export function checkPoints(
    * something it does not.
    */
   const spoken = new Set<string>();
+  // Midday of the day being drawn, so the weekday is right whatever the clock
+  // says — `on` is already taken by this function's own parameter.
+  const dayOf = new Date(`${date}T12:00:00`);
+
   const triggers: CheckPoint[] = state.triggers
-    .filter((trigger) => trigger.enabled)
+    .filter((trigger) => trigger.enabled && runsOn(trigger.days, dayOf))
     .map((trigger) => ({ trigger, line: describe(state, trigger) }))
     .filter(({ line }) => line.at !== null)
     .map(({ trigger, line }) => {
@@ -508,7 +527,7 @@ export function checkPoints(
     });
 
   const asks: CheckPoint[] = state.asks
-    .filter((ask) => ask.enabled && !spoken.has(ask.id))
+    .filter((ask) => ask.enabled && runsOn(ask.days, dayOf) && !spoken.has(ask.id))
     .map((ask) => {
       const at = minutesOfDay(times[ask.id] ?? ask.time);
       return {

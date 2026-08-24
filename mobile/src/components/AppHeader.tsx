@@ -41,13 +41,24 @@ export function AppHeader({
         </Svg>
       </Pressable>
 
-      <Text
+      {/* Two faces, one word. RA1 is the app in its own voice — the same Inter
+          the rest of the interface is set in — and Life is the part that is
+          not an interface at all, so it gets a script and a lean. Read as one
+          label by anything that speaks the screen aloud, which is why the
+          accessible name is on the row rather than on either half. */}
+      <View
         style={styles.wordmark}
         accessibilityRole="header"
-        numberOfLines={1}
+        accessible
+        accessibilityLabel="RA1 Life"
       >
-        RA1 LIFE
-      </Text>
+        <Text style={styles.mark} numberOfLines={1}>
+          RA1
+        </Text>
+        <Text style={styles.script} numberOfLines={1}>
+          Life
+        </Text>
+      </View>
 
       <Pressable
         onPress={onAccount}
@@ -86,5 +97,19 @@ const styles = StyleSheet.create({
   // Equal-width flanks keep the wordmark optically centred whatever sits beside it.
   side: { width: 40 },
   right: { alignItems: 'flex-end' },
-  wordmark: { ...type.h3, fontFamily: 'InterBold', fontSize: 18, color: color.brand },
+  wordmark: { flexDirection: 'row', alignItems: 'baseline', gap: 5 },
+  mark: { ...type.h3, fontFamily: 'InterBold', fontSize: 18, color: color.brand },
+  script: {
+    fontFamily: 'Script',
+    fontSize: 23,
+    color: color.brand,
+    // Leaning right, and lifted to sit on the baseline it is rotated off.
+    // A script face already carries its own slant, so this is a few degrees
+    // rather than the tilt of a signature — enough to read as handwritten
+    // beside the block letters, not so much that it reads as broken.
+    transform: [{ rotate: '-9deg' }],
+    marginBottom: 2,
+    // Descenders on this face fall below the box Android gives it.
+    includeFontPadding: false,
+  },
 });
