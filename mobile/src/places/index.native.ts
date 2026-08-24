@@ -1,6 +1,7 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Linking, Platform } from 'react-native';
+import { geocode } from '../ai';
 import type { Place, State, Trigger } from '../types';
 import { onArrival, savePlan } from './arrive';
 
@@ -125,6 +126,18 @@ export type Found = { address: string; latitude: number; longitude: number };
 export async function findAddress(query: string): Promise<Found[]> {
   const wanted = query.trim();
   if (wanted.length < 3) return [];
+
+  // Google first, when the deployment has a key. It resolves a business name
+  // where the platform geocoder wants a postal address, and it hands back the
+  // address it actually matched — so the saved place is named what Google
+  // called it rather than whatever was typed into the box.
+  const served = await geocode({ query: wanted });
+  if (served && served.length > 0) return served.slice(0, 5);
+
+  // Null means there was no proxy to ask; an empty list means Google looked
+  // and found nothing. Only the first is worth a second attempt.
+  if (served !== null) return [];
+
   try {
     const hits = await Location.geocodeAsync(wanted);
     return hits.slice(0, 5).map((hit) => ({
@@ -134,6 +147,26 @@ export async function findAddress(query: string): Promise<Found[]> {
     }));
   } catch {
     return [];
+  }
+}
+
+/**
+ * What a coordinate is called — the direction the platform geocoder cannot do
+ * well and a travel log needs. Null when nothing can answer, so a caller can
+ * keep the raw coordinate rather than store a guess.
+ */
+export async function nameOf(at: Coords): Promise<string | null> {
+  const served = await geocode({ lat: at.latitude, lng: at.longitude });
+  if (served && served.length > 0) return served[0].address;
+  if (served !== null) return null;
+
+  try {
+    const hits = await Location.reverseGeocodeAsync(at);
+    const hit = hits[0];
+    if (!hit) return null;
+    return [hit.name, hit.street, hit.city].filter(Boolean).join(', ') || null;
+  } catch {
+    return null;
   }
 }
 

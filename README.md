@@ -395,6 +395,7 @@ Then **Site configuration → Environment variables**:
 | `OPENAI_API_KEY` | your OpenAI key |
 | `OPENAI_MODEL` | `gpt-4o-mini` (optional) |
 | `OPENAI_TRANSCRIBE_MODEL` | `gpt-4o-mini-transcribe` (optional) |
+| `GOOGLE_MAPS_API_KEY` | Geocoding API key (optional — without it place search falls back to the phone's own geocoder, and the web build cannot search at all) |
 | `EXPO_PUBLIC_SUPABASE_URL` | `https://YOUR-PROJECT-REF.supabase.co` |
 | `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_…` |
 | `SUPABASE_SECRET_KEY` | `sb_secret_…` — only if a function needs to bypass RLS |

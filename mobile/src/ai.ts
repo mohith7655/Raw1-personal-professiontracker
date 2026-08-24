@@ -128,6 +128,24 @@ export async function transcribe(base64: string, mime: string): Promise<string |
  * user", because a transcript the app cannot sort is still a transcript they
  * said out loud.
  */
+export type GeoPlace = { address: string; latitude: number; longitude: number };
+
+/**
+ * A place, looked up through the server rather than the phone.
+ *
+ * Both directions: `{ query }` for what was typed, `{ lat, lng }` for what a
+ * coordinate is called. Returns null — not an empty list — when the proxy is
+ * unreachable or has no key, so the caller can tell "Google found nothing"
+ * apart from "there was no Google to ask" and fall back accordingly.
+ */
+export async function geocode(
+  input: { query: string } | { lat: number; lng: number },
+): Promise<GeoPlace[] | null> {
+  const out = await post<{ ok: boolean; places: GeoPlace[] }>('/api/geocode', input);
+  if (!out || !out.ok) return null;
+  return out.places ?? [];
+}
+
 export async function extractEntries(text: string): Promise<SpokenEntry[]> {
   if (text.trim().length < 4) return [];
   const out = await post<{ entries: unknown }>('/api/extract', { text }, EXTRACT_TIMEOUT_MS);

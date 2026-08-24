@@ -1,3 +1,4 @@
+import { geocode } from '../ai';
 import type { Place, State } from '../types';
 
 /**
@@ -41,8 +42,23 @@ export async function hereNow(): Promise<Coords | null> {
 
 export type Found = { address: string; latitude: number; longitude: number };
 
-export async function findAddress(_query: string): Promise<Found[]> {
-  return [];
+/**
+ * The one thing on this platform that does work.
+ *
+ * A browser cannot hold a geofence, but looking a place up is just the proxy —
+ * so the web build can still find and save a place, ready for the phone that
+ * will actually watch it.
+ */
+export async function findAddress(query: string): Promise<Found[]> {
+  const wanted = query.trim();
+  if (wanted.length < 3) return [];
+  const served = await geocode({ query: wanted });
+  return served ? served.slice(0, 5) : [];
+}
+
+export async function nameOf(at: { latitude: number; longitude: number }): Promise<string | null> {
+  const served = await geocode({ lat: at.latitude, lng: at.longitude });
+  return served && served.length > 0 ? served[0].address : null;
 }
 
 export async function syncGeofences(_state: State): Promise<void> {
