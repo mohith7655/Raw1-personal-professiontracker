@@ -5,6 +5,8 @@ import { Card, Rule } from '../components/primitives';
 import { DayPicker } from '../components/DayPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
+import { TagGlyph } from '../components/TagGlyph';
+import { TagRow } from '../components/TagRow';
 import { TimePicker } from '../components/TimePicker';
 import { toast } from '../components/Toast';
 import {
@@ -34,6 +36,7 @@ import {
   type Ask,
   type AskAnchor,
   type EntryType,
+  type Tag,
 } from '../types';
 
 /**
@@ -77,6 +80,13 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
   const [anchor, setAnchor] = React.useState<AskAnchor | null>(null);
   /** Which days the new question runs on. Undefined is every day. */
   const [days, setDays] = React.useState<number[] | undefined>(undefined);
+  /** The tags the question will wear, chosen before its clock or its filing. */
+  const [tagIds, setTagIds] = React.useState<string[]>([]);
+
+  const toggleTag = (tagId: string) =>
+    setTagIds((current) =>
+      current.includes(tagId) ? current.filter((t) => t !== tagId) : [...current, tagId],
+    );
 
   const options = React.useMemo(() => anchorOptions(state), [state]);
   const anchored = anchor
@@ -120,9 +130,11 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
       anchored ? (anchor ?? undefined) : undefined,
     );
     if (days) actions.updateAsk(made.id, { days });
+    if (tagIds.length > 0) actions.updateAsk(made.id, { tagIds });
     setDraft('');
     setAnchor(null);
     setDays(undefined);
+    setTagIds([]);
 
     if (!REMINDERS_SUPPORTED) {
       toast('Saved. Notifications need the phone app; the check-in will still ask.');
@@ -157,8 +169,7 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
 
         <Text style={[type.label, styles.label, styles.listGap]}>Your own questions</Text>
         <Text style={styles.note}>
-          A question of your own, asked at a time you pick. It arrives as a notification and waits
-          in the check-in either way.
+          Asked at a time you pick, as a notification and in the check-in.
         </Text>
 
         <Text style={[type.label, styles.label]}>New question</Text>
@@ -170,6 +181,13 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
           multiline
           style={styles.input}
         />
+
+        {/* First of the options, under the words themselves.
+            What a question is about is settled before what time it is asked or
+            where the answer is filed — and unlike those two, the tag is what
+            makes the answer findable next to everything else on the subject.
+            Draws nothing until there are tags to draw. */}
+        <TagRow tags={state.tags} chosen={tagIds} onToggle={toggleTag} />
 
         {/* The clock time is only in play while nothing is anchoring it. */}
         {!anchored && (
@@ -422,6 +440,12 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
   const state = useStore();
   const [confirming, setConfirming] = React.useState(false);
 
+  // Its tags, resolved now rather than stored: a tag renamed or deleted has to
+  // change here too. Same treatment as a trigger's, for the same reason.
+  const worn = (ask.tagIds ?? [])
+    .map((id) => state.tags.find((tag) => tag.id === id))
+    .filter((tag): tag is Tag => !!tag);
+
   // The anchor may have been deleted since; then this reads as a plain time.
   const held = ask.anchor && anchorExists(state, ask.anchor) ? ask.anchor : undefined;
   const target = held
@@ -468,6 +492,17 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
           thumbColor={color.surface}
         />
       </View>
+
+      {worn.length > 0 && (
+        <View style={styles.askTags}>
+          {worn.map((tag) => (
+            <View key={tag.id} style={styles.askTag}>
+              <TagGlyph name={tag.icon} color={tag.color} size={11} />
+              <Text style={[styles.askTagText, { color: tag.color }]}>{tag.label}</Text>
+            </View>
+          ))}
+        </View>
+      )}
 
       <View style={styles.askMeta}>
         <Pressable
@@ -559,8 +594,7 @@ function CheckInCard() {
         <View style={styles.switchText}>
           <Text style={type.body}>Ask when I open the app</Text>
           <Text style={styles.note}>
-            Four questions at most, once per part of the day, and never again the same day once
-            you dismiss one. Off, the check-in only opens when you tap it on the dashboard.
+            Four questions at most, once per part of the day. Off, it opens only when you tap it.
           </Text>
         </View>
         <Switch
@@ -594,8 +628,7 @@ function RemindersCard() {
     return (
       <Card style={styles.card}>
         <Text style={styles.note}>
-          Scheduled reminders need the iOS or Android app. On the web the check-in still appears
-          when you open the journal.
+          Notifications need the phone app. The check-in still opens here.
         </Text>
       </Card>
     );
@@ -642,17 +675,32 @@ function RemindersCard() {
       {reminders.enabled && (
         <>
           <Rule style={styles.rule} />
+          {/* Each reminder carries its own tags, because they are two
+              different nudges — the morning one is about the day ahead and
+              the evening one about the day that happened, and a single row
+              for the pair could only ever be wrong about one of them. Saved
+              on the tap: these are live records, not a form being filled. */}
           <ReminderRow
             name={reminders.morningLabel}
             time={reminders.morning}
             onRename={(morningLabel) => actions.setReminders({ morningLabel })}
             onEditTime={() => setPicking('morning')}
           />
+          <TagRow
+            tags={state.tags}
+            chosen={reminders.morningTagIds ?? []}
+            onToggle={(tagId) => actions.toggleTagOn({ kind: 'reminder', id: 'morning' }, tagId)}
+          />
           <ReminderRow
             name={reminders.eveningLabel}
             time={reminders.evening}
             onRename={(eveningLabel) => actions.setReminders({ eveningLabel })}
             onEditTime={() => setPicking('evening')}
+          />
+          <TagRow
+            tags={state.tags}
+            chosen={reminders.eveningTagIds ?? []}
+            onToggle={(tagId) => actions.toggleTagOn({ kind: 'reminder', id: 'evening' }, tagId)}
           />
           <TimeRow
             label="Follow up after"
@@ -856,6 +904,9 @@ const styles = StyleSheet.create({
   ask: { paddingVertical: 16, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.muted },
   askHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
   askText: { ...type.body, fontSize: 16, flex: 1 },
+  askTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 6 },
+  askTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  askTagText: { ...type.small, fontSize: 11, fontFamily: 'InterMedium' },
   askMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
   askDays: { marginTop: 10 },
   askTime: { ...type.dataSm, color: color.primary },

@@ -1,28 +1,47 @@
 import React from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { apiBase } from '../ai';
 import { color, hairline, radius, type } from '../theme';
-import type { State, Visit } from '../types';
-import { visitsFor } from '../store';
+import type { State, Trip, Visit } from '../types';
+import { actions, tripsFor, visitsFor } from '../store';
+import { parseTimeline } from '../lib/timelineImport';
+import { toast } from './Toast';
 import { Card } from './ui';
 
 /**
  * Where the day went.
  *
- * Not Google's Timeline — there is no API that returns it, and there has never
- * been one. This is the journal's own, built from the two things the app
- * already has: the fences it holds around your saved places, which say where
- * you were and when, and Health Connect's distance, which says how far you
- * moved in total. Between them they answer the question the Timeline answers,
- * for the places you have told the app you care about.
+ * Fed from two sources, and they are not equally good.
  *
- * What it cannot do is name a place you never saved. That is a real limit and
- * the card says so rather than showing an empty map and letting it read as a
- * day spent indoors.
+ * The app's own is live: the fences around your saved places record an arrival
+ * and a departure as they happen, with no help from anyone. It is honest and
+ * it is thin — it can only ever see places you have saved, and it knows
+ * nothing about the moving in between.
+ *
+ * A Google Timeline export is the other half. It has the places you never
+ * saved, and the driving, walking and distances between them, which is the
+ * part no geofence can reconstruct. It is not live and never will be: Google
+ * has never exposed a Timeline API and moved the data on-device in 2024, so a
+ * file the user exports is the only route to it. Imported records are merged
+ * by id, so re-importing the same file changes nothing, and the app's own
+ * visits are never overwritten — they are what this phone saw, rather than
+ * what Google inferred.
  */
 export function TravelCard({ state, date, distance }: { state: State; date: string; distance?: number }) {
   const visits = visitsFor(state, date);
-  const km = distance !== undefined ? distance / 1000 : null;
+  const trips = tripsFor(state, date);
+  /**
+   * Google's own figure wins when there is one.
+   *
+   * Health Connect measures distance the body moved — steps, mostly — where a
+   * Timeline export measures distance travelled, car included. For a day spent
+   * driving they disagree by an order of magnitude, and the one that matches
+   * what this card is called is Google's.
+   */
+  const travelled = trips.reduce((sum, trip) => sum + trip.metres, 0);
+  const km = trips.length > 0 ? travelled / 1000 : distance !== undefined ? distance / 1000 : null;
 
   /**
    * One request per set of stops, not per render.
@@ -41,6 +60,42 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
     return `${base}/api/staticmap?points=${encodeURIComponent(points)}&w=640&h=300&scale=2`;
   }, [visits]);
 
+  /**
+   * Reads the file the user exported from Google Maps.
+   *
+   * Everything about this is deliberate about not pretending: it is a file
+   * they went and fetched, it is dated the moment it was taken, and it says
+   * how much it found. An import that silently succeeded would be
+   * indistinguishable from one that parsed nothing.
+   */
+  const importFile = async () => {
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', 'application/zip', '*/*'],
+        copyToCacheDirectory: true,
+      });
+      if (picked.canceled || !picked.assets?.[0]) return;
+
+      const asset = picked.assets[0];
+      if (asset.name?.toLowerCase().endsWith('.zip')) {
+        toast('Unzip the export first — this reads the .json inside it');
+        return;
+      }
+
+      const raw = await FileSystem.readAsStringAsync(asset.uri);
+      const parsed = parseTimeline(raw);
+      if (parsed.visits.length === 0 && parsed.trips.length === 0) {
+        toast('Nothing in that file looked like a Timeline');
+        return;
+      }
+
+      const added = actions.importTimeline(parsed);
+      toast(`${added.visits} places, ${added.trips} trips imported`);
+    } catch {
+      toast('Could not read that file');
+    }
+  };
+
   return (
     <Card style={styles.card}>
       <View style={styles.head}>
@@ -51,6 +106,14 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
         </Text>
       </View>
 
+      <Pressable
+        onPress={() => void importFile()}
+        accessibilityRole="button"
+        style={({ pressed }) => [styles.import, pressed && styles.pressed]}
+      >
+        <Text style={styles.importText}>Import a Google Timeline export →</Text>
+      </Pressable>
+
       {mapUrl ? (
         <Image
           source={{ uri: mapUrl }}
@@ -60,16 +123,24 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
         />
       ) : null}
 
-      {visits.length === 0 ? (
+      {visits.length === 0 && trips.length === 0 ? (
         <Text style={styles.empty}>
           {km !== null && km > 0
-            ? `${km.toFixed(1)} km moved, but none of it near a place you have saved. Save the places you go and they will show up here.`
-            : 'Nothing recorded. Places are logged when you cross a fence you set up in Triggers.'}
+            ? `${km.toFixed(1)} km moved, but none of it near a place you have saved. Save the places you go, or import a Timeline export.`
+            : 'Nothing recorded. Places are logged when you cross a fence you set up in Triggers, or imported from Google.'}
         </Text>
       ) : (
-        visits.map((visit, index) => (
-          <Stop key={visit.id} visit={visit} first={index === 0} />
-        ))
+        // Stops and the moving between them, in one clock order — which is how
+        // the day happened and how Google's own timeline reads it.
+        [...visits.map((v) => ({ at: v.arrived, visit: v })), ...trips.map((t) => ({ at: t.start, trip: t }))]
+          .sort((a, b) => a.at.localeCompare(b.at))
+          .map((row, index) =>
+            'visit' in row ? (
+              <Stop key={row.visit.id} visit={row.visit} first={index === 0} />
+            ) : (
+              <Leg key={row.trip.id} trip={row.trip} first={index === 0} />
+            ),
+          )
       )}
     </Card>
   );
@@ -91,6 +162,35 @@ function Stop({ visit, first }: { visit: Visit; first: boolean }) {
     </View>
   );
 }
+
+/**
+ * A stretch of moving between two stops.
+ *
+ * Quieter than a stop, and indented, because it is the connective tissue: what
+ * you did is where you were, and how you got there is how you got there.
+ */
+function Leg({ trip, first }: { trip: Trip; first: boolean }) {
+  const minutes = (toMinutes(trip.end) - toMinutes(trip.start) + 1440) % 1440;
+  const km = trip.metres / 1000;
+  return (
+    <View style={[styles.stop, !first && styles.divided]}>
+      <Text style={styles.when}>{trip.start}</Text>
+      <View style={styles.stopBody}>
+        <Text style={styles.leg} numberOfLines={1}>
+          {trip.mode} · {km < 1 ? `${Math.round(trip.metres)} m` : `${km.toFixed(1)} km`}
+        </Text>
+        <Text style={styles.span}>
+          {minutes} min · until {trip.end}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+const toMinutes = (hhmm: string): number => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
 
 /** How long a closed visit lasted, in whichever unit reads plainly. */
 function spanOf(visit: Visit): string {
@@ -118,6 +218,11 @@ const styles = StyleSheet.create({
   },
 
   empty: { ...type.small, color: color.inkSoft },
+
+  import: { paddingVertical: 4 },
+  importText: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold', color: color.primaryInk },
+  pressed: { opacity: 0.6 },
+  leg: { ...type.small, fontSize: 13, color: color.inkSoft, fontFamily: 'InterMedium' },
 
   stop: { flexDirection: 'row', gap: 10, paddingTop: 10 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },

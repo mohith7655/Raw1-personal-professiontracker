@@ -494,6 +494,14 @@ function Answer({
           value={feel.energy}
           onChange={(energy) => actions.setFeel(date, { energy })}
         />
+        {/* What the day was about, beside how it scored. A 2 out of 5 is a
+            fact with no cause attached; the tag beside it is the part worth
+            reading back. */}
+        <TagRow
+          tags={state.tags}
+          chosen={feel.tagIds ?? []}
+          onToggle={(tagId) => actions.toggleFeelTag(date, tagId)}
+        />
       </View>
     );
   }

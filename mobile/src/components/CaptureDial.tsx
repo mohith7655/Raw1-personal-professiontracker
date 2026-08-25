@@ -1,7 +1,7 @@
 import React from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accentOf, color, radius, type } from '../theme';
+import { accentOf, color, type } from '../theme';
 import { PERSONAL_TYPES, TYPE_LABEL, type Domain, type EntryType } from '../types';
 
 /**
@@ -20,8 +20,15 @@ import { PERSONAL_TYPES, TYPE_LABEL, type Domain, type EntryType } from '../type
  * started, and the corner the app is anchored to is still the corner in use.
  */
 
-/** In the order asked for: what gets filed most, nearest the thumb. */
-const DIAL: EntryType[] = ['idea', 'person', 'emotion', 'meal', 'sleep', 'task', 'meeting'];
+/**
+ * In the order asked for: what gets filed most, nearest the thumb.
+ *
+ * Sleep is not here. It is the one entry the app mostly fills in for itself,
+ * from Health Connect, and the one nobody reaches for a dial to record — you
+ * are asked about last night in the morning check-in, not prompted to file it
+ * from a button.
+ */
+const DIAL: EntryType[] = ['idea', 'person', 'emotion', 'meal', 'task', 'meeting'];
 
 /**
  * Shorter than `TYPE_LABEL`, because a bubble is not a row.
@@ -45,7 +52,16 @@ const FROM = 184;
 const TO = 92;
 /** Far enough out that seven bubbles do not touch, near enough to stay reachable. */
 const RADIUS = 190;
-const BUBBLE = 46;
+
+/**
+ * The seat each word sits in — wider than tall, now that it is a word rather
+ * than a circle. Kept under the arc spacing (about 61 points between centres
+ * at six entries) so two targets never overlap: an invisible seat is still a
+ * seat, and a tap landing on the wrong one is worse than a tap landing on
+ * nothing.
+ */
+const SEAT_W = 58;
+const SEAT_H = 40;
 
 export function CaptureDial({
   open,
@@ -103,8 +119,8 @@ export function CaptureDial({
         const angle = ((FROM + step * index) * Math.PI) / 180;
         // `right` grows leftwards and `bottom` grows upwards, which is why the
         // x term is subtracted and the y term added.
-        const right = centreRight - RADIUS * Math.cos(angle) - BUBBLE / 2;
-        const bottom = centreBottom + RADIUS * Math.sin(angle) - BUBBLE / 2;
+        const right = centreRight - RADIUS * Math.cos(angle) - SEAT_W / 2;
+        const bottom = centreBottom + RADIUS * Math.sin(angle) - SEAT_H / 2;
         const domain: Domain = PERSONAL_TYPES.includes(entry) ? 'personal' : 'professional';
         const due = pending?.has(entry) === true;
         /**
@@ -144,12 +160,12 @@ export function CaptureDial({
               onPress={() => onPick(entry, domain)}
               accessibilityRole="button"
               accessibilityLabel={`Record ${TYPE_LABEL[entry].toLowerCase()}${due ? ', still to answer today' : ''}`}
-              style={({ pressed }) => [
-                styles.bubble,
-                { backgroundColor: tone.fixed, borderColor: tone.base },
-                pressed && styles.pressed,
-              ]}
+              style={({ pressed }) => [styles.bubble, pressed && styles.pressed]}
             >
+              {/* The word carries the colour and nothing else does — the same
+                  rule the tags follow. The seat around it stays the size of a
+                  thumb whether or not anything is drawn there: a target you
+                  can see is not the same as a target you can hit. */}
               <Text style={[styles.label, { color: tone.ink }]} numberOfLines={1}>
                 {SHORT[entry]}
               </Text>
@@ -167,22 +183,13 @@ const WEB_PIN: ViewStyle | null =
 
 const styles = StyleSheet.create({
   scrim: { backgroundColor: 'rgba(15,23,42,0.28)' },
-  seat: { position: 'absolute', width: BUBBLE, height: BUBBLE },
+  seat: { position: 'absolute', width: SEAT_W, height: SEAT_H },
   bubble: {
-    width: BUBBLE,
-    height: BUBBLE,
-    borderRadius: radius.full,
-    borderWidth: 1.5,
+    width: SEAT_W,
+    height: SEAT_H,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 3,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.18,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 5,
-    backgroundColor: color.card,
   },
-  label: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 10, textAlign: 'center' },
+  label: { ...type.small, fontFamily: 'InterBold', fontSize: 13, textAlign: 'center' },
   pressed: { opacity: 0.75 },
 });

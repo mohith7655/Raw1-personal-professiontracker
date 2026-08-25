@@ -5,7 +5,7 @@ import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type Place, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type Visit, type DayFeel } from './types';
+import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type Place, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type Visit, type DayFeel, type Trip } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -36,6 +36,7 @@ const EMPTY: State = {
   triggers: [],
   tags: [],
   visits: [],
+  trips: [],
   sleepSync: DEFAULT_SLEEP_SYNC,
   autoCheckIn: true,
   answered: {},
@@ -671,7 +672,7 @@ export const actions = {
     label: string,
     when: TriggerWhen,
     askIds: string[],
-    look?: { days?: number[] },
+    look?: { days?: number[]; tagIds?: string[] },
   ): Trigger {
     const trigger: Trigger = {
       id: id(),
@@ -700,6 +701,20 @@ export const actions = {
    * How the day felt. Tapping the face already chosen clears it — an answer
    * given by accident needs a way back that is not "pick a different lie".
    */
+  /** Puts a tag on the day's feeling, or takes it off. */
+  toggleFeelTag(date: string, tagId: string) {
+    const current = state.feels[date] ?? {};
+    const ids = current.tagIds ?? [];
+    const next = ids.includes(tagId) ? ids.filter((id) => id !== tagId) : [...ids, tagId];
+    commit({
+      ...state,
+      feels: {
+        ...state.feels,
+        [date]: { ...current, ...(next.length ? { tagIds: next } : { tagIds: undefined }) },
+      },
+    });
+  },
+
   setFeel(date: string, part: DayFeel) {
     const current = state.feels[date] ?? {};
     const next: DayFeel = { ...current, ...part };
@@ -710,6 +725,28 @@ export const actions = {
   },
 
   // ── where you have been ───────────────────────────────────────────────
+
+  /**
+   * Folds a Timeline export into the journal.
+   *
+   * Merged by id rather than appended, and the ids are derived from the
+   * export's own timestamps — so importing the same file twice changes
+   * nothing, and importing an overlapping range updates rather than doubles.
+   *
+   * The app's own fence-recorded visits are left alone. They have their own
+   * ids and are the more trustworthy record: they are what this phone saw,
+   * not what Google inferred.
+   */
+  importTimeline(imported: { visits: Visit[]; trips: Trip[] }): { visits: number; trips: number } {
+    const visits = new Map(state.visits.map((v) => [v.id, v]));
+    for (const visit of imported.visits) visits.set(visit.id, visit);
+
+    const trips = new Map(state.trips.map((t) => [t.id, t]));
+    for (const trip of imported.trips) trips.set(trip.id, trip);
+
+    commit({ ...state, visits: [...visits.values()], trips: [...trips.values()] });
+    return { visits: imported.visits.length, trips: imported.trips.length };
+  },
 
   /**
    * Opens a visit, or leaves the open one alone.
@@ -760,17 +797,34 @@ export const actions = {
    * two tags reading "knowledge" are indistinguishable in a list, and picking
    * the wrong one is a mistake with no visible symptom.
    */
-  addTag(label: string, icon: string, color: string): Tag | null {
+  addTag(label: string, icon: string, color: string, parentId?: string): Tag | null {
     const name = label.trim();
     if (!name) return null;
     if (state.tags.some((t) => t.label.toLowerCase() === name.toLowerCase())) return null;
 
-    const tag: Tag = { id: id(), label: name, icon, color };
+    const tag: Tag = { id: id(), label: name, icon, color, ...(parentId ? { parentId } : {}) };
     commit({ ...state, tags: [...state.tags, tag] });
     return tag;
   },
 
+  /**
+   * Refuses a parent that would make a loop.
+   *
+   * Dragging a tag under one of its own descendants is an easy mistake and an
+   * expensive one: every walk of the tree afterwards runs forever. Checked
+   * here, once, rather than defended against in each place that reads it.
+   */
   updateTag(tagId: string, patch: Partial<Omit<Tag, 'id'>>) {
+    if (patch.parentId) {
+      if (patch.parentId === tagId) return;
+      let walk: string | undefined = patch.parentId;
+      const seen = new Set<string>();
+      while (walk && !seen.has(walk)) {
+        if (walk === tagId) return;
+        seen.add(walk);
+        walk = state.tags.find((t) => t.id === walk)?.parentId;
+      }
+    }
     commit({
       ...state,
       tags: state.tags.map((t) => (t.id === tagId ? { ...t, ...patch } : t)),
@@ -785,11 +839,22 @@ export const actions = {
    * idea and a question all carry `tagIds`, and a screen showing one never has
    * to know which direction the link was made from.
    */
-  toggleTagOn(target: { kind: 'ask' | 'trigger'; id: string }, tagId: string) {
+  toggleTagOn(
+    target: { kind: 'ask' | 'trigger' | 'reminder'; id: string },
+    tagId: string,
+  ) {
     const put = (ids: string[] | undefined) =>
       (ids ?? []).includes(tagId)
         ? (ids ?? []).filter((existing) => existing !== tagId)
         : [...(ids ?? []), tagId];
+
+    if (target.kind === 'reminder') {
+      // The two daily reminders are not records with ids of their own, so the
+      // id here is which one — 'morning' or 'evening'.
+      const key = target.id === 'evening' ? 'eveningTagIds' : 'morningTagIds';
+      commit({ ...state, reminders: { ...state.reminders, [key]: put(state.reminders[key]) } });
+      return;
+    }
 
     if (target.kind === 'ask') {
       commit({
@@ -806,8 +871,19 @@ export const actions = {
     });
   },
 
+  /**
+   * Removing a parent promotes its children rather than deleting them.
+   *
+   * Losing "Work" should not silently take "Deep work" with it — the child is
+   * a label the user made on its own terms, and it survives its grouping.
+   */
   removeTag(tagId: string) {
-    commit({ ...state, tags: state.tags.filter((t) => t.id !== tagId) });
+    commit({
+      ...state,
+      tags: state.tags
+        .filter((t) => t.id !== tagId)
+        .map((t) => (t.parentId === tagId ? { ...t, parentId: undefined } : t)),
+    });
   },
 
   removeAsk(askId: string) {
@@ -871,6 +947,11 @@ export function emotionsFor(s: State, date: string): string[] {
 /** A day's visits, in the order they happened. */
 export function feelFor(s: State, date: string): DayFeel {
   return s.feels[date] ?? {};
+}
+
+/** A day's trips, in the order they happened. */
+export function tripsFor(s: State, date: string): Trip[] {
+  return s.trips.filter((t) => t.date === date).sort((a, b) => a.start.localeCompare(b.start));
 }
 
 export function visitsFor(s: State, date: string): Visit[] {

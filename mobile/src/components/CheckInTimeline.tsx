@@ -147,6 +147,8 @@ export function CheckInTimeline({
     setOpenKey((current) => (current === point.key ? null : point.key));
 
   const sleep = React.useMemo(() => sleepBands(night, positionOf), [night, positionOf]);
+  /** The stretches the rail is drawn across — the day, minus the sleep. */
+  const awake = React.useMemo(() => wakingRuns(sleep), [sleep]);
 
   return (
     <View>
@@ -173,9 +175,28 @@ export function CheckInTimeline({
             />
           ))}
 
-          <View style={styles.line} />
-          {/* How far the day has got. Only ever grows to the right. */}
-          <View style={[styles.lineElapsed, { width: `${positionOf(nowAt)}%` }]} />
+          {/* Drawn in the gaps between the sleep bands rather than straight
+              across, so the rail stops where the day did. A continuous line
+              under the hours you were asleep says those hours were part of the
+              day you could have answered anything in, and they were not. */}
+          {awake.map((run) => (
+            <View
+              key={`line:${run.from}`}
+              style={[styles.line, { left: `${run.from}%`, right: `${100 - run.to}%` }]}
+            />
+          ))}
+          {/* How far the day has got. Only ever grows to the right, and stops
+              at the same places for the same reason. */}
+          {awake.map((run) => {
+            const to = Math.min(run.to, positionOf(nowAt));
+            if (to <= run.from) return null;
+            return (
+              <View
+                key={`elapsed:${run.from}`}
+                style={[styles.lineElapsed, { left: `${run.from}%`, width: `${to - run.from}%` }]}
+              />
+            );
+          })}
 
           {/* The app's own slots: ticks on the ruler, drawn first so a
               checkpoint sharing a minute sits on top of one. */}
@@ -436,6 +457,29 @@ function sleepBands(night: Night | undefined, positionOf: (at: number) => number
   ];
 }
 
+/**
+ * The gaps between the sleep bands, as a list of runs to draw.
+ *
+ * The complement of the bands rather than the bands themselves. Returns the
+ * whole rail when nothing was recorded, so a day with no night on it looks
+ * exactly as it did before any of this existed.
+ */
+function wakingRuns(bands: { from: number; to: number }[]): { from: number; to: number }[] {
+  if (bands.length === 0) return [{ from: 0, to: 100 }];
+
+  const sorted = [...bands].sort((a, b) => a.from - b.from);
+  const runs: { from: number; to: number }[] = [];
+  let at = 0;
+  for (const band of sorted) {
+    if (band.from > at) runs.push({ from: at, to: band.from });
+    at = Math.max(at, band.to);
+  }
+  if (at < 100) runs.push({ from: at, to: 100 });
+  // A run narrower than a hairline is a rounding artefact, not a stretch of
+  // the day worth drawing a line for.
+  return runs.filter((run) => run.to - run.from > 0.5);
+}
+
 /** One word for the state, so the bubble says what the colour means. */
 const STATE_WORD: Record<CheckPointStatus, string> = {
   done: 'Done',
@@ -459,8 +503,6 @@ const styles = StyleSheet.create({
   rail: { height: DOT + 8, marginHorizontal: PAD, justifyContent: 'center' },
   line: {
     position: 'absolute',
-    left: 0,
-    right: 0,
     height: 2,
     borderRadius: radius.full,
     backgroundColor: color.line,

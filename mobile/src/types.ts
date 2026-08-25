@@ -34,6 +34,14 @@ export type DayFeel = {
   mood?: number;
   /** 1–5, drained to buzzing. */
   energy?: number;
+  /**
+   * Tags on the feeling itself — what today was about, not what it scored.
+   *
+   * A 2 out of 5 is a fact with no cause attached. "Work" beside it is the
+   * part worth reading back a month later, and it is the only way a run of bad
+   * days ever explains itself.
+   */
+  tagIds?: string[];
 };
 
 export const FEEL_SCALE = [1, 2, 3, 4, 5] as const;
@@ -416,6 +424,9 @@ export type Reminders = {
   enabled: boolean;
   morning: string;
   evening: string;
+  /** Tags on each daily reminder, attached from the Tags screen. */
+  morningTagIds?: string[];
+  eveningTagIds?: string[];
   /**
    * What each reminder is called — on its notification and on the check-in it
    * raises.
@@ -465,6 +476,22 @@ export type Tag = {
   icon: string;
   /** One of `TAG_COLORS`. Applied to the tag's own text, never to a surface. */
   color: string;
+  /**
+   * The tag this one sits under, if any.
+   *
+   * A flat list stops working at about fifteen labels: "Work" and "Deep work"
+   * and "Work travel" are three unrelated words in a row, when two of them are
+   * kinds of the first. Nesting says so.
+   *
+   * A parent is a tag like any other — it can be attached to things itself, it
+   * has its own colour, and nothing is required to have children. What the
+   * relationship buys is reading: the list groups, and a child inherits its
+   * parent's colour unless it was given one of its own.
+   *
+   * Domain does not come into it. A tag is not personal or professional; the
+   * records it lands on are, and the same label can sit on both.
+   */
+  parentId?: string;
 };
 
 /** The icons a tag can wear. Drawn in `TagGlyph`. */
@@ -525,6 +552,29 @@ export type Visit = {
   left?: string;
 };
 
+/**
+ * A stretch of moving, between two stops.
+ *
+ * The half of a travel log the fences cannot see. A geofence says you left the
+ * gym and later reached home; it says nothing about the sixteen minutes and
+ * four miles in between, or that they were driven rather than walked. That
+ * only comes from a Timeline export.
+ */
+export type Trip = {
+  id: string;
+  date: string;
+  /** HH:MM. */
+  start: string;
+  end: string;
+  /** Metres, as Google measured them. */
+  metres: number;
+  /** 'Driving', 'Walking', 'Cycling'… — already in words, not a code. */
+  mode: string;
+  /** Where it went, when the export named them. */
+  from?: string;
+  to?: string;
+};
+
 export type State = {
   nights: Night[];
   /** date -> what the watch measured that day. Read-only, from Health Connect. */
@@ -561,6 +611,8 @@ export type State = {
   tags: Tag[];
   /** Where you have been, from the fences — see `Visit`. */
   visits: Visit[];
+  /** How you got between them, from a Timeline export — see `Trip`. */
+  trips: Trip[];
   sleepSync: SleepSync;
   /**
    * Whether opening the app may raise the check-in on its own.

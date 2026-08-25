@@ -26,6 +26,7 @@ import { AppHeader } from './src/components/AppHeader';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { CheckIn } from './src/components/CheckIn';
 import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
+import { NotificationsSheet } from './src/components/NotificationsSheet';
 import { toast, ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
@@ -158,6 +159,8 @@ export default function App() {
   const [tab, setTab] = React.useState<Tab>('timeline');
   // The hamburger's sheet: everything the four tabs do not hold.
   const [menuOpen, setMenuOpen] = React.useState(false);
+  /** The bell's sheet: what was asked and never answered. */
+  const [noticesOpen, setNoticesOpen] = React.useState(false);
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
   // The capture button opens the microphone, not the keyboard; the typed sheet
   // is what it falls back to. Mounted only while open so leaving it stops the
@@ -229,6 +232,7 @@ export default function App() {
       setScreen('dashboard');
       setIntent(null);
       setSpeaking(false);
+      setNoticesOpen(false);
       setCheckIn(null);
       return;
     }
@@ -440,6 +444,10 @@ export default function App() {
         setMenuOpen(false);
         return true;
       }
+      if (noticesOpen) {
+        setNoticesOpen(false);
+        return true;
+      }
       // Above the capture sheet: the dial is what opens that sheet, so back
       // out of the dial first or the button that raised it stays armed.
       if (dialOpen) {
@@ -492,6 +500,7 @@ export default function App() {
     go,
     intent,
     menuOpen,
+    noticesOpen,
     screen,
     sleepOrigin,
     speaking,
@@ -566,6 +575,7 @@ export default function App() {
           <AppHeader
             onMenu={() => setMenuOpen(true)}
             onAccount={() => go('account')}
+            onNotifications={() => setNoticesOpen(true)}
           />
 
           {!hydrated ? (
@@ -602,6 +612,15 @@ export default function App() {
 
         {menuOpen && (
           <MoreMenu onClose={() => setMenuOpen(false)} onSelect={openDestination} />
+        )}
+
+        {/* The one sheet that hands off to another: every row here is a way
+            back into a check-in, so it closes itself before raising one. */}
+        {noticesOpen && (
+          <NotificationsSheet
+            onClose={() => setNoticesOpen(false)}
+            onOpenCheckIn={(target) => openCheckIn(true, undefined, target)}
+          />
         )}
 
         <VoiceFab

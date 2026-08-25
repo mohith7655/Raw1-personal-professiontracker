@@ -1,0 +1,251 @@
+import React from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import { inbox, INBOX_MAX, type InboxItem } from '../lib/inbox';
+import { dayKey, rowDate } from '../lib/date';
+import { actions, useStore } from '../store';
+import { color, hairline, radius, type } from '../theme';
+
+/**
+ * The bell's list: what was asked, and never answered.
+ *
+ * The app's questions used to be visible for exactly as long as the check-in
+ * was on screen. Miss one — phone in a pocket, notification swiped, a day
+ * away — and the only trace was a coloured mark on the day rail, which is
+ * today's rail and says nothing about Tuesday. So the questions were being
+ * asked and quietly dropped, which is the fastest way for a journal to stop
+ * being worth answering.
+ *
+ * Every row is a way back in rather than a report: a check-in reopens at the
+ * hour it belongs to, so the answers land on the day they are about, and a
+ * task can be closed where it stands. Nothing here is dismissable, and there
+ * is no "mark all read" — an item that has not been answered has not been
+ * answered, and a bell that can be silenced by tapping it is a bell that means
+ * nothing the second time.
+ */
+export function NotificationsSheet({
+  onClose,
+  onOpenCheckIn,
+}: {
+  onClose: () => void;
+  /** A point on a day, or nothing at all for whatever is due now. */
+  onOpenCheckIn: (target?: { at: number; date: string }) => void;
+}) {
+  const state = useStore();
+  const insets = useSafeAreaInsets();
+
+  const all = React.useMemo(() => inbox(state), [state]);
+  const items = all.slice(0, INBOX_MAX);
+  const hidden = all.length - items.length;
+
+  // Grouped as it is read: by the day the thing was due, in the order the list
+  // already sorted itself into.
+  const days: { date: string; rows: InboxItem[] }[] = [];
+  for (const item of items) {
+    const last = days[days.length - 1];
+    if (last && last.date === item.date) last.rows.push(item);
+    else days.push({ date: item.date, rows: [item] });
+  }
+
+  const open = (item: InboxItem) => {
+    if (item.kind === 'task') {
+      // Closed where it stands. Opening a check-in to tick off a task written
+      // three days ago would be asking the wrong question about the wrong day.
+      if (item.taskId) actions.toggleTask(item.taskId);
+      return;
+    }
+    onClose();
+    onOpenCheckIn(item.target);
+  };
+
+  return (
+    <View style={styles.root}>
+      <Pressable
+        style={styles.scrim}
+        onPress={onClose}
+        accessibilityRole="button"
+        accessibilityLabel="Close notifications"
+      />
+
+      <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+        <View style={styles.grip} />
+
+        <View style={styles.head}>
+          <Text style={type.h3}>Not answered</Text>
+          <Text style={styles.count}>
+            {all.length === 0 ? 'All clear' : `${all.length} waiting`}
+          </Text>
+        </View>
+
+        {items.length === 0 ? (
+          <Text style={styles.empty}>
+            Nothing outstanding. Every check-in, question and follow-up up to now has an answer.
+          </Text>
+        ) : (
+          <ScrollView style={styles.list} contentContainerStyle={styles.listBody}>
+            {days.map((day) => (
+              <View key={day.date} style={styles.day}>
+                <Text style={styles.dayLabel}>{dayLabel(day.date)}</Text>
+                {day.rows.map((item) => (
+                  <Row key={item.id} item={item} onPress={() => open(item)} />
+                ))}
+              </View>
+            ))}
+
+            {hidden > 0 ? (
+              // Said outright rather than silently cut: the ones off the end
+              // are still open, and a list that hid them would be lying about
+              // how far behind the week actually is.
+              <Text style={styles.more}>{hidden} older, not listed</Text>
+            ) : null}
+          </ScrollView>
+        )}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * One outstanding thing.
+ *
+ * The tone is the whole signal: amber for an hour that went by, red for two
+ * check-ins behind. Carried by the time stamp and a bar down the left rather
+ * than a fill, so a screenful of these reads as a list rather than as an
+ * alarm — the same restraint the day rail uses for the same two states.
+ */
+function Row({ item, onPress }: { item: InboxItem; onPress: () => void }) {
+  const tone = item.status === 'overdue' ? color.overdue : color.late;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.title}${item.time ? `, due ${item.time}` : ''}`}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+    >
+      <View style={[styles.bar, { backgroundColor: tone }]} />
+
+      <View style={styles.body}>
+        <Text style={styles.title} numberOfLines={1}>
+          {item.title}
+        </Text>
+        {item.detail ? (
+          <Text style={styles.detail} numberOfLines={1}>
+            {item.detail}
+          </Text>
+        ) : null}
+        <Text style={[styles.when, { color: tone }]}>
+          {item.time ? `${item.time} · ` : ''}
+          {KIND_LABEL[item.kind]}
+          {item.status === 'overdue' ? ' · overdue' : ''}
+        </Text>
+      </View>
+
+      {item.kind === 'task' ? (
+        // A task is the one row that finishes here rather than opening
+        // something, so it wears the control that finishes it.
+        <View style={styles.tick}>
+          <Svg width={18} height={18} viewBox="0 0 24 24">
+            <Path
+              d="M5 12.5l4.5 4.5L19 7.5"
+              stroke={color.good}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+          </Svg>
+        </View>
+      ) : (
+        <Svg width={16} height={16} viewBox="0 0 24 24" style={styles.chevron}>
+          <Path
+            d="M9 5l7 7-7 7"
+            stroke={color.inkFaint}
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            fill="none"
+          />
+        </Svg>
+      )}
+    </Pressable>
+  );
+}
+
+/** What kind of thing went unanswered, in the fewest words that distinguish it. */
+const KIND_LABEL: Record<InboxItem['kind'], string> = {
+  'check-in': 'Check-in',
+  question: 'Your question',
+  trigger: 'Trigger',
+  'follow-up': 'Follow-up',
+  task: 'Task · tap to close',
+};
+
+function dayLabel(date: string): string {
+  if (date === dayKey()) return 'Today';
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (date === dayKey(yesterday)) return 'Yesterday';
+  return rowDate(date);
+}
+
+const styles = StyleSheet.create({
+  root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 80 },
+  scrim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.35)' },
+  sheet: {
+    // Capped rather than sized to its content: a week of missed check-ins is
+    // taller than the screen, and a sheet that grows past the top edge takes
+    // its own scroller off with it.
+    maxHeight: '76%',
+    backgroundColor: color.card,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+  },
+  grip: {
+    width: 38,
+    height: 4,
+    borderRadius: radius.full,
+    backgroundColor: color.line,
+    alignSelf: 'center',
+    marginBottom: 10,
+  },
+
+  head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  count: { ...type.small, fontFamily: 'InterSemiBold', color: color.inkFaint },
+
+  empty: { ...type.bodyMuted, paddingVertical: 18 },
+
+  list: { marginTop: 6 },
+  listBody: { paddingBottom: 6 },
+  day: { marginTop: 12 },
+  dayLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, marginBottom: 4 },
+
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderTopWidth: hairline.borderWidth,
+    borderTopColor: color.line,
+  },
+  pressed: { opacity: 0.6 },
+  bar: { width: 3, alignSelf: 'stretch', borderRadius: radius.full },
+  body: { flex: 1, gap: 1 },
+  title: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 14 },
+  detail: { ...type.small, fontSize: 12, color: color.inkSoft },
+  when: { ...type.small, fontSize: 11, fontFamily: 'InterMedium' },
+  chevron: { marginLeft: 2 },
+  tick: {
+    width: 30,
+    height: 30,
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  more: { ...type.small, fontSize: 11, color: color.inkFaint, paddingTop: 12 },
+});

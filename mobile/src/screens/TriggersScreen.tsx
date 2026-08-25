@@ -6,6 +6,7 @@ import { Card } from '../components/primitives';
 import { DayPicker } from '../components/DayPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { TagGlyph } from '../components/TagGlyph';
+import { TagRow } from '../components/TagRow';
 import { Select } from '../components/Select';
 import { toast } from '../components/Toast';
 import { OFFSETS, anchorOptions, offsetLabel } from '../lib/asks';
@@ -121,6 +122,8 @@ export function TriggersScreen({
 
   // questions
   const [picked, setPicked] = React.useState<string[]>([]);
+  /** The tags the trigger will wear, chosen before anything else about it. */
+  const [tagIds, setTagIds] = React.useState<string[]>([]);
   /** How the saved trigger will be recognised in the list. */
   const [days, setDays] = React.useState<number[] | undefined>(undefined);
 
@@ -148,6 +151,11 @@ export function TriggersScreen({
       current.includes(id) ? current.filter((q) => q !== id) : [...current, id],
     );
 
+  const toggleTag = (tagId: string) =>
+    setTagIds((current) =>
+      current.includes(tagId) ? current.filter((t) => t !== tagId) : [...current, tagId],
+    );
+
   /** Writes the typed question into the journal and ticks it for this trigger. */
 
   /**
@@ -168,12 +176,18 @@ export function TriggersScreen({
         : { kind: 'place', placeId, on, after: wait };
 
     const named = label.trim() || defaultLabel(kind, when, place, firesAt);
-    actions.addTrigger(named, when, picked, { days });
+    actions.addTrigger(named, when, picked, {
+      days,
+      // Absent rather than empty: a trigger with no tags should not carry a
+      // field saying so, or every untagged trigger grows one on save.
+      tagIds: tagIds.length > 0 ? tagIds : undefined,
+    });
 
     setLabel('');
     setPicked([]);
     setAnchor(null);
     setDays(undefined);
+    setTagIds([]);
     resync();
 
     toast(
@@ -235,6 +249,15 @@ export function TriggersScreen({
         )}
 
         <Text style={[type.label, styles.label, styles.gap]}>New trigger</Text>
+
+        {/* Above the sentence, not inside it.
+            A tag is not a condition and not a consequence — it is what this
+            trigger is about, which is the thing you already know before you
+            have worked out when it should fire. It is also the one field here
+            that reads back somewhere else: a tag put on now is what makes this
+            trigger findable from the Tags screen later. Draws nothing at all
+            until there are tags to draw. */}
+        <TagRow tags={state.tags} chosen={tagIds} onToggle={toggleTag} />
 
         {/* If, then. Borrowed from the shape phone routines have settled on,
             because a trigger is the same sentence: something happens, and then
