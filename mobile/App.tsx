@@ -64,7 +64,7 @@ import { syncSleep } from './src/sleepSync';
 import { applyPulled, actions, getState, hydrate, isEmptyJournal, subscribeStore, unloadStore } from './src/store';
 import { cancelPush, pullState, resetSync, schedulePush } from './src/cloud';
 import { color, TRANSITION_MS, type } from './src/theme';
-import type { Domain, EntryType } from './src/types';
+import { PERSONAL_TYPES, type Domain, type EntryType } from './src/types';
 
 type Screen =
   | 'dashboard'
@@ -162,29 +162,35 @@ export default function App() {
   /** The bell's sheet: what was asked and never answered. */
   const [noticesOpen, setNoticesOpen] = React.useState(false);
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
-  // The capture button opens the microphone, not the keyboard; the typed sheet
-  // is what it falls back to. Mounted only while open so leaving it stops the
-  // recorder through the component's own cleanup.
-  const [speaking, setSpeaking] = React.useState(false);
+  /**
+   * The microphone, and what it is being held for.
+   *
+   * `{}` is the open one the capture button opens — say anything, and the
+   * splitter works out what goes where. A kind and a domain mean it was opened
+   * from the dial, where the user named what they were filing before they said
+   * a word; the recording is then filed as that and nothing else.
+   *
+   * Mounted only while open, so leaving stops the recorder through the
+   * component's own cleanup.
+   */
+  const [speaking, setSpeaking] = React.useState<
+    { type?: EntryType; domain?: Domain; at?: { date: string; time: string } } | null
+  >(null);
   /** The microphone held down: every kind of entry, on an arc around it. */
   const [dialOpen, setDialOpen] = React.useState(false);
 
   /**
-   * Which kinds the day is still waiting on, for the dial to mark.
+   * What the day is still waiting on — the dial's outer ring.
    *
-   * Read from the same queue the check-in raises, so a dot on the dial and a
-   * question in the sheet can never disagree about what is outstanding. Only
-   * computed while the dial is open — it walks the day, and nothing looks at
-   * it the rest of the time.
+   * The same queue the check-in raises, so a question standing on the dial and
+   * one raised by the app can never disagree about what is outstanding. Only
+   * computed while the dial is open: it walks the day, and nothing looks at it
+   * the rest of the time.
    */
-  const pendingKinds = React.useMemo(() => {
-    if (!dialOpen) return undefined;
-    const kinds = new Set<EntryType>();
-    for (const prompt of pendingPrompts(getState())) {
-      if (prompt.type) kinds.add(prompt.type);
-    }
-    return kinds;
-  }, [dialOpen]);
+  const pendingAsks = React.useMemo(
+    () => (dialOpen ? pendingPrompts(getState()) : undefined),
+    [dialOpen],
+  );
   // The check-in's queue, frozen for the duration of the check-in; null closed.
   /**
    * The check-in on screen: its questions, and which point on the day it is
@@ -231,7 +237,7 @@ export default function App() {
       setHydrated(false);
       setScreen('dashboard');
       setIntent(null);
-      setSpeaking(false);
+      setSpeaking(null);
       setNoticesOpen(false);
       setCheckIn(null);
       return;
@@ -459,7 +465,7 @@ export default function App() {
         return true;
       }
       if (speaking) {
-        setSpeaking(false);
+        setSpeaking(null);
         return true;
       }
       if (checkIn) {
@@ -535,7 +541,7 @@ export default function App() {
         return;
       }
       setIntent(null);
-      setSpeaking(false);
+      setSpeaking(null);
       go('dashboard');
       openCheckIn(true, payload.kind === 'trigger' ? payload.triggerId : undefined);
     });
@@ -598,7 +604,18 @@ export default function App() {
             <View style={styles.body}>
               {/* No back chevron: as a tab this is somewhere you are, not
                   somewhere you were sent. */}
-              <TimelineScreen onCheckIn={(target) => openCheckIn(true, undefined, target)} />
+              <TimelineScreen
+                onCheckIn={(target) => openCheckIn(true, undefined, target)}
+                onSpeak={(question, at) =>
+                  setSpeaking({
+                    type: question.type,
+                    domain: PERSONAL_TYPES.includes(question.type)
+                      ? 'personal'
+                      : 'professional',
+                    at,
+                  })
+                }
+              />
             </View>
           ) : (
             <View style={styles.body}>
@@ -625,17 +642,38 @@ export default function App() {
 
         <VoiceFab
           accent={tab === 'professional' ? 'secondary' : 'primary'}
-          onPress={() => setSpeaking(true)}
+          onPress={() => setSpeaking({})}
           onLongPress={() => setDialOpen(true)}
         />
 
         <CaptureDial
           open={dialOpen}
-          pending={pendingKinds}
+          pending={pendingAsks}
           onClose={() => setDialOpen(false)}
+          /* Anything that is not one of the two shortcuts: the typed sheet,
+             with the kind still to be chosen. */
+          onCustom={() => {
+            setDialOpen(false);
+            setIntent({ domain: 'personal' });
+          }}
+          /* Straight to the microphone, like everything else on this dial.
+             The whole gesture is a reach for speech — holding the microphone
+             down, then choosing. Landing on a sheet with a text field made the
+             outer ring the one place on the dial that answered with a keyboard,
+             which is the opposite of what was asked for. The typed way in is
+             still Custom, and the check-in is still one tap away on the rail. */
+          onAsk={(prompt) => {
+            setDialOpen(false);
+            setSpeaking({ type: prompt.type, domain: prompt.domain });
+          }}
+          /* Straight to the microphone, not to a form.
+             Holding the button is already reaching for speech; landing on an
+             empty text field asked the user to start again in another mode,
+             with a keyboard, having just told the app exactly what they
+             wanted. The kind travels with the recording instead. */
           onPick={(type, domain) => {
             setDialOpen(false);
-            setIntent({ domain, type });
+            setSpeaking({ type, domain });
           }}
         />
 
@@ -702,9 +740,26 @@ export default function App() {
               <DayDetail domain={focus} date={focusDay} onBack={() => go(dayOrigin)} />
             )}
             {screen === 'timeline' && (
-              <TimelineScreen onBack={() => go('dashboard')} onCheckIn={(target) => openCheckIn(true, undefined, target)} />
+              <TimelineScreen
+                onBack={() => go('dashboard')}
+                onCheckIn={(target) => openCheckIn(true, undefined, target)}
+                onSpeak={(question, at) =>
+                  setSpeaking({
+                    type: question.type,
+                    domain: PERSONAL_TYPES.includes(question.type)
+                      ? 'personal'
+                      : 'professional',
+                    at,
+                  })
+                }
+              />
             )}
-            {screen === 'questions' && <QuestionsScreen onBack={() => go('dashboard')} />}
+            {screen === 'questions' && (
+              <QuestionsScreen
+                onBack={() => go('dashboard')}
+                onOpenTriggers={() => go('triggers')}
+              />
+            )}
             {screen === 'triggers' && (
               <TriggersScreen
                 onBack={() => go('dashboard')}
@@ -733,10 +788,19 @@ export default function App() {
             cannot be sorted, so the voice screen sits under the sheet. */}
         {speaking && (
           <VoiceEntry
-            onClose={() => setSpeaking(false)}
+            intent={
+              speaking.type && speaking.domain
+                ? { type: speaking.type, domain: speaking.domain, at: speaking.at }
+                : undefined
+            }
+            onClose={() => setSpeaking(null)}
             onType={(draft) => {
-              setSpeaking(false);
-              setIntent({ domain: 'personal', draft });
+              const held = speaking;
+              setSpeaking(null);
+              // The words survive the fall back to typing, and so does the
+              // kind: a transcript that could not be sorted still knows which
+              // section it was spoken into.
+              setIntent({ domain: held.domain ?? 'personal', type: held.type, draft });
             }}
           />
         )}

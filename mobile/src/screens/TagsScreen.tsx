@@ -353,7 +353,7 @@ function Applies({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
   const state = useStore();
   const targets = [
     ...state.asks.map((ask) => ({ kind: 'ask' as const, id: ask.id, label: ask.question })),
-    ...state.triggers.map((t) => ({ kind: 'trigger' as const, id: t.id, label: t.label })),
+    // Triggers are absent on purpose — they carry questions, not subjects.
     // The two daily reminders. Not records with ids of their own, so they are
     // addressed by which one they are.
     { kind: 'reminder' as const, id: 'morning', label: state.reminders.morningLabel || 'Morning' },
@@ -370,11 +370,9 @@ function Applies({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
           const source =
             target.kind === 'ask'
               ? state.asks.find((a) => a.id === target.id)?.tagIds
-              : target.kind === 'trigger'
-                ? state.triggers.find((t) => t.id === target.id)?.tagIds
-                : target.id === 'evening'
-                  ? state.reminders.eveningTagIds
-                  : state.reminders.morningTagIds;
+              : target.id === 'evening'
+                ? state.reminders.eveningTagIds
+                : state.reminders.morningTagIds;
           const on = (source ?? []).includes(tag.id);
           return (
             <Pressable

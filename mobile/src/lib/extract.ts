@@ -50,6 +50,83 @@ const MEAL_TIME: Record<MealKind, string> = {
   dinner: '19:30',
 };
 
+/**
+ * Moves a filed entry onto another day, keeping the clock it already has.
+ *
+ * The splitter dates everything relative to today, because that is what a live
+ * recording means. An answer given to a question from a day you are looking
+ * back at has to land on that day instead — but only the day: if the words
+ * said "I had lunch at one", the model's one o'clock is better than anything
+ * this could substitute for it.
+ */
+export function restamp(entry: SpokenEntry, date: string): SpokenEntry {
+  if (entry.date === date) return entry;
+  if (entry.type === 'idea' || entry.type === 'task') {
+    // These carry an epoch rather than a clock string, so the day has to be
+    // rebuilt around the hour the entry already had.
+    const had = new Date(entry.ts);
+    const time = `${String(had.getHours()).padStart(2, '0')}:${String(had.getMinutes()).padStart(2, '0')}`;
+    return { ...entry, date, ts: epochAt(date, time) };
+  }
+  return { ...entry, date };
+}
+
+/**
+ * One transcript, filed as the kind the user already picked.
+ *
+ * The splitter's job is to work out what was said and where it goes. When the
+ * kind came from the dial that opened the microphone, the second half of that
+ * is already answered — the user said "meeting" before they said a word — and
+ * a splitter that files it as an idea instead has overruled them.
+ *
+ * So this is the floor under that case: whatever was said, filed whole, as the
+ * thing that was asked for. It carries no structure the model would have
+ * found, which is why it is a fallback rather than the path — but a record in
+ * the right section beats a better-shaped one in the wrong section, and beats
+ * nothing at all by a good deal more.
+ */
+export function spokenAs(
+  text: string,
+  type: EntryType,
+  /**
+   * The moment being answered for, when it is not now.
+   *
+   * A question read off the rail belongs to an hour on a day — the Afternoon
+   * check-in of the 25th — and answering it at half past midnight on the 26th
+   * should not file it at half past midnight on the 26th. The point supplies
+   * both; without one, this is a live capture and now is correct.
+   */
+  at?: { date: string; time: string },
+): SpokenEntry | null {
+  const words = text.trim().slice(0, 280);
+  if (!words) return null;
+
+  const date = at?.date ?? dayKey();
+  const time = at?.time ?? clockNow();
+
+  switch (type) {
+    case 'emotion':
+      // No tags to normalise, so the sentence itself is read for one.
+      return { type, date, text: words, tags: normaliseEmotionTags([], words) };
+    case 'meal':
+      // No sitting: nothing here says which meal it was, and guessing from the
+      // clock would file a late lunch as a dinner.
+      return { type, date, time, text: words };
+    case 'person':
+      return { type, date, time, text: words };
+    case 'meeting':
+      return { type, date, time, text: words };
+    case 'idea':
+      return { type, date, ts: epochAt(date, time), text: words };
+    case 'task':
+      return { type, date, ts: epochAt(date, time), text: words };
+    case 'sleep':
+      // Hours are the whole record and a sentence does not reliably carry
+      // them. Nothing is filed rather than a night of zero.
+      return null;
+  }
+}
+
 export function normaliseExtraction(raw: unknown): SpokenEntry[] {
   const list = Array.isArray(raw) ? raw : [];
   const out: SpokenEntry[] = [];

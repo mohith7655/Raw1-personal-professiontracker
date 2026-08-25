@@ -4,10 +4,11 @@ import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { extractEntries, isApiConfigured, transcribe } from '../ai';
-import { describe, type SpokenEntry } from '../lib/extract';
+import { describe, restamp, spokenAs, type SpokenEntry } from '../lib/extract';
 import { armFollowUp } from '../notify';
 import { actions } from '../store';
 import { color, hairline, radius, TRANSITION_MS, type } from '../theme';
+import { TYPE_LABEL, type Domain, type EntryType } from '../types';
 import { closeMic, MAX_STORY_SECONDS, openMic, readClip } from '../voice';
 import { toast } from './Toast';
 
@@ -30,6 +31,22 @@ type Props = {
    * and dropping it would lose the one thing the user actually did.
    */
   onType: (draft: string) => void;
+  /**
+   * The one kind this recording is for, when the dial opened it.
+   *
+   * Absent, this is the open microphone: say anything, and the splitter works
+   * out what went where. Present, the user answered that question before they
+   * started talking, and everything below treats it as settled.
+   */
+  intent?: {
+    domain: Domain;
+    type: EntryType;
+    /**
+     * The point on the day being answered, when it is not now — see
+     * `spokenAs`. Absent for a live capture.
+     */
+    at?: { date: string; time: string };
+  };
 };
 
 /**
@@ -45,7 +62,7 @@ type Props = {
  * the promise here is that speaking is enough. Nothing is confirmed; the
  * summary is a receipt, and the horizons are where a wrong one gets fixed.
  */
-export function VoiceEntry({ onClose, onType }: Props) {
+export function VoiceEntry({ onClose, onType, intent }: Props) {
   const insets = useSafeAreaInsets();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const status = useAudioRecorderState(recorder, 250);
@@ -154,7 +171,25 @@ export function VoiceEntry({ onClose, onType }: Props) {
       setPhase('sorting');
     }
 
-    const entries = await extractEntries(words);
+    const extracted = await extractEntries(words);
+
+    /**
+     * A kind was picked, so a kind is what gets filed.
+     *
+     * The splitter still runs, because it is the part that finds the hours in
+     * "about six", the sitting in "at lunch", the name in a sentence about a
+     * person — structure no plain transcript carries. But only what it found
+     * of the chosen kind is kept: someone who held the microphone and tapped
+     * Meeting does not want two thirds of it filed as tasks.
+     *
+     * When it finds nothing of that kind — offline, or a sentence it could not
+     * place — the words are filed whole as the thing that was asked for. The
+     * one promise of this screen is that speaking is enough, and a recording
+     * that ends in a typing form has broken it.
+     */
+    const entries = intent
+      ? pick(extracted, words, intent.type, intent.at)
+      : extracted;
 
     // Words but no entries: offline, or nothing in them the journal files.
     // Hand them to the typed sheet rather than making the user say it again.
@@ -173,7 +208,7 @@ export function VoiceEntry({ onClose, onType }: Props) {
     } else {
       toast(`${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} saved`);
     }
-  }, [onClose, onType, recorder]);
+  }, [intent, onClose, onType, recorder]);
 
   // A clip that runs to the ceiling files itself rather than being lost.
   React.useEffect(() => {
@@ -198,7 +233,11 @@ export function VoiceEntry({ onClose, onType }: Props) {
     >
       <View style={styles.head}>
         <Text style={[type.label, styles.eyebrow]}>
-          {phase === 'saved' ? 'Filed' : 'Speak an entry'}
+          {phase === 'saved'
+            ? 'Filed'
+            : intent
+              ? `Speak · ${TYPE_LABEL[intent.type]}`
+              : 'Speak an entry'}
         </Text>
         {/* Nothing to dismiss once it is filed — the foot carries Done there. */}
         {!working && phase !== 'saved' && (
@@ -241,12 +280,19 @@ export function VoiceEntry({ onClose, onType }: Props) {
                   ? 'Writing it down…'
                   : phase === 'sorting'
                     ? 'Sorting it into entries…'
-                    : 'Tell me about your day.'}
+                    : intent
+                      ? PROMPT[intent.type]
+                      : 'Tell me about your day.'}
             </Text>
-            <Text style={styles.note}>
-              Say it all in one go — what you ate, how you feel, how you slept, who you met, what
-              needs doing. Each part is filed on its own.
-            </Text>
+            {/* The open microphone explains itself, because it has to say that
+                one clip can hold a whole day. A picked kind does not: the
+                question is already on the line above it. */}
+            {!intent && (
+              <Text style={styles.note}>
+                Say it all in one go — what you ate, how you feel, how you slept, who you met, what
+                needs doing. Each part is filed on its own.
+              </Text>
+            )}
             {phase === 'sorting' && !!transcript && (
               <Text style={styles.transcript}>{transcript}</Text>
             )}
@@ -431,3 +477,35 @@ const styles = StyleSheet.create({
   typeLink: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   typeLinkText: { ...type.label, color: color.textMuted },
 });
+
+/**
+ * What the splitter found of the chosen kind, or the words themselves.
+ *
+ * See the note at the call site: the fallback is what keeps a picked kind a
+ * promise rather than a preference.
+ */
+function pick(
+  found: SpokenEntry[],
+  words: string,
+  type: EntryType,
+  at?: { date: string; time: string },
+): SpokenEntry[] {
+  const mine = found.filter((entry) => entry.type === type);
+  // Everything the splitter found is dated relative to today; a question taken
+  // off a past day's rail has to be filed on that day instead.
+  if (mine.length > 0) return at ? mine.map((entry) => restamp(entry, at.date)) : mine;
+  const whole = spokenAs(words, type, at);
+  return whole ? [whole] : [];
+}
+
+/** What the screen asks for, once the kind is already settled. */
+const PROMPT: Record<EntryType, string> = {
+  idea: 'What is the idea?',
+  person: 'Who did you meet?',
+  emotion: 'How are you feeling?',
+  meal: 'What did you eat?',
+  task: 'What needs doing?',
+  meeting: 'What is the meeting?',
+  sleep: 'How did you sleep?',
+};
+

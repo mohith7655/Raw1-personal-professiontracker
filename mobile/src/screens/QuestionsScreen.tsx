@@ -26,8 +26,9 @@ import {
   resyncAll,
   syncAsks,
   syncBreaks,
+  syncTriggers,
 } from '../notify';
-import { actions, getState, openFollowUps, useStore } from '../store';
+import { actions, getState, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import {
   MAX_REMINDER_LABEL,
@@ -37,6 +38,7 @@ import {
   type AskAnchor,
   type EntryType,
   type Tag,
+  type Trigger,
 } from '../types';
 
 /**
@@ -68,7 +70,14 @@ const TYPES: EntryType[] = ['idea', 'task', 'meal', 'emotion', 'person', 'meetin
 const anchorKey = (kind: AskAnchor['kind'], ref: string) => `${kind}:${ref}`;
 const NO_ANCHOR = 'none';
 
-export function QuestionsScreen({ onBack }: { onBack: () => void }) {
+export function QuestionsScreen({
+  onBack,
+  onOpenTriggers,
+}: {
+  onBack: () => void;
+  /** Triggers live on their own screen; this is the way to it. */
+  onOpenTriggers?: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const state = useStore();
   const { asks } = state;
@@ -82,11 +91,29 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
   const [days, setDays] = React.useState<number[] | undefined>(undefined);
   /** The tags the question will wear, chosen before its clock or its filing. */
   const [tagIds, setTagIds] = React.useState<string[]>([]);
+  /** Triggers that will raise it, on top of whatever clock it is given. */
+  const [triggerIds, setTriggerIds] = React.useState<string[]>([]);
 
   const toggleTag = (tagId: string) =>
     setTagIds((current) =>
       current.includes(tagId) ? current.filter((t) => t !== tagId) : [...current, tagId],
     );
+
+  const toggleTrigger = (triggerId: string) =>
+    setTriggerIds((current) =>
+      current.includes(triggerId)
+        ? current.filter((t) => t !== triggerId)
+        : [...current, triggerId],
+    );
+
+  /**
+   * Whether a trigger is carrying this question.
+   *
+   * When one is, the clock, the anchor and the days all stop meaning anything
+   * — the trigger holds all three — so the form drops them rather than showing
+   * controls whose values are never read.
+   */
+  const raised = triggerIds.length > 0;
 
   const options = React.useMemo(() => anchorOptions(state), [state]);
   const anchored = anchor
@@ -112,9 +139,16 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
     setAnchor({ kind: picked.kind, ref: picked.ref, offset: anchor?.offset ?? 0 });
   };
 
-  /** Every change rewrites the schedule — the store is the source of truth. */
+  /**
+   * Every change rewrites the schedule — the store is the source of truth.
+   *
+   * Both sides, because the two schedules are linked: a question a trigger
+   * owns stops carrying its own daily nudge, so moving a question onto or off
+   * a trigger changes what each of them is due to fire.
+   */
   const reschedule = React.useCallback(() => {
     void syncAsks(getState());
+    void syncTriggers(getState());
   }, []);
 
   const add = async () => {
@@ -131,10 +165,14 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
     );
     if (days) actions.updateAsk(made.id, { days });
     if (tagIds.length > 0) actions.updateAsk(made.id, { tagIds });
+    // Written onto each trigger's own list, which is where the link lives —
+    // a question does not hold its triggers, a trigger holds its questions.
+    for (const triggerId of triggerIds) actions.toggleAskOnTrigger(triggerId, made.id);
     setDraft('');
     setAnchor(null);
     setDays(undefined);
     setTagIds([]);
+    setTriggerIds([]);
 
     if (!REMINDERS_SUPPORTED) {
       toast('Saved. Notifications need the phone app; the check-in will still ask.');
@@ -167,12 +205,7 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
         <CheckInCard />
         <RemindersCard />
 
-        <Text style={[type.label, styles.label, styles.listGap]}>Your own questions</Text>
-        <Text style={styles.note}>
-          Asked at a time you pick, as a notification and in the check-in.
-        </Text>
-
-        <Text style={[type.label, styles.label]}>New question</Text>
+        <Text style={[type.label, styles.label, styles.listGap]}>New question</Text>
         <TextInput
           value={draft}
           onChangeText={setDraft}
@@ -182,15 +215,24 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
           style={styles.input}
         />
 
-        {/* First of the options, under the words themselves.
-            What a question is about is settled before what time it is asked or
-            where the answer is filed — and unlike those two, the tag is what
-            makes the answer findable next to everything else on the subject.
-            Draws nothing until there are tags to draw. */}
+        {/* First, because it is the question that changes the rest of the form.
+            A trigger is a moment the user named — six o'clock, arriving at the
+            gym — and it decides when this gets asked. Pick one and the clock
+            below is not just unnecessary, it is inert: a question a trigger
+            raises does not fire on its own time. See `syncAsks`. */}
+        <TriggerPicker
+          triggers={state.triggers}
+          chosen={triggerIds}
+          onToggle={toggleTrigger}
+          onNew={onOpenTriggers}
+        />
+
+        {/* What it is about, which is what makes the answer findable next to
+            everything else on the subject. Draws nothing until there are tags. */}
         <TagRow tags={state.tags} chosen={tagIds} onToggle={toggleTag} />
 
-        {/* The clock time is only in play while nothing is anchoring it. */}
-        {!anchored && (
+        {/* The clock time is only in play while nothing else decides it. */}
+        {!raised && !anchored && (
           <Select
             label="Ask at"
             title="What time?"
@@ -200,7 +242,7 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
           />
         )}
 
-        {options.length > 0 && (
+        {!raised && options.length > 0 && (
           <Select
             label="Relative to"
             title="Hang this off"
@@ -217,7 +259,7 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
           />
         )}
 
-        {anchored && (
+        {!raised && anchored && (
           <>
             <Select
               label="How long after"
@@ -232,9 +274,6 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
               }))}
               onChange={(next) => setAnchor({ ...anchor!, offset: Number(next) })}
             />
-            <Text style={styles.note}>
-              Asked at {firesAt} today. Move {anchored.label} and this moves with it.
-            </Text>
           </>
         )}
 
@@ -246,7 +285,9 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
           onChange={setKind}
         />
 
-        <DayPicker days={days} onChange={setDays} />
+        {/* Which days is the trigger's business once one is chosen — it has
+            its own, and two answers to the same question would disagree. */}
+        {!raised && <DayPicker days={days} onChange={setDays} />}
 
         <Pressable
           onPress={() => void add()}
@@ -264,13 +305,6 @@ export function QuestionsScreen({ onBack }: { onBack: () => void }) {
         {asks.map((ask) => (
           <AskRow key={ask.id} ask={ask} onChanged={reschedule} />
         ))}
-
-        {!REMINDERS_SUPPORTED && asks.length > 0 && (
-          <Text style={styles.note}>
-            These will only pop up on the phone app — a browser cannot schedule notifications. The
-            check-in still asks them at the right time of day.
-          </Text>
-        )}
 
         <Breaks />
       </ScrollView>
@@ -333,10 +367,6 @@ function Breaks() {
           thumbColor={color.surface}
         />
       </View>
-
-      <Text style={styles.note}>
-        Two nudges each: one to stop, one to pick the work back up when the break is over.
-      </Text>
 
       <Text style={[type.label, styles.label]}>Days</Text>
       <View style={styles.dayRow}>
@@ -436,6 +466,88 @@ function endOf(time: string, minutes: number): string {
 }
 
 /** One saved question: its time, where it files, and a switch to silence it. */
+/**
+ * Which triggers raise a question, chosen from the question's side.
+ *
+ * The same link the Triggers screen edits, read the other way round. Both are
+ * needed because people arrive from both directions: sometimes you are
+ * building "when I get to work" and listing what it should ask, and sometimes
+ * you have just written a question and know exactly when you want it.
+ *
+ * Horizontal chips rather than a list. Unlike the tags beside it, this does
+ * not go silent when there is nothing to show: a tag is a nicety you can live
+ * without, and a trigger is how a question gets asked at all. A row that
+ * vanished left the first and most consequential choice on this form invisible
+ * until you happened to have built a trigger elsewhere first.
+ */
+function TriggerPicker({
+  triggers,
+  chosen,
+  onToggle,
+  onNew,
+}: {
+  triggers: Trigger[];
+  chosen: string[];
+  onToggle: (triggerId: string) => void;
+  /** The way to build one, for when there are none. */
+  onNew?: () => void;
+}) {
+  if (triggers.length === 0) {
+    return (
+      <View style={styles.pickerRoot}>
+        <Text style={styles.pickerLabel}>Raised by</Text>
+        <Pressable
+          onPress={onNew}
+          disabled={!onNew}
+          accessibilityRole={onNew ? 'button' : undefined}
+          style={({ pressed }) => [pressed && styles.pressed]}
+        >
+          <Text style={styles.pickerEmpty}>
+            A clock time, for now. {onNew ? 'Build a trigger →' : 'Triggers are built in Triggers.'}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.pickerRoot}>
+      <Text style={styles.pickerLabel}>Raised by</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.pickerRow}
+        keyboardShouldPersistTaps="handled"
+      >
+        {triggers.map((trigger) => {
+          const on = chosen.includes(trigger.id);
+          return (
+            <Pressable
+              key={trigger.id}
+              onPress={() => onToggle(trigger.id)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on }}
+              accessibilityLabel={`Raised by ${trigger.label}`}
+              style={({ pressed }) => [
+                styles.pickerChip,
+                on && styles.pickerChipOn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text
+                style={[styles.pickerText, on && styles.pickerTextOn]}
+                numberOfLines={1}
+              >
+                {trigger.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
 function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
   const state = useStore();
   const [confirming, setConfirming] = React.useState(false);
@@ -492,6 +604,17 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
           thumbColor={color.surface}
         />
       </View>
+
+      {/* Editable in place, saved on the tap. The link lives on the trigger,
+          so this writes there rather than onto the question. */}
+      <TriggerPicker
+        triggers={state.triggers}
+        chosen={state.triggers.filter((t) => t.askIds.includes(ask.id)).map((t) => t.id)}
+        onToggle={(triggerId) => {
+          actions.toggleAskOnTrigger(triggerId, ask.id);
+          onChanged();
+        }}
+      />
 
       {worn.length > 0 && (
         <View style={styles.askTags}>
@@ -593,9 +716,6 @@ function CheckInCard() {
       <View style={styles.switchRow}>
         <View style={styles.switchText}>
           <Text style={type.body}>Ask when I open the app</Text>
-          <Text style={styles.note}>
-            Four questions at most, once per part of the day. Off, it opens only when you tap it.
-          </Text>
         </View>
         <Switch
           value={autoCheckIn}
@@ -620,19 +740,13 @@ const FOLLOW_UP_DAYS = [2, 3, 5, 7, 14];
 function RemindersCard() {
   const state = useStore();
   const { reminders } = state;
-  const open = openFollowUps(state).length;
   // Which reminder's time is being chosen, or null when the sheet is closed.
   const [picking, setPicking] = React.useState<'morning' | 'evening' | null>(null);
 
-  if (!REMINDERS_SUPPORTED) {
-    return (
-      <Card style={styles.card}>
-        <Text style={styles.note}>
-          Notifications need the phone app. The check-in still opens here.
-        </Text>
-      </Card>
-    );
-  }
+  // Nothing to show where nothing can be scheduled. The card used to stand
+  // here holding a single line of apology, which is a card's worth of space
+  // spent saying that there is nothing in it.
+  if (!REMINDERS_SUPPORTED) return null;
 
   const toggle = async (next: boolean) => {
     if (!next) {
@@ -660,9 +774,6 @@ function RemindersCard() {
       <View style={styles.switchRow}>
         <View style={styles.switchText}>
           <Text style={type.body}>Daily check-in</Text>
-          <Text style={styles.note}>
-            One in the morning, one at night. They only ask what today is missing.
-          </Text>
         </View>
         <Switch
           value={reminders.enabled}
@@ -711,11 +822,6 @@ function RemindersCard() {
               )
             }
           />
-          <Text style={styles.footNote}>
-            {open === 0
-              ? 'No follow-ups pending.'
-              : `${open} follow-up${open === 1 ? '' : 's'} scheduled.`}
-          </Text>
         </>
       )}
 
@@ -813,7 +919,6 @@ const styles = StyleSheet.create({
   rule: { marginVertical: 12 },
   switchRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14 },
   switchText: { flex: 1, gap: 4 },
-  footNote: { ...type.small, color: color.inkFaint, marginTop: 10 },
   timeRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -827,7 +932,6 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 20 },
 
-  note: { ...type.body, color: color.textMuted, marginTop: 14 },
   label: { ...type.label, color: color.textMuted, marginTop: 28, marginBottom: 10 },
   listGap: { marginTop: 44 },
 
@@ -904,6 +1008,22 @@ const styles = StyleSheet.create({
   ask: { paddingVertical: 16, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.muted },
   askHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
   askText: { ...type.body, fontSize: 16, flex: 1 },
+  pickerRoot: { marginTop: 14, gap: 6 },
+  pickerLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint },
+  pickerRow: { gap: 6, paddingRight: 4 },
+  pickerChip: {
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  pickerChipOn: { borderColor: color.primary },
+  pickerText: { ...type.small, fontSize: 12, color: color.inkSoft },
+  pickerEmpty: { ...type.small, fontSize: 12, color: color.primaryInk },
+  pickerTextOn: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
+  pressed: { opacity: 0.7 },
+
   askTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 6 },
   askTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   askTagText: { ...type.small, fontSize: 11, fontFamily: 'InterMedium' },

@@ -672,7 +672,7 @@ export const actions = {
     label: string,
     when: TriggerWhen,
     askIds: string[],
-    look?: { days?: number[]; tagIds?: string[] },
+    look?: { days?: number[] },
   ): Trigger {
     const trigger: Trigger = {
       id: id(),
@@ -684,6 +684,33 @@ export const actions = {
     };
     commit({ ...state, triggers: [...state.triggers, trigger] });
     return trigger;
+  },
+
+  /**
+   * Puts a question on a trigger, or takes it off — from the question's side.
+   *
+   * The link is one thing seen from two places. The Triggers screen builds a
+   * trigger and picks the questions it raises; this is the same `askIds` list
+   * edited from the question, where the natural sentence is "and ask this when
+   * I get to work" rather than "and this trigger also carries this question".
+   *
+   * Nothing is duplicated: a question raised by three triggers is one question,
+   * and editing its words changes it in all three.
+   */
+  toggleAskOnTrigger(triggerId: string, askId: string) {
+    commit({
+      ...state,
+      triggers: state.triggers.map((trigger) =>
+        trigger.id === triggerId
+          ? {
+              ...trigger,
+              askIds: trigger.askIds.includes(askId)
+                ? trigger.askIds.filter((id) => id !== askId)
+                : [...trigger.askIds, askId],
+            }
+          : trigger,
+      ),
+    });
   },
 
   updateTrigger(triggerId: string, patch: Partial<Omit<Trigger, 'id'>>) {
@@ -839,8 +866,13 @@ export const actions = {
    * idea and a question all carry `tagIds`, and a screen showing one never has
    * to know which direction the link was made from.
    */
+  /**
+   * A tag on a question, or on one of the two daily reminders.
+   *
+   * Triggers are not here: see `Trigger`. They say when, not what about.
+   */
   toggleTagOn(
-    target: { kind: 'ask' | 'trigger' | 'reminder'; id: string },
+    target: { kind: 'ask' | 'reminder'; id: string },
     tagId: string,
   ) {
     const put = (ids: string[] | undefined) =>
@@ -856,18 +888,9 @@ export const actions = {
       return;
     }
 
-    if (target.kind === 'ask') {
-      commit({
-        ...state,
-        asks: state.asks.map((a) => (a.id === target.id ? { ...a, tagIds: put(a.tagIds) } : a)),
-      });
-      return;
-    }
     commit({
       ...state,
-      triggers: state.triggers.map((t) =>
-        t.id === target.id ? { ...t, tagIds: put(t.tagIds) } : t,
-      ),
+      asks: state.asks.map((a) => (a.id === target.id ? { ...a, tagIds: put(a.tagIds) } : a)),
     });
   },
 

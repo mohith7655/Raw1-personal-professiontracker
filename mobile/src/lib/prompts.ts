@@ -375,8 +375,12 @@ export type CheckPoint = {
    * opens is describing the same moment the mark on the line does. A slot's
    * list shrinks as the day is filled in — a question already answered is not
    * one this point is still going to ask.
+   *
+   * Each carries the kind its answer files as, so a question can be answered
+   * where it is read rather than only inside the check-in — the rail's
+   * microphone needs to know which section it is recording into.
    */
-  questions: string[];
+  questions: CheckQuestion[];
   /**
    * What was actually filed in this slot's hours, newest last.
    *
@@ -391,6 +395,9 @@ export type CheckPoint = {
 
 /** One filed record, as the rail shows it. */
 export type CheckPointEntry = { id: string; time: string; title: string; detail?: string };
+
+/** A question a point is still holding, and where its answer goes. */
+export type CheckQuestion = { text: string; type: EntryType };
 
 /**
  * The day's check-ins as points on a line, in clock order.
@@ -518,7 +525,7 @@ export function checkPoints(
           at,
           false,
         ),
-        questions: questions.map((q) => q.question),
+        questions: questions.map((q) => ({ text: q.question, type: q.type })),
         // Left empty on purpose: a record filed near a trigger is already
         // shown against the slot whose hours it falls in, and claiming it here
         // too would list the same entry twice on one day.
@@ -537,7 +544,7 @@ export function checkPoints(
         time: fromMinutes(at),
         kind: 'ask' as const,
         status: statusOf(answered.has(askId(ask.id)), at, false),
-        questions: [ask.question],
+        questions: [{ text: ask.question, type: ask.type }],
         // As with a trigger: the slot holding this hour already lists it.
         entries: [],
       };
@@ -616,12 +623,12 @@ export function shouldAutoOpen(state: State, now: Date = new Date()): boolean {
  * in the day say what it is holding before it gets there. The two always-asked
  * questions close the list here as they do everywhere else.
  */
-export function slotQuestions(state: State, slot: Slot, date: string = dayKey()): string[] {
+export function slotQuestions(state: State, slot: Slot, date: string = dayKey()): CheckQuestion[] {
   const skipped = new Set(answeredOn(state, date));
   const own = CANDIDATES.filter(
     (c) => c.slots.includes(slot) && c.missing(state, date) && !skipped.has(c.id),
-  ).map((c) => c.question);
-  return [...own, ...ALWAYS.map((p) => p.question)];
+  ).map((c) => ({ text: c.question, type: c.type }));
+  return [...own, ...ALWAYS.map((p) => ({ text: p.question, type: p.type }))];
 }
 
 // ── the week as a strip ─────────────────────────────────────────────────

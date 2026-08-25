@@ -1,7 +1,7 @@
 import { dueFollowUps } from '../store';
 import type { State } from '../types';
 import { agoLabel, dayKey } from './date';
-import { checkPoints, type CheckPointStatus } from './prompts';
+import { checkPoints, type CheckPointStatus, type CheckQuestion } from './prompts';
 
 /**
  * Everything the app asked for and never got an answer to.
@@ -213,8 +213,8 @@ const clock = (at: Date): string =>
  * worth opening, and a count for the rest — four questions listed in a row
  * read as a form, and the sheet is a list of things, not a page of them.
  */
-function detailOf(questions: string[]): string | undefined {
+function detailOf(questions: CheckQuestion[]): string | undefined {
   if (questions.length === 0) return undefined;
-  if (questions.length === 1) return questions[0];
-  return `${questions[0]} +${questions.length - 1} more`;
+  if (questions.length === 1) return questions[0].text;
+  return `${questions[0].text} +${questions.length - 1} more`;
 }

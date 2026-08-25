@@ -1,7 +1,8 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { hoursLabel, minutesOfDay } from '../lib/date';
-import { type CheckPoint, type CheckPointStatus } from '../lib/prompts';
+import { type CheckPoint, type CheckPointStatus, type CheckQuestion } from '../lib/prompts';
 import { color, radius, type } from '../theme';
 import type { Night } from '../types';
 import { Card } from './ui';
@@ -19,6 +20,28 @@ import { Card } from './ui';
  *
  * Tapping anywhere on it opens the check-in, which is where the questions live.
  */
+
+/** The microphone on a question chip. Small enough to read as an option. */
+function Mic({ color: tint }: { color: string }) {
+  return (
+    <Svg width={13} height={13} viewBox="0 0 24 24">
+      <Path
+        d="M12 3.5a2.6 2.6 0 0 1 2.6 2.6v5.4a2.6 2.6 0 0 1-5.2 0V6.1A2.6 2.6 0 0 1 12 3.5z"
+        stroke={tint}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+        fill="none"
+      />
+      <Path
+        d="M5.8 11a6.2 6.2 0 0 0 12.4 0M12 17.2v3.3"
+        stroke={tint}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        fill="none"
+      />
+    </Svg>
+  );
+}
 
 /** Half a label's width, and the rail's inset — so the end labels stay inside. */
 const LABEL_W = 46;
@@ -98,6 +121,7 @@ export function CheckInTimeline({
   night,
   title = "Today's check-ins",
   onOpen,
+  onSpeak,
 }: {
   points: CheckPoint[];
   /** Minutes past midnight, for the rail's filled portion. */
@@ -110,6 +134,13 @@ export function CheckInTimeline({
   title?: string;
   /** The point tapped, so the host can raise that check-in rather than now's. */
   onOpen: (point: CheckPoint) => void;
+  /**
+   * One question, answered out loud instead of typed.
+   *
+   * The rail already shows what is being asked; without this, reading it and
+   * answering it were two different places, and the second one was a keyboard.
+   */
+  onSpeak?: (question: CheckQuestion, time: string) => void;
 }) {
   const slots = points.filter((p) => p.kind === 'slot');
   // Both of the user's kinds draw as circles; only the bubble tells them apart.
@@ -341,22 +372,52 @@ export function CheckInTimeline({
                  each one its own way in to answering. */
               <View style={styles.questions}>
                 {opened.questions.map((question) => (
-                  <Pressable
-                    key={question}
-                    onPress={() => onOpen(opened)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Answer: ${question}`}
-                    style={({ pressed }) => [
+                  <View
+                    key={question.text}
+                    style={[
                       styles.questionBubble,
                       {
                         borderColor: TONE[opened.status],
                         backgroundColor: HALO[opened.status] ?? color.card,
                       },
-                      pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.questionText}>{question}</Text>
-                  </Pressable>
+                    <Pressable
+                      onPress={() => onOpen(opened)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Answer: ${question.text}`}
+                      style={({ pressed }) => [styles.questionHit, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.questionText}>{question.text}</Text>
+                    </Pressable>
+
+                    {/* Two targets, one chip.
+                        The words open the check-in, which is where an answer
+                        gets typed, corrected and filed with everything else it
+                        needs. The microphone is the short way: it answers this
+                        one question out loud and files it as this one kind, so
+                        the thing you just read is the thing you just did.
+                        Divided by a hairline rather than spaced apart, because
+                        they are two doors into the same question. */}
+                    {onSpeak && (
+                      <Pressable
+                        // The point's own clock time travels with it: an
+                        // answer to the Afternoon check-in belongs to the
+                        // afternoon, whatever hour it is given at.
+                        onPress={() => onSpeak(question, opened.time)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Answer out loud: ${question.text}`}
+                        style={({ pressed }) => [
+                          styles.questionMic,
+                          { borderLeftColor: TONE[opened.status] },
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Mic color={TONE[opened.status]} />
+                      </Pressable>
+                    )}
+                  </View>
                 ))}
               </View>
             )}
@@ -400,8 +461,8 @@ export function CheckInTimeline({
                   <>
                     <Text style={styles.sheetEyebrow}>Still asking</Text>
                     {full.questions.map((question) => (
-                      <Text key={question} style={styles.recordAsk}>
-                        {question}
+                      <Text key={question.text} style={styles.recordAsk}>
+                        {question.text}
                       </Text>
                     ))}
                   </>
@@ -601,15 +662,28 @@ const styles = StyleSheet.create({
 
   questions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 },
   questionBubble: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
     borderRadius: radius.full,
     borderWidth: 1,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
     // Room for the longest question the app asks without it becoming a
     // paragraph with rounded ends.
     maxWidth: '100%',
+    // The padding moved onto the two halves: the chip is now a container for
+    // them, and padding here would put a dead strip outside both targets.
+    overflow: 'hidden',
   },
+  questionHit: { flexShrink: 1, paddingVertical: 7, paddingLeft: 12, paddingRight: 10 },
   questionText: { ...type.body, fontSize: 13, lineHeight: 17 },
+  questionMic: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 9,
+    borderLeftWidth: 1,
+    // Inherited from the chip's own state colour at the call site, so the
+    // divider never disagrees with the border it meets.
+    opacity: 0.9,
+  },
 
   labels: { height: 16, marginHorizontal: PAD },
   label: {

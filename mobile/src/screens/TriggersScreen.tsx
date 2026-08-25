@@ -5,8 +5,6 @@ import Svg, { Path } from 'react-native-svg';
 import { Card } from '../components/primitives';
 import { DayPicker } from '../components/DayPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { TagGlyph } from '../components/TagGlyph';
-import { TagRow } from '../components/TagRow';
 import { Select } from '../components/Select';
 import { toast } from '../components/Toast';
 import { OFFSETS, anchorOptions, offsetLabel } from '../lib/asks';
@@ -30,7 +28,6 @@ import {
   TYPE_LABEL,
   type AskAnchor,
   type Place,
-  type Tag,
   type Trigger,
   type TriggerWhen,
 } from '../types';
@@ -122,8 +119,6 @@ export function TriggersScreen({
 
   // questions
   const [picked, setPicked] = React.useState<string[]>([]);
-  /** The tags the trigger will wear, chosen before anything else about it. */
-  const [tagIds, setTagIds] = React.useState<string[]>([]);
   /** How the saved trigger will be recognised in the list. */
   const [days, setDays] = React.useState<number[] | undefined>(undefined);
 
@@ -151,11 +146,6 @@ export function TriggersScreen({
       current.includes(id) ? current.filter((q) => q !== id) : [...current, id],
     );
 
-  const toggleTag = (tagId: string) =>
-    setTagIds((current) =>
-      current.includes(tagId) ? current.filter((t) => t !== tagId) : [...current, tagId],
-    );
-
   /** Writes the typed question into the journal and ticks it for this trigger. */
 
   /**
@@ -176,18 +166,12 @@ export function TriggersScreen({
         : { kind: 'place', placeId, on, after: wait };
 
     const named = label.trim() || defaultLabel(kind, when, place, firesAt);
-    actions.addTrigger(named, when, picked, {
-      days,
-      // Absent rather than empty: a trigger with no tags should not carry a
-      // field saying so, or every untagged trigger grows one on save.
-      tagIds: tagIds.length > 0 ? tagIds : undefined,
-    });
+    actions.addTrigger(named, when, picked, { days });
 
     setLabel('');
     setPicked([]);
     setAnchor(null);
     setDays(undefined);
-    setTagIds([]);
     resync();
 
     toast(
@@ -249,15 +233,6 @@ export function TriggersScreen({
         )}
 
         <Text style={[type.label, styles.label, styles.gap]}>New trigger</Text>
-
-        {/* Above the sentence, not inside it.
-            A tag is not a condition and not a consequence — it is what this
-            trigger is about, which is the thing you already know before you
-            have worked out when it should fire. It is also the one field here
-            that reads back somewhere else: a tag put on now is what makes this
-            trigger findable from the Tags screen later. Draws nothing at all
-            until there are tags to draw. */}
-        <TagRow tags={state.tags} chosen={tagIds} onToggle={toggleTag} />
 
         {/* If, then. Borrowed from the shape phone routines have settled on,
             because a trigger is the same sentence: something happens, and then
@@ -511,9 +486,6 @@ function Section({ step, summary }: { step: string; summary: string }) {
 function TriggerRow({ trigger, onChanged }: { trigger: Trigger; onChanged: () => void }) {
   const state = useStore();
   const line = describe(state, trigger);
-  const worn = (trigger.tagIds ?? [])
-    .map((id) => state.tags.find((tag) => tag.id === id))
-    .filter((tag): tag is Tag => !!tag);
   const [confirming, setConfirming] = React.useState(false);
 
   return (
@@ -523,18 +495,6 @@ function TriggerRow({ trigger, onChanged }: { trigger: Trigger; onChanged: () =>
           <Text style={[styles.rowLabel, !trigger.enabled && styles.off]} numberOfLines={1}>
             {trigger.label}
           </Text>
-          {/* Its tags, resolved now rather than stored: a tag renamed or
-              deleted has to change here too. Attached in the Tags screen. */}
-          {worn.length > 0 && (
-            <View style={styles.rowTags}>
-              {worn.map((tag) => (
-                <View key={tag.id} style={styles.rowTag}>
-                  <TagGlyph name={tag.icon} color={tag.color} size={11} />
-                  <Text style={[styles.rowTagText, { color: tag.color }]}>{tag.label}</Text>
-                </View>
-              ))}
-            </View>
-          )}
           <Text style={[type.small, line.broken && styles.broken]} numberOfLines={2}>
             {line.broken ? 'Its questions are gone' : line.when}
           </Text>
@@ -928,9 +888,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   lookLetter: { ...type.body, fontFamily: 'InterBold', fontSize: 16 },
-  rowTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  rowTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  rowTagText: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold' },
   gap: { marginTop: 10 },
   note: { ...type.small, lineHeight: 18 },
 

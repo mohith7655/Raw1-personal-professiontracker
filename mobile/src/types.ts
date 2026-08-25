@@ -346,15 +346,13 @@ export type Trigger = {
   /** Which days it runs. Absent is every day — see `Ask.days`. */
   days?: number[];
   /**
-   * Tags this trigger wears, from `state.tags`.
+   * No tags, deliberately.
    *
-   * Instead of an icon and colour of its own. A trigger asking to be given a
-   * face meant inventing a second identity for something the user had already
-   * named once — and two vocabularies of icons, one for tags and one for
-   * triggers, that could only ever drift apart. Attached from the Tags screen,
-   * where a tag says what it applies to, rather than here.
+   * A trigger is not a subject, it is a moment — six o'clock, or arriving at
+   * the gym. What the answer is *about* belongs to the question being asked,
+   * and a tag on both would be the same label in two places with no rule for
+   * which one wins. Questions carry the tags; a trigger carries the questions.
    */
-  tagIds?: string[];
 };
 
 /**

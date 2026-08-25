@@ -11,7 +11,14 @@ import { WeekStrip } from '../components/WeekStrip';
 import { dayKey, fromMinutes, hoursLabel, minutesOfDay, shortDate } from '../lib/date';
 import { dayFeeling } from '../lib/feeling';
 import { readiness } from '../lib/health';
-import { checkPoints, pendingPrompts, slotSeenId, weekCheckIns, type Slot } from '../lib/prompts';
+import {
+  checkPoints,
+  pendingPrompts,
+  slotSeenId,
+  weekCheckIns,
+  type CheckQuestion,
+  type Slot,
+} from '../lib/prompts';
 import { buildTimeline, KIND_DOMAIN, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, hydrationFor, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
@@ -66,11 +73,14 @@ const NO_SELECT = { userSelect: 'none' } as unknown as ViewStyle;
 export function TimelineScreen({
   onBack,
   onCheckIn,
+  onSpeak,
 }: {
   onBack?: () => void;
   /** Opens the check-in sheet. Absent where nothing can answer, e.g. a preview. */
   /** Raised with the point tapped, so a missed slot reopens as itself. */
   onCheckIn?: (target?: { at: number; date: string }) => void;
+  /** Answers one question out loud, on the day and hour it was asked. */
+  onSpeak?: (question: CheckQuestion, at: { date: string; time: string }) => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
@@ -286,6 +296,12 @@ export function TimelineScreen({
               // Only a slot carries a target: a trigger or a standing question
               // is not a check-in that can be marked done for an hour.
               onCheckIn?.(point.kind === 'slot' ? { at: point.at, date: selectedDate } : undefined)
+            }
+            /* Every day, not only today. The recording carries the point it
+               was started from, so an answer given tonight to Tuesday
+               afternoon is filed on Tuesday afternoon. */
+            onSpeak={
+              onSpeak && ((question, time) => onSpeak(question, { date: selectedDate, time }))
             }
           />
 
