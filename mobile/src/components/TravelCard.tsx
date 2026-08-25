@@ -1,5 +1,4 @@
 import React from 'react';
-import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { apiBase } from '../ai';
@@ -29,6 +28,24 @@ import { Card } from './ui';
  * visits are never overwritten — they are what this phone saw, rather than
  * what Google inferred.
  */
+/**
+ * The file picker, fetched at the moment it is needed rather than on load.
+ *
+ * `expo-document-picker` is a native module, and an app updated over the air
+ * runs new JavaScript inside whatever binary is already installed. Held at the
+ * top of this file, its absence from an older build is not a broken button —
+ * it is a bundle that throws while loading, which is a white screen with no
+ * way back but a reinstall. Deferred, the same absence costs exactly the one
+ * thing that needs it, and says so.
+ */
+async function filePicker(): Promise<typeof import('expo-document-picker') | null> {
+  try {
+    return await import('expo-document-picker');
+  } catch {
+    return null;
+  }
+}
+
 export function TravelCard({ state, date, distance }: { state: State; date: string; distance?: number }) {
   const visits = visitsFor(state, date);
   const trips = tripsFor(state, date);
@@ -69,8 +86,14 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
    * indistinguishable from one that parsed nothing.
    */
   const importFile = async () => {
+    const picker = await filePicker();
+    if (!picker) {
+      toast('Importing needs a newer build of the app');
+      return;
+    }
+
     try {
-      const picked = await DocumentPicker.getDocumentAsync({
+      const picked = await picker.getDocumentAsync({
         type: ['application/json', 'application/zip', '*/*'],
         copyToCacheDirectory: true,
       });
