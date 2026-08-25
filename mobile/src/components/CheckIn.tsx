@@ -23,6 +23,7 @@ import {
   MOOD_FACES,
   MOOD_WORDS,
   type DayFeel,
+  type EntryType,
 } from '../types';
 import { joinDraft } from '../voice';
 import { FeelScale } from './FeelScale';
@@ -506,6 +507,21 @@ function Answer({
     );
   }
 
+  /**
+   * The commonest answer, as one tap.
+   *
+   * "Did you meet someone today?" is a yes/no question with a text field under
+   * it, and on most days the answer is no — which cost a keyboard, a word, and
+   * a save. The word here is the answer, not a refusal: Skip beside it means
+   * "I am not saying", and these mean "nothing to report", which are different
+   * things to have decided even when they leave the same amount behind.
+   *
+   * Nothing is filed either way, deliberately. A Person record called "Nobody"
+   * or a meal called "Nothing" is worse than no record — it is a fact the
+   * journal will show back to you as though you had written it.
+   */
+  const none = NO_ANSWER[prompt.type];
+
   // ── everything else: one line, spoken or typed ──
   //
   // A meal question carries the grid too: what you ate and how you felt eating
@@ -534,6 +550,21 @@ function Answer({
 
       <View style={styles.micRow}>
         <MicButton onText={speak} />
+
+        {/* Only while the field is empty. Once there are words in it, a button
+            offering to answer "Nothing" is offering to throw them away. */}
+        {none && draft.text.trim().length === 0 && (
+          <Pressable
+            onPress={onSkip}
+            accessibilityRole="button"
+            accessibilityLabel={`Answer: ${none}`}
+            hitSlop={8}
+            style={({ pressed }) => [styles.none, pressed && styles.skipPressed]}
+          >
+            <Text style={styles.noneText}>{none}</Text>
+          </Pressable>
+        )}
+
         <Pressable
           onPress={onSkip}
           accessibilityRole="button"
@@ -622,6 +653,20 @@ function NumField({
   );
 }
 
+/**
+ * What "nothing happened" sounds like for each kind of question.
+ *
+ * Absent for sleep and emotion: both are answered with a number or a face
+ * rather than words, and neither has a nil answer worth a button.
+ */
+const NO_ANSWER: Partial<Record<EntryType, string>> = {
+  person: 'Nobody',
+  idea: 'Nothing',
+  task: 'Nothing',
+  meal: 'Nothing',
+  meeting: 'None',
+};
+
 const styles = StyleSheet.create({
   root: {
     position: 'absolute',
@@ -685,7 +730,18 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   micRow: { flexDirection: 'row', alignItems: 'center', marginTop: 16 },
-  skip: { marginLeft: 'auto', paddingHorizontal: 10, paddingVertical: 6 },
+  // Pushed to the right with Skip, and reading as the firmer of the two: this
+  // one is an answer, so it gets ink rather than the faintest grey on screen.
+  none: {
+    marginLeft: 'auto',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  noneText: { ...type.small, fontFamily: 'InterSemiBold', color: color.inkSoft },
+  skip: { paddingHorizontal: 10, paddingVertical: 6 },
   skipPressed: { opacity: 0.6 },
   skipText: { ...type.small, fontFamily: 'InterSemiBold', color: color.inkFaint },
 

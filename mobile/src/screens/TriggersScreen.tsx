@@ -48,7 +48,7 @@ import {
  * app closed, and the price is that "when you arrive" means "shortly after".
  *
  * Questions are referenced, never copied. The same question can be raised by a
- * trigger, by the check-in and by its own clock, and editing it in Asking
+ * trigger, by the check-in and by its own clock, and editing it in Questions
  * changes it everywhere.
  */
 
@@ -217,8 +217,8 @@ export function TriggersScreen({
         <Text style={styles.note}>
           A trigger is a sentence: <Text style={styles.strong}>if</Text> something happens,{' '}
           <Text style={styles.strong}>then</Text> ask these. The something is a time you pick or a
-          place you reach; the questions come from Asking, and answering one here is the same as
-          answering it anywhere else.
+          place you reach; the questions are ones you have written, and answering one here is the same
+          as answering it anywhere else.
         </Text>
 
         {state.triggers.length > 0 && (
@@ -227,7 +227,12 @@ export function TriggersScreen({
               {state.triggers.length} set up
             </Text>
             {state.triggers.map((trigger) => (
-              <TriggerRow key={trigger.id} trigger={trigger} onChanged={resync} />
+              <TriggerRow
+                key={trigger.id}
+                trigger={trigger}
+                onChanged={resync}
+                onOpenQuestions={onOpenQuestions}
+              />
             ))}
           </>
         )}
@@ -359,8 +364,7 @@ export function TriggersScreen({
 
         {state.asks.length === 0 ? (
           <Text style={styles.note}>
-            Nothing written yet. Questions are written in Asking — a trigger
-            picks from them.
+            Nothing written yet. A trigger picks from questions you have written.
           </Text>
         ) : (
           <Card style={styles.pickCard}>
@@ -390,7 +394,7 @@ export function TriggersScreen({
           </Card>
         )}
 
-        {/* Written in Asking, chosen here. A second place to write a question
+        {/* Written on the Questions screen, chosen here. A second place to write one
             meant two ways in to the same list, and a question typed here that
             fires at the trigger's own time is not the same object as one given
             a time of its own — which is what the other screen is for. */}
@@ -399,7 +403,7 @@ export function TriggersScreen({
           accessibilityRole="button"
           style={({ pressed }) => [styles.linkOut, pressed && styles.pressed]}
         >
-          <Text style={styles.linkOutText}>Write a new question in Asking →</Text>
+          <Text style={styles.linkOutText}>Write a new question →</Text>
         </Pressable>
 
         {/* Named last, and given a face. A routine is recognised in a list by
@@ -483,10 +487,29 @@ function Section({ step, summary }: { step: string; summary: string }) {
   );
 }
 
-function TriggerRow({ trigger, onChanged }: { trigger: Trigger; onChanged: () => void }) {
+function TriggerRow({
+  trigger,
+  onChanged,
+  onOpenQuestions,
+}: {
+  trigger: Trigger;
+  onChanged: () => void;
+  onOpenQuestions?: () => void;
+}) {
   const state = useStore();
   const line = describe(state, trigger);
   const [confirming, setConfirming] = React.useState(false);
+  /**
+   * Whether the question list is open on this row.
+   *
+   * A trigger is worth building before you know what it should ask — "when I
+   * get to the flat" is a real thing to have written down, and the questions
+   * come later. Until now the count on this row was a statement of fact with
+   * nothing to do about it: a trigger saved with none could only be given
+   * questions from the Questions screen, one at a time, which is the
+   * wrong way round when the thing you are holding is the trigger.
+   */
+  const [picking, setPicking] = React.useState(false);
 
   return (
     <Card style={styles.row}>
@@ -511,9 +534,17 @@ function TriggerRow({ trigger, onChanged }: { trigger: Trigger; onChanged: () =>
       </View>
 
       <View style={styles.rowFoot}>
-        <Text style={styles.rowCount}>
-          {line.count} {line.count === 1 ? 'question' : 'questions'}
-        </Text>
+        <Pressable
+          onPress={() => setPicking((open) => !open)}
+          accessibilityRole="button"
+          accessibilityLabel={`${line.count} questions. Choose what ${trigger.label} asks.`}
+          hitSlop={8}
+        >
+          <Text style={styles.rowCount}>
+            {line.count} {line.count === 1 ? 'question' : 'questions'}
+            <Text style={styles.rowPick}>{picking ? ' · Done' : ' · Change'}</Text>
+          </Text>
+        </Pressable>
         {confirming ? (
           <View style={styles.confirm}>
             <Pressable onPress={() => setConfirming(false)} accessibilityRole="button" hitSlop={8}>
@@ -541,6 +572,51 @@ function TriggerRow({ trigger, onChanged }: { trigger: Trigger; onChanged: () =>
           </Pressable>
         )}
       </View>
+
+      {/* Written on the Questions screen, ticked here — the same list the form
+          offers, and the same one edited from a question's own row. Three ways
+          into one link, because a trigger and its questions get built in
+          whichever order the day happens to supply them. */}
+      {picking &&
+        (state.asks.length === 0 ? (
+          <Pressable
+            onPress={onOpenQuestions}
+            disabled={!onOpenQuestions}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.linkOut, pressed && styles.pressed]}
+          >
+            <Text style={styles.linkOutText}>Write a question →</Text>
+          </Pressable>
+        ) : (
+          <Card style={styles.pickCard}>
+            {state.asks.map((ask, i) => {
+              const chosen = trigger.askIds.includes(ask.id);
+              return (
+                <Pressable
+                  key={ask.id}
+                  onPress={() => {
+                    actions.toggleAskOnTrigger(trigger.id, ask.id);
+                    onChanged();
+                  }}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: chosen }}
+                  accessibilityLabel={ask.question}
+                  style={({ pressed }) => [
+                    styles.pick,
+                    i > 0 && styles.divided,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <View style={[styles.box, chosen && styles.boxOn]}>{chosen && <Tick />}</View>
+                  <Text style={styles.pickText} numberOfLines={2}>
+                    {ask.question}
+                  </Text>
+                  <Text style={styles.pickType}>{TYPE_LABEL[ask.type]}</Text>
+                </Pressable>
+              );
+            })}
+          </Card>
+        ))}
     </Card>
   );
 }
@@ -940,6 +1016,9 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
   rowCount: { ...type.small, fontSize: 12 },
+  // The affordance, not the fact: the count is a statement, "Change" is the
+  // part that says you may.
+  rowPick: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
   confirm: { flexDirection: 'row', gap: 16 },
   keep: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.inkSoft },
   delete: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.warn },

@@ -27,7 +27,7 @@ export const DESTINATIONS: { key: Destination; label: string; hint: string }[] =
   },
   {
     key: 'questions',
-    label: 'Asking & reminders',
+    label: 'Questions',
     hint: 'Every question, every nudge, and when each one happens',
   },
   {

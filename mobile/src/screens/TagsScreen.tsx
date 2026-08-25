@@ -351,36 +351,35 @@ function descends(tags: Tag[], candidate: Tag, tag: Tag | null): boolean {
  */
 function Applies({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
   const state = useStore();
-  const targets = [
-    ...state.asks.map((ask) => ({ kind: 'ask' as const, id: ask.id, label: ask.question })),
-    // Triggers are absent on purpose — they carry questions, not subjects.
-    // The two daily reminders. Not records with ids of their own, so they are
-    // addressed by which one they are.
-    { kind: 'reminder' as const, id: 'morning', label: state.reminders.morningLabel || 'Morning' },
-    { kind: 'reminder' as const, id: 'evening', label: state.reminders.eveningLabel || 'Evening' },
-  ];
+  /**
+   * Questions, and only questions.
+   *
+   * Not triggers: a trigger is a moment rather than a subject, and it carries
+   * the questions that do have subjects. Not the two daily reminders either —
+   * they are tagged on their own rows on the Questions screen, where their
+   * names are, rather than turning up here as two chips that read like
+   * questions and are not.
+   *
+   * Every question, including ones already tagged, so this reads as the list
+   * to tick down rather than a list of leftovers.
+   */
+  const targets = state.asks;
 
   if (targets.length === 0) return null;
 
   return (
     <View style={[styles.applies, depth > 0 && { paddingLeft: 14 + depth * 18 + 16 }]}>
-      <Text style={styles.appliesLabel}>On</Text>
+      <Text style={styles.appliesLabel}>On questions</Text>
       <View style={styles.appliesRow}>
         {targets.map((target) => {
-          const source =
-            target.kind === 'ask'
-              ? state.asks.find((a) => a.id === target.id)?.tagIds
-              : target.id === 'evening'
-                ? state.reminders.eveningTagIds
-                : state.reminders.morningTagIds;
-          const on = (source ?? []).includes(tag.id);
+          const on = (target.tagIds ?? []).includes(tag.id);
           return (
             <Pressable
-              key={`${target.kind}:${target.id}`}
-              onPress={() => actions.toggleTagOn({ kind: target.kind, id: target.id }, tag.id)}
+              key={target.id}
+              onPress={() => actions.toggleTagOn({ kind: 'ask', id: target.id }, tag.id)}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: on }}
-              accessibilityLabel={`${tag.label} on ${target.label}`}
+              accessibilityLabel={`${tag.label} on ${target.question}`}
               style={({ pressed }) => [
                 styles.target,
                 on && { borderColor: tag.color },
@@ -395,7 +394,7 @@ function Applies({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
                 ]}
                 numberOfLines={1}
               >
-                {target.label}
+                {target.question}
               </Text>
             </Pressable>
           );

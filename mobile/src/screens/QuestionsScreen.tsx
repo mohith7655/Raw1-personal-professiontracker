@@ -34,6 +34,7 @@ import {
   MAX_REMINDER_LABEL,
   TYPE_LABEL,
   WEEKDAY_LABEL,
+  daysLabel,
   type Ask,
   type AskAnchor,
   type EntryType,
@@ -93,6 +94,14 @@ export function QuestionsScreen({
   const [tagIds, setTagIds] = React.useState<string[]>([]);
   /** Triggers that will raise it, on top of whatever clock it is given. */
   const [triggerIds, setTriggerIds] = React.useState<string[]>([]);
+  /**
+   * Whether the anchor controls are showing.
+   *
+   * Hanging a question off lunch is a real thing to want and a rare one, and
+   * the control for it sat in the form permanently announcing "Nothing — use a
+   * clock time", which is a row of text saying that a feature is not in use.
+   */
+  const [advanced, setAdvanced] = React.useState(false);
 
   const toggleTag = (tagId: string) =>
     setTagIds((current) =>
@@ -193,7 +202,7 @@ export function QuestionsScreen({
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Asking" onBack={onBack} compact />
+      <ScreenHeader title="Questions" onBack={onBack} compact />
 
       <ScrollView
         style={styles.scroll}
@@ -242,7 +251,7 @@ export function QuestionsScreen({
           />
         )}
 
-        {!raised && options.length > 0 && (
+        {!raised && options.length > 0 && advanced && (
           <Select
             label="Relative to"
             title="Hang this off"
@@ -288,6 +297,18 @@ export function QuestionsScreen({
         {/* Which days is the trigger's business once one is chosen — it has
             its own, and two answers to the same question would disagree. */}
         {!raised && <DayPicker days={days} onChange={setDays} />}
+
+        {/* Offered, not shown. One line that costs nothing until it is wanted,
+            in place of a control that was permanently saying it was unused. */}
+        {!raised && !anchored && options.length > 0 && !advanced && (
+          <Pressable
+            onPress={() => setAdvanced(true)}
+            accessibilityRole="button"
+            style={({ pressed }) => [pressed && styles.pressed]}
+          >
+            <Text style={styles.moreLink}>Hang it off something instead →</Text>
+          </Pressable>
+        )}
 
         <Pressable
           onPress={() => void add()}
@@ -551,6 +572,8 @@ function TriggerPicker({
 function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
   const state = useStore();
   const [confirming, setConfirming] = React.useState(false);
+  /** Closed is the resting state: a list to read, not a page of forms. */
+  const [open, setOpen] = React.useState(false);
 
   // Its tags, resolved now rather than stored: a tag renamed or deleted has to
   // change here too. Same treatment as a trigger's, for the same reason.
@@ -590,10 +613,50 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
     onChanged();
   };
 
+  const raisedBy = state.triggers.filter((t) => t.askIds.includes(ask.id));
+
+  /**
+   * One line saying everything the row used to spend a screen on.
+   *
+   * A question is read far more often than it is edited, and every one of them
+   * was carrying an open day picker, a trigger picker and a delete button
+   * whether or not anyone was changing it. Ten questions was a page you
+   * scrolled past rather than a list you read.
+   */
+  const summary = [
+    firesAt,
+    TYPE_LABEL[ask.type].toLowerCase(),
+    daysLabel(ask.days).toLowerCase(),
+    raisedBy.length > 0 ? raisedBy.map((t) => t.label).join(', ') : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <View style={styles.ask}>
-      <View style={styles.askHead}>
-        <Text style={styles.askText}>{ask.question}</Text>
+      <Pressable
+        onPress={() => setOpen((was) => !was)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${ask.question}. ${summary}. Tap to ${open ? 'close' : 'edit'}.`}
+        style={styles.askHead}
+      >
+        <View style={styles.askHeadText}>
+          <Text style={styles.askText}>{ask.question}</Text>
+          <Text style={styles.askSummary} numberOfLines={1}>
+            {summary}
+          </Text>
+          {worn.length > 0 && (
+            <View style={styles.askTags}>
+              {worn.map((tag) => (
+                <View key={tag.id} style={styles.askTag}>
+                  <TagGlyph name={tag.icon} color={tag.color} size={11} />
+                  <Text style={[styles.askTagText, { color: tag.color }]}>{tag.label}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
         <Switch
           value={ask.enabled}
           onValueChange={(enabled) => {
@@ -603,80 +666,60 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
           trackColor={{ true: color.personal, false: color.muted }}
           thumbColor={color.surface}
         />
-      </View>
+      </Pressable>
 
-      {/* Editable in place, saved on the tap. The link lives on the trigger,
-          so this writes there rather than onto the question. */}
-      <TriggerPicker
-        triggers={state.triggers}
-        chosen={state.triggers.filter((t) => t.askIds.includes(ask.id)).map((t) => t.id)}
-        onToggle={(triggerId) => {
-          actions.toggleAskOnTrigger(triggerId, ask.id);
-          onChanged();
-        }}
-      />
+      {/* Everything below is editing, and editing is the rare case. */}
+      {open && (
+        <>
+          <TriggerPicker
+            triggers={state.triggers}
+            chosen={raisedBy.map((t) => t.id)}
+            onToggle={(triggerId) => {
+              actions.toggleAskOnTrigger(triggerId, ask.id);
+              onChanged();
+            }}
+          />
 
-      {worn.length > 0 && (
-        <View style={styles.askTags}>
-          {worn.map((tag) => (
-            <View key={tag.id} style={styles.askTag}>
-              <TagGlyph name={tag.icon} color={tag.color} size={11} />
-              <Text style={[styles.askTagText, { color: tag.color }]}>{tag.label}</Text>
-            </View>
-          ))}
-        </View>
-      )}
+          <DayPicker
+            days={ask.days}
+            onChange={(next) => {
+              actions.updateAsk(ask.id, { days: next });
+              onChanged();
+            }}
+          />
 
-      <View style={styles.askMeta}>
-        <Pressable
-          onPress={held ? stepOffset : stepTime}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={held ? 'Change how far from the anchor' : 'Change the time'}
-        >
-          <Text style={styles.askTime}>{firesAt}</Text>
-        </Pressable>
-        <Text style={styles.askKind}>· files as {TYPE_LABEL[ask.type].toLowerCase()}</Text>
+          <View style={styles.askMeta}>
+            <Pressable
+              onPress={held ? stepOffset : stepTime}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={held ? 'Change how far from the anchor' : 'Change the time'}
+            >
+              <Text style={styles.askTime}>{held ? relationLabel(held.offset, target?.label ?? '') : firesAt}</Text>
+            </Pressable>
+            {held && (
+              <Pressable onPress={detach} hitSlop={8} accessibilityRole="button">
+                <Text style={styles.detachText}>Unlink</Text>
+              </Pressable>
+            )}
 
-        <Pressable
-          onPress={() => {
-            if (!confirming) {
-              setConfirming(true);
-              return;
-            }
-            actions.removeAsk(ask.id);
-            onChanged();
-          }}
-          hitSlop={8}
-          accessibilityRole="button"
-          style={styles.delete}
-        >
-          <Text style={styles.deleteText}>{confirming ? 'Sure?' : 'Delete'}</Text>
-        </Pressable>
-      </View>
-
-      {/* Editable in place: how often a question is asked is the thing most
-          worth changing about it, and it is the reason a question gets
-          deleted when it was only ever asked too often. */}
-      <View style={styles.askDays}>
-        <DayPicker
-          days={ask.days}
-          onChange={(next) => {
-            actions.updateAsk(ask.id, { days: next });
-            onChanged();
-          }}
-        />
-      </View>
-
-      {held && target && (
-        <View style={styles.askMeta}>
-          <Text style={styles.askKind} numberOfLines={1}>
-            {relationLabel(held.offset, target.label)}
-          </Text>
-          <Pressable onPress={detach} hitSlop={8} accessibilityRole="button">
-            <Text style={styles.detachText}>Unlink</Text>
-          </Pressable>
-        </View>
+            <Pressable
+              onPress={() => {
+                if (!confirming) {
+                  setConfirming(true);
+                  return;
+                }
+                actions.removeAsk(ask.id);
+                onChanged();
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              style={styles.delete}
+            >
+              <Text style={styles.deleteText}>{confirming ? 'Sure?' : 'Delete'}</Text>
+            </Pressable>
+          </View>
+        </>
       )}
     </View>
   );
@@ -1006,8 +1049,10 @@ const styles = StyleSheet.create({
   primaryText: { ...type.button, color: color.textLight },
 
   ask: { paddingVertical: 16, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.muted },
-  askHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
-  askText: { ...type.body, fontSize: 16, flex: 1 },
+  askHead: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  askHeadText: { flex: 1, gap: 3 },
+  askText: { ...type.body, fontSize: 16 },
+  askSummary: { ...type.small, fontSize: 12, color: color.inkSoft },
   pickerRoot: { marginTop: 14, gap: 6 },
   pickerLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint },
   pickerRow: { gap: 6, paddingRight: 4 },
@@ -1021,6 +1066,7 @@ const styles = StyleSheet.create({
   pickerChipOn: { borderColor: color.primary },
   pickerText: { ...type.small, fontSize: 12, color: color.inkSoft },
   pickerEmpty: { ...type.small, fontSize: 12, color: color.primaryInk },
+  moreLink: { ...type.small, fontSize: 12, color: color.primaryInk, fontFamily: 'InterSemiBold' },
   pickerTextOn: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
   pressed: { opacity: 0.7 },
 

@@ -96,6 +96,14 @@ export function TimelineScreen({
    * clearing the chip. Tapping a chip sets both; "Show all" releases only this.
    */
   const [feedFilter, setFeedFilter] = React.useState<QuickKind | null>(null);
+  /**
+   * A tag the two lists below are narrowed to, or null for all of them.
+   *
+   * Sits alongside the kind chip rather than replacing it: "meals" and "meals
+   * tagged eating out" are different questions, and answering the second by
+   * making you give up the first would be a worse filter than none.
+   */
+  const [tagFilter, setTagFilter] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState('');
 
   const today = dayKey();
@@ -108,11 +116,29 @@ export function TimelineScreen({
   const answered = state.answered[selectedDate] ?? [];
   const checkIns = CHECK_IN_SLOTS.filter((slot) => answered.includes(slotSeenId(slot.key))).length;
   const feeling = dayFeeling(state, selectedDate);
+  // Resolved rather than stored: a tag renamed or deleted has to change here
+  // too, and a filter pointing at a tag that is gone would filter to nothing
+  // with no way to see why.
+  const filterTag = state.tags.find((tag) => tag.id === tagFilter) ?? null;
+  /**
+   * The id actually filtered on — null once the tag behind it is gone.
+   *
+   * Deleting a tag while it is the active filter would otherwise leave both
+   * lists matching an id nothing carries: empty, with nothing on screen naming
+   * the reason. A filter whose subject no longer exists is not a filter.
+   */
+  const activeTag = filterTag?.id ?? null;
+
   // The rail and the day's score still read the whole day: a filter is a way
   // of looking at the entries, not a claim about what the day contained.
   const shown = React.useMemo(
-    () => (feedFilter ? events.filter((event) => event.kind === QUICK_KIND[feedFilter]) : events),
-    [events, feedFilter],
+    () =>
+      events.filter(
+        (event) =>
+          (!feedFilter || event.kind === QUICK_KIND[feedFilter]) &&
+          (!activeTag || (event.tagIds ?? []).includes(activeTag)),
+      ),
+    [events, feedFilter, activeTag],
   );
 
   const isToday = selectedDate === today;
@@ -151,9 +177,14 @@ export function TimelineScreen({
   const kindHistory = React.useMemo(
     () =>
       timeline
-        .filter((event) => event.kind === QUICK_KIND[quickKind] && weekDates.has(event.date))
+        .filter(
+          (event) =>
+            event.kind === QUICK_KIND[quickKind] &&
+            weekDates.has(event.date) &&
+            (!activeTag || (event.tagIds ?? []).includes(activeTag)),
+        )
         .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)),
-    [timeline, quickKind, weekDates],
+    [timeline, quickKind, weekDates, activeTag],
   );
   // A day that is over has no "waiting": nothing on it is still going to be
   // asked, whatever it left unanswered.
@@ -361,6 +392,59 @@ export function TimelineScreen({
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
               {QUICK_TYPES.map((item) => <Pressable key={item.key} onPress={() => { setQuickKind(item.key); setFeedFilter(item.key); }} accessibilityRole="button" accessibilityState={{ selected: item.key === quickKind }} accessibilityLabel={`Record a ${item.label.toLowerCase()}`} style={[styles.chip, item.key === quickKind && styles.chipOn]}><Text style={[styles.chipText, item.key === quickKind && styles.chipTextOn]}>{item.label}</Text></Pressable>)}
             </ScrollView>
+            {/* Tags, under the kinds and above the box.
+                A second axis on the same card: the chips above choose what
+                shape of thing to look at, these choose what it was about. Both
+                narrow this week's list and the day's entries below, so a tag
+                picked here is answered in both places at once. Drawn only when
+                there are tags — an empty filter row is a control that does
+                nothing. */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chips}
+            >
+              {state.tags.length === 0 ? (
+                <Text style={styles.historyEmpty}>No tags yet — make one in Tags.</Text>
+              ) : (
+                state.tags.map((tag) => {
+                  const on = tagFilter === tag.id;
+                  return (
+                    <Pressable
+                      key={tag.id}
+                      // Tapping the chosen one again clears it: the only way
+                      // back to everything, short of a second control saying so.
+                      onPress={() => setTagFilter(on ? null : tag.id)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={
+                        on ? `Stop filtering by ${tag.label}` : `Only ${tag.label}`
+                      }
+                      // Selected fills, like the kind chips above it — but with
+                      // the tag's own colour rather than the app's accent, so
+                      // the row still reads as that tag rather than as a second
+                      // set of blue buttons.
+                      style={[
+                        styles.chip,
+                        on && { backgroundColor: tag.color, borderColor: tag.color },
+                      ]}
+                    >
+                      <TagGlyph name={tag.icon} color={on ? color.onAccent : tag.color} size={12} />
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: on ? color.onAccent : tag.color },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {tag.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })
+              )}
+            </ScrollView>
+
             <View style={styles.entryRow}>
               <TextInput value={draft} onChangeText={setDraft} placeholder={quickKind === 'sleep' ? 'Hours slept, e.g. 7.5' : entryPlaceholder(quickKind)} placeholderTextColor={color.inkFaint} keyboardType={quickKind === 'sleep' ? 'decimal-pad' : 'default'} style={styles.entryInput} />
               <Pressable onPress={saveQuickEntry} disabled={!canSave} accessibilityRole="button" accessibilityLabel="Add this entry" style={[styles.saveButton, !canSave && styles.saveButtonOff]}><Text style={styles.saveButtonText}>Add</Text></Pressable>
@@ -376,7 +460,11 @@ export function TimelineScreen({
               <Text style={styles.sectionCount}>{kindHistory.length}</Text>
             </View>
             {kindHistory.length === 0 ? (
-              <Text style={styles.historyEmpty}>Nothing recorded this week.</Text>
+              <Text style={styles.historyEmpty}>
+                {filterTag
+                  ? `Nothing tagged ${filterTag.label} this week.`
+                  : 'Nothing recorded this week.'}
+              </Text>
             ) : (
               kindHistory.map((event) => (
                 <View key={event.id} style={styles.historyRow}>
@@ -391,15 +479,23 @@ export function TimelineScreen({
           </Card>
 
           <View style={styles.feedHead}>
+            {/* Both filters named, because both are narrowing what is below
+                and a header that mentioned only one would be describing half
+                the reason something is missing. */}
             <Text style={type.eyebrow}>
-              {feedFilter ? `Entries · ${QUICK_KIND[feedFilter]}` : 'Entries'}
+              {['Entries', feedFilter && QUICK_KIND[feedFilter], filterTag?.label]
+                .filter(Boolean)
+                .join(' · ')}
             </Text>
             <View style={styles.feedHeadRight}>
-              {feedFilter && (
+              {(feedFilter || activeTag) && (
                 <Pressable
-                  onPress={() => setFeedFilter(null)}
+                  onPress={() => {
+                    setFeedFilter(null);
+                    setTagFilter(null);
+                  }}
                   accessibilityRole="button"
-                  accessibilityLabel="Show entries of every kind"
+                  accessibilityLabel="Show every entry"
                   hitSlop={8}
                 >
                   <Text style={styles.showAll}>Show all</Text>
@@ -411,8 +507,10 @@ export function TimelineScreen({
           {shown.length === 0 ? (
             <Card style={styles.emptyCard}>
               <EmptyState>
-                {feedFilter
-                  ? `No ${QUICK_KIND[feedFilter].toLowerCase()} entries on this day.`
+                {feedFilter || filterTag
+                  ? `No ${[filterTag?.label, feedFilter && QUICK_KIND[feedFilter].toLowerCase()]
+                      .filter(Boolean)
+                      .join(' ')} entries on this day.`
                   : 'Nothing recorded for this day yet.'}
               </EmptyState>
             </Card>
@@ -552,7 +650,13 @@ const styles = StyleSheet.create({
   halfValue: { ...type.small, fontSize: 10, fontFamily: 'InterSemiBold', width: 20, textAlign: 'right' },
   metricsCard: { padding: 14, gap: 12 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 12, gap: 3 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 11, color: color.water },
   railCard: { padding: 14, gap: 10 }, railHint: { ...type.small, fontSize: 11, marginTop: 2 }, sleepSummary: { ...type.small, fontFamily: 'InterSemiBold', color: color.sleep }, rail: { marginLeft: 44, position: 'relative', marginTop: 2 }, railLine: { position: 'absolute', top: 0, bottom: 0, left: 12, width: 2, backgroundColor: color.line }, hourTick: { position: 'absolute', left: -44, right: 0, flexDirection: 'row', alignItems: 'center', marginTop: -7 }, hourLabel: { ...type.small, width: 36, fontSize: 10, color: color.inkFaint }, hourRule: { flex: 1, height: hairline.borderWidth, backgroundColor: color.line }, hidden: { opacity: 0 }, sleepBand: { position: 'absolute', left: 5, width: 14, backgroundColor: color.sleep, opacity: 0.22, borderRadius: radius.full }, sleepLabel: { position: 'absolute', left: 26, top: 4, ...type.small, color: color.sleep, fontFamily: 'InterSemiBold', fontSize: 11 }, checkMark: { position: 'absolute', left: 8, width: 10, height: 10, borderRadius: radius.full, marginTop: -5, borderWidth: 2, borderColor: color.card }, railEvent: { position: 'absolute', left: 27, right: 0, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -8 }, railEventDot: { width: 8, height: 8, borderRadius: radius.full }, railEventText: { ...type.small, fontFamily: 'InterMedium', fontSize: 11, flex: 1 }, railLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }, legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, legendDot: { width: 8, height: 8, borderRadius: radius.full }, legendText: { ...type.small, fontSize: 11 },
-  captureCard: { padding: 14, gap: 12 }, chips: { gap: 8 }, chip: { borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12 }, chipTextOn: { color: color.onAccent }, entryRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.md, overflow: 'hidden' }, entryInput: { ...type.body, flex: 1, paddingHorizontal: 12, paddingVertical: 10, minWidth: 0 }, saveButton: { backgroundColor: color.primary, justifyContent: 'center', paddingHorizontal: 16 }, saveButtonOff: { backgroundColor: color.inkFaint }, saveButtonText: { ...type.button, color: color.onAccent },
+  captureCard: { padding: 14, gap: 12 }, chips: { gap: 8 }, chip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12 }, chipTextOn: { color: color.onAccent },
+  /* Outlined, never filled — a tag's colour belongs to its word everywhere in
+     the app, and a solid chip here would be the one place that breaks. That
+     also keeps it visibly a different axis from the filled kind chips above. */
+  tagChip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 6, paddingHorizontal: 10 },
+  tagChipText: { ...type.small, fontSize: 12 },
+  tagChipTextOn: { fontFamily: 'InterSemiBold' }, entryRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.md, overflow: 'hidden' }, entryInput: { ...type.body, flex: 1, paddingHorizontal: 12, paddingVertical: 10, minWidth: 0 }, saveButton: { backgroundColor: color.primary, justifyContent: 'center', paddingHorizontal: 16 }, saveButtonOff: { backgroundColor: color.inkFaint }, saveButtonText: { ...type.button, color: color.onAccent },
   historyHead: {
     flexDirection: 'row',
     alignItems: 'center',
