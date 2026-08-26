@@ -1,0 +1,120 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import { color, hairline, radius, type } from '../theme';
+import { TimePicker } from './TimePicker';
+
+/**
+ * A clock time, chosen on the wheel rather than picked out of a list.
+ *
+ * The app had two ways of asking for a time and only one of them was any good.
+ * Reminders opened `TimePicker` — two columns, hours and five-minute minutes,
+ * any moment of the day. Everything else offered a `Select` of whole hours,
+ * which could not say 18:30 at all: a trigger is a moment the user names, and
+ * rounding their moment to the hour is the app deciding it knows better.
+ *
+ * The obvious repair was a longer list, and it was wrong. Every five minutes
+ * across a day is 288 rows, which is not a list anyone reads — it is a wheel
+ * badly drawn. This puts the wheel behind the rows that used to hold the list.
+ *
+ * Two shapes, one control. `compact` is the bare time as a button, for a row
+ * that already says what the time is for; the default is a labelled row, for a
+ * form where it is one field among several.
+ */
+export function TimeField({
+  label,
+  value,
+  onChange,
+  title,
+  compact = false,
+}: {
+  label: string;
+  /** HH:MM */
+  value: string;
+  onChange: (time: string) => void;
+  /** Sheet heading. Falls back to the label. */
+  title?: string;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <>
+      {compact ? (
+        <Pressable
+          onPress={() => setOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`${label}. ${value}.`}
+          style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+        >
+          <Text style={styles.buttonText}>{value}</Text>
+        </Pressable>
+      ) : (
+        <Pressable
+          onPress={() => setOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`${label}. ${value}. Opens a time picker.`}
+          style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+        >
+          <Text style={styles.rowLabel}>{label}</Text>
+          <View style={styles.rowValue}>
+            <Text style={styles.rowValueText}>{value}</Text>
+            <Chevron />
+          </View>
+        </Pressable>
+      )}
+
+      {open && (
+        <TimePicker
+          title={title ?? label}
+          value={value}
+          onCancel={() => setOpen(false)}
+          onConfirm={(time) => {
+            setOpen(false);
+            onChange(time);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+// The same chevron the Select rows wear, so the two read as one kind of thing.
+const Chevron = () => (
+  <Svg width={16} height={16} viewBox="0 0 24 24">
+    <Path
+      d="M6 9l6 6 6-6"
+      stroke={color.primary}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
+  </Svg>
+);
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 14,
+    borderBottomWidth: hairline.borderWidth,
+    borderBottomColor: color.line,
+  },
+  rowLabel: { ...type.body, color: color.ink },
+  rowValue: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  rowValueText: { ...type.body, fontFamily: 'InterSemiBold', color: color.primary },
+
+  button: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  buttonText: { ...type.small, fontFamily: 'InterSemiBold', color: color.ink },
+
+  pressed: { opacity: 0.6 },
+});

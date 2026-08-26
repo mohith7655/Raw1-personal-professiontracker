@@ -6,6 +6,7 @@ import { Card } from '../components/primitives';
 import { DayPicker } from '../components/DayPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
+import { TimeField } from '../components/TimeField';
 import { toast } from '../components/Toast';
 import { OFFSETS, anchorOptions, offsetLabel } from '../lib/asks';
 import { fromMinutes, minutesOfDay } from '../lib/date';
@@ -51,11 +52,6 @@ import {
  * trigger, by the check-in and by its own clock, and editing it in Questions
  * changes it everywhere.
  */
-
-const CLOCK = [
-  '05:00', '06:00', '07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00',
-  '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00', '22:00', '23:00',
-];
 
 /** How long after arriving. Zero is the moment the fence reports the crossing. */
 const WAITS = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120];
@@ -261,13 +257,7 @@ export function TriggersScreen({
         {kind === 'time' ? (
           <>
             {!anchored && (
-              <Select
-                label="At"
-                title="What time?"
-                value={time}
-                options={CLOCK.map((t) => ({ value: t, label: t }))}
-                onChange={setTime}
-              />
+              <TimeField label="At" title="What time?" value={time} onChange={setTime} />
             )}
 
             {options.length > 0 && (

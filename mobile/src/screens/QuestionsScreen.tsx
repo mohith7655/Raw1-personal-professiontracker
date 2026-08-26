@@ -7,6 +7,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
 import { TagGlyph } from '../components/TagGlyph';
 import { TagRow } from '../components/TagRow';
+import { TimeField } from '../components/TimeField';
 import { TimePicker } from '../components/TimePicker';
 import { toast } from '../components/Toast';
 import {
@@ -55,10 +56,7 @@ import {
  * rather than tapped through — see `Select` for why that changed.
  */
 
-const TIMES = [
-  '06:00', '07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00',
-  '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00', '22:00',
-];
+
 
 /** Where an answer can go. Sleep is left out: it wants two numbers, not a line. */
 const TYPES: EntryType[] = ['idea', 'task', 'meal', 'emotion', 'person', 'meeting'];
@@ -242,13 +240,7 @@ export function QuestionsScreen({
 
         {/* The clock time is only in play while nothing else decides it. */}
         {!raised && !anchored && (
-          <Select
-            label="Ask at"
-            title="What time?"
-            value={time}
-            options={TIMES.map((t) => ({ value: t, label: t }))}
-            onChange={setTime}
-          />
+          <TimeField label="Ask at" title="What time?" value={time} onChange={setTime} />
         )}
 
         {!raised && options.length > 0 && advanced && (
@@ -424,19 +416,20 @@ function Breaks() {
             </Text>
           </View>
 
-          <Pressable
-            onPress={() => {
-              const at = TIMES.indexOf(slot.time);
-              const from = at >= 0 ? at : nearestTime(slot.time);
-              actions.updateBreakSlot(slot.id, { time: TIMES[(from + 1) % TIMES.length] });
+          {/* A picker rather than a stepper.
+              Stepping suited a list of nineteen hours; at five-minute steps the
+              same button is twenty-four taps to move a break by an hour, which
+              is a control that got worse as the data got better. */}
+          <TimeField
+            compact
+            value={slot.time}
+            label={`${slot.label} start`}
+            title={`${slot.label} starts at`}
+            onChange={(time) => {
+              actions.updateBreakSlot(slot.id, { time });
               reschedule();
             }}
-            accessibilityRole="button"
-            accessibilityLabel={`Change ${slot.label} start time`}
-            style={styles.slotBtn}
-          >
-            <Text style={styles.slotBtnText}>{slot.time}</Text>
-          </Pressable>
+          />
 
           <Pressable
             onPress={() => {
@@ -588,15 +581,6 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
     : undefined;
   const firesAt = askTime(state, ask);
 
-  const stepTime = () => {
-    // Snap onto the list first: a time saved before the list changed, or one
-    // that never came from it, would otherwise step from nowhere.
-    const at = TIMES.indexOf(ask.time);
-    const from = at >= 0 ? at : nearestTime(ask.time);
-    actions.updateAsk(ask.id, { time: TIMES[(from + 1) % TIMES.length] });
-    onChanged();
-  };
-
   /** On an anchored question the tappable number is the gap, not the clock. */
   const stepOffset = () => {
     if (!held) return;
@@ -689,14 +673,29 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
           />
 
           <View style={styles.askMeta}>
-            <Pressable
-              onPress={held ? stepOffset : stepTime}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={held ? 'Change how far from the anchor' : 'Change the time'}
-            >
-              <Text style={styles.askTime}>{held ? relationLabel(held.offset, target?.label ?? '') : firesAt}</Text>
-            </Pressable>
+            {held ? (
+              <Pressable
+                onPress={stepOffset}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Change how far from the anchor"
+              >
+                <Text style={styles.askTime}>
+                  {relationLabel(held.offset, target?.label ?? '')}
+                </Text>
+              </Pressable>
+            ) : (
+              <TimeField
+                compact
+                value={firesAt}
+                label="Asked at"
+                title="Ask this at"
+                onChange={(time) => {
+                  actions.updateAsk(ask.id, { time });
+                  onChanged();
+                }}
+              />
+            )}
             {held && (
               <Pressable onPress={detach} hitSlop={8} accessibilityRole="button">
                 <Text style={styles.detachText}>Unlink</Text>
@@ -723,18 +722,6 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
       )}
     </View>
   );
-}
-
-/** Index of the listed time closest to one that is not on the list. */
-function nearestTime(value: string): number {
-  const target = minutesOfDay(value);
-  let best = 0;
-  for (let i = 1; i < TIMES.length; i++) {
-    if (Math.abs(minutesOfDay(TIMES[i]) - target) < Math.abs(minutesOfDay(TIMES[best]) - target)) {
-      best = i;
-    }
-  }
-  return best;
 }
 
 

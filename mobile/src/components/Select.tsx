@@ -42,6 +42,19 @@ export function Select<T extends string>({
   const insets = useSafeAreaInsets();
   const current = options.find((o) => o.value === value);
 
+  /**
+   * Open on the answer, not on the top of the list.
+   *
+   * Fine for nineteen offsets, load-bearing for a clock at five-minute steps:
+   * that list is nearly three hundred rows, and a sheet that opened at midnight
+   * when the value was six in the evening would be a worse control than the
+   * hourly one it replaced. The selected row reports its own position as it
+   * lays out, so this is exact rather than a row height guessed at — the
+   * options wrap to two lines whenever the label is long enough.
+   */
+  const listRef = React.useRef<ScrollView>(null);
+  const selectedY = React.useRef(0);
+
   return (
     <>
       <Pressable
@@ -85,7 +98,22 @@ export function Select<T extends string>({
             {/* Bounded rather than full-height: the anchor list grows with every
                 break and question, and a sheet that swallows the screen loses
                 the context the choice is being made in. */}
-            <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+            <ScrollView
+              ref={listRef}
+              style={styles.list}
+              showsVerticalScrollIndicator={false}
+              // Once, when the rows have been measured. Not animated: this is
+              // where the list starts, not somewhere it travels to.
+              onContentSizeChange={() =>
+                listRef.current?.scrollTo({
+                  // Held a little below the top edge, so the choices either
+                  // side of the current one are visible and it reads as a
+                  // position in a list rather than the first thing in it.
+                  y: Math.max(0, selectedY.current - 96),
+                  animated: false,
+                })
+              }
+            >
               {options.map((option) => {
                 const on = option.value === value;
                 return (
@@ -97,6 +125,13 @@ export function Select<T extends string>({
                     }}
                     accessibilityRole="button"
                     accessibilityState={{ selected: on }}
+                    onLayout={
+                      on
+                        ? (event) => {
+                            selectedY.current = event.nativeEvent.layout.y;
+                          }
+                        : undefined
+                    }
                     style={({ pressed }) => [
                       styles.option,
                       on && styles.optionOn,
