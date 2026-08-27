@@ -237,6 +237,7 @@ export function QuestionsScreen({
    */
   const [composing, setComposing] = React.useState(false);
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
+  const [selectedFilter, setSelectedFilter] = React.useState<string>('all');
 
   const toggleExpand = React.useCallback((id: string) => {
     setExpandedId((current) => (current === id ? null : id));
@@ -306,6 +307,28 @@ export function QuestionsScreen({
     ? options.find((o) => o.kind === anchor.kind && o.ref === anchor.ref)
     : undefined;
 
+  const filterOptions = React.useMemo(() => {
+    const opts: { id: string; label: string; icon?: string }[] = [
+      { id: 'all', label: 'All', icon: '✨' },
+    ];
+    for (const cat of categories) {
+      opts.push({ id: cat.id, label: cat.label, icon: '🏷️' });
+    }
+    const types: { id: string; label: string; icon: string }[] = [
+      { id: 'type:sleep', label: 'Sleep', icon: '🌙' },
+      { id: 'type:meal', label: 'Meal', icon: '🍱' },
+      { id: 'type:task', label: 'Task', icon: '✅' },
+      { id: 'type:emotion', label: 'Emotion', icon: '💭' },
+      { id: 'type:idea', label: 'Idea', icon: '💡' },
+    ];
+    for (const t of types) {
+      if (!opts.some((o) => o.label.toLowerCase() === t.label.toLowerCase())) {
+        opts.push(t);
+      }
+    }
+    return opts;
+  }, [categories]);
+
   // What the question would actually be asked at, so the choice is not made
   // blind. An anchor picked and then deleted elsewhere leaves the clock time.
   const firesAt = anchored
@@ -324,13 +347,20 @@ export function QuestionsScreen({
    * uncategorised in contrast to — a journal with no categories at all reads as
    * one plain list, exactly as it did before any of this existed.
    */
+  const filteredAsks = React.useMemo(() => {
+    if (selectedFilter === 'all') return asks;
+    if (selectedFilter.startsWith('type:')) {
+      const wantedType = selectedFilter.replace('type:', '');
+      return asks.filter((ask) => ask.type === wantedType);
+    }
+    return asks.filter(
+      (ask) => ask.categoryId === selectedFilter || ask.tagIds?.includes(selectedFilter),
+    );
+  }, [asks, selectedFilter]);
+
   const grouped = React.useMemo(() => {
     const bucket = new Map<string, Ask[]>();
-    for (const ask of asks) {
-      // A category deleted out from under a question leaves it loose rather
-      // than filed under a heading that is no longer drawn anywhere. So does
-      // one that has since been filed under something else and stopped being a
-      // category at all.
+    for (const ask of filteredAsks) {
       const key =
         ask.categoryId && categories.some((c) => c.id === ask.categoryId) ? ask.categoryId : '';
       const list = bucket.get(key);
@@ -353,7 +383,7 @@ export function QuestionsScreen({
       });
     }
     return out;
-  }, [asks, categories]);
+  }, [filteredAsks, categories]);
 
   /** The list is keyed by a single string, so kind and ref travel together. */
   const pickAnchor = (key: string) => {
@@ -483,13 +513,41 @@ export function QuestionsScreen({
           tabs={[
             { key: 'yours', label: 'Yours', count: asks.length },
             { key: 'builtin', label: 'Built-in', count: BUILT_IN_COUNT },
-            // No count: this tab is two settings, not a list, and a number
-            // beside it would be a figure with nothing to be a figure of.
             { key: 'reminders', label: 'Reminders' },
           ]}
           value={activeTab}
           onChange={setActiveTab}
         />
+
+        {/* Horizontal Category & Tag Filter Strip */}
+        {activeTab !== 'reminders' && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterStrip}
+            keyboardShouldPersistTaps="handled"
+          >
+            {filterOptions.map((opt) => {
+              const active = selectedFilter === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => setSelectedFilter(opt.id)}
+                  style={({ pressed }) => [
+                    styles.filterChip,
+                    active && styles.filterChipActive,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  {opt.icon ? <Text style={styles.filterChipIcon}>{opt.icon}</Text> : null}
+                  <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
 
         {/* ── TAB 1: YOUR OWN QUESTIONS ── */}
         {activeTab === 'yours' && (
@@ -700,7 +758,11 @@ export function QuestionsScreen({
               wording and the hour are the app's; the category, the tags and the triggers that
               raise it are yours — tap a question to set them.
             </Text>
-            <BuiltIns expandedId={expandedId} onToggleExpand={toggleExpand} />
+            <BuiltIns
+              expandedId={expandedId}
+              onToggleExpand={toggleExpand}
+              selectedFilter={selectedFilter}
+            />
           </View>
         )}
 
@@ -746,19 +808,35 @@ export function QuestionsScreen({
 function BuiltIns({
   expandedId,
   onToggleExpand,
+  selectedFilter,
 }: {
   expandedId: string | null;
   onToggleExpand: (id: string) => void;
+  selectedFilter: string;
 }) {
   const state = useStore();
   const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
 
+  const filteredBuiltIns = React.useMemo(() => {
+    if (selectedFilter === 'all') return BUILT_INS;
+    if (selectedFilter.startsWith('type:')) {
+      const wantedType = selectedFilter.replace('type:', '');
+      return BUILT_INS.filter((q) => q.type === wantedType);
+    }
+    const categoryTag = categories.find((c) => c.id === selectedFilter);
+    return BUILT_INS.filter((q) => {
+      const settings = state.builtIns[q.id];
+      return (
+        settings?.categoryId === selectedFilter ||
+        settings?.tagIds?.includes(selectedFilter) ||
+        (categoryTag && q.type.toLowerCase() === categoryTag.label.toLowerCase())
+      );
+    });
+  }, [state.builtIns, categories, selectedFilter]);
+
   const groups = React.useMemo(() => {
     const bucket = new Map<string, (BuiltIn & { slots?: Slot[] })[]>();
-    for (const question of BUILT_INS) {
-      // A category deleted out from under a question leaves it unfiled, rather
-      // than under a heading nothing draws — the same rule the written ones
-      // follow.
+    for (const question of filteredBuiltIns) {
       const filed = state.builtIns[question.id]?.categoryId;
       const key = filed && categories.some((c) => c.id === filed) ? filed : '';
       const list = bucket.get(key);
@@ -781,14 +859,12 @@ function BuiltIns({
       out.push({
         key: '',
         category: null,
-        // Only called "unfiled" when there is something above it to be unfiled
-        // in contrast to.
         heading: out.length > 0 ? 'Unfiled' : null,
         rows: loose,
       });
     }
     return out;
-  }, [state.builtIns, categories]);
+  }, [filteredBuiltIns, state.builtIns, categories]);
 
   return (
     <>
@@ -1772,4 +1848,39 @@ const styles = StyleSheet.create({
   delete: { paddingHorizontal: 4 },
   deleteText: { ...type.label, color: color.textMuted },
   detachText: { ...type.label, color: color.primary },
+
+  // Horizontal Category & Tag Filter Strip
+  filterStrip: {
+    gap: 8,
+    paddingHorizontal: 2,
+    paddingVertical: 8,
+  },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.card,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  filterChipActive: {
+    borderColor: color.primary,
+    backgroundColor: color.primaryFixed,
+  },
+  filterChipIcon: {
+    fontSize: 12,
+  },
+  filterChipText: {
+    ...type.small,
+    fontSize: 12,
+    fontFamily: font.medium,
+    color: color.inkSoft,
+  },
+  filterChipTextActive: {
+    fontFamily: font.semibold,
+    color: color.primaryInk,
+  },
 });
