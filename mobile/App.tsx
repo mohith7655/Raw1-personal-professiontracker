@@ -25,6 +25,7 @@ import { initAuth, useAuth } from './src/auth';
 import { AppHeader } from './src/components/AppHeader';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { CheckIn } from './src/components/CheckIn';
+import { CheckInNudge } from './src/components/CheckInNudge';
 import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
 import { NotificationsSheet } from './src/components/NotificationsSheet';
 import { toast, ToastHost } from './src/components/Toast';
@@ -393,16 +394,12 @@ export default function App() {
     toast('Check-ins off. Turn them back on in Account.');
   }, []);
 
-  // On open: the whole point of the feature — but on the same once-a-slot terms
-  // as returning from the background, not forced past them. A launch minutes
-  // after a dismissal is the same slot of the same day, and the app already has
-  // its answer for now. Held back a beat so the dashboard is what the app
-  // resolves to, with the questions arriving over it.
-  React.useEffect(() => {
-    if (!hydrated) return;
-    const timer = setTimeout(() => openCheckIn(), 450);
-    return () => clearTimeout(timer);
-  }, [hydrated, openCheckIn]);
+  // On open the app no longer asks anything: it says what is waiting, in a bar
+  // above the tab bar, and leaves the first move to you — see `CheckInNudge`.
+  // Opening the journal and being handed a form before you can read it is what
+  // made the questions feel like a debt collector rather than a check-in. The
+  // sheet still opens the moment it is asked for: a tapped notification, a
+  // trigger going off, the check-in button, a point on the day rail.
 
   // 0 = dashboard fully exposed, 1 = detail screen seated.
   const anim = React.useRef(new Animated.Value(0)).current;
@@ -528,21 +525,18 @@ export default function App() {
     speaking,
   ]);
 
-  // Returning to the app hours later is a new opening: a morning check-in
-  // answered at 08:00 should not stop the evening one at 21:00.
+  // Coming back to the app is a moment to catch up on what the watch recorded
+  // while it was away — and nothing more. It used to raise the check-in too,
+  // which meant a minute in another app and back cost you a sheet of
+  // questions; the bar above the tab bar carries that news now instead.
   React.useEffect(() => {
     if (!hydrated) return;
     const sub = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
-      // Coming back mid-morning is the most likely moment for the watch to have
-      // finished syncing what the phone did not have at launch.
       void syncSleep();
-      // Never over an open capture — a question raised mid-sentence would take
-      // the screen away from a recording that is still running.
-      if (!intent && !speaking) openCheckIn();
     });
     return () => sub.remove();
-  }, [hydrated, intent, openCheckIn, speaking]);
+  }, [hydrated]);
 
   /**
    * A trigger that fires while the app is open raises its questions here.
@@ -666,6 +660,17 @@ export default function App() {
           )}
 
         </View>
+
+        {/* What the app would once have opened by itself, offered instead. */}
+        {hydrated && (
+          <CheckInNudge
+            onAnswer={() => openCheckIn(true)}
+            /* Not over a sheet, a capture, or a screen pushed on top: it
+               belongs to the four tabs, which is where you are when you are
+               deciding what to do next. */
+            hidden={!!checkIn || !!intent || !!speaking || dialOpen || menuOpen || noticesOpen || showOverlay}
+          />
+        )}
 
         <BottomNav active={tab} onChange={setTab} style={[styles.nav, NAV_PIN]} />
 

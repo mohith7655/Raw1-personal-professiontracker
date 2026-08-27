@@ -6,6 +6,7 @@ import { Card } from '../components/primitives';
 import { DayPicker } from '../components/DayPicker';
 import { LocationAccess } from '../components/LocationAccess';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { SegmentedTabs } from '../components/SegmentedTabs';
 import { Select } from '../components/Select';
 import { TagRow } from '../components/TagRow';
 import { TimeField } from '../components/TimeField';
@@ -47,10 +48,10 @@ export function clampRadius(metres: number): number {
 
 function radiusNote(metres: number): string {
   if (!Number.isFinite(metres) || metres <= 0) return 'Metres from the centre';
-  if (metres < 100) return `${metres}m — tight; the phone may miss a crossing`;
-  if (metres <= 150) return `${metres}m — this building`;
-  if (metres <= 500) return `${metres}m — this block`;
-  return `${metres}m — this area`;
+  if (metres < 100) return `${metres}m — tight; phone may miss crossing`;
+  if (metres <= 150) return `${metres}m — building radius`;
+  if (metres <= 500) return `${metres}m — block radius`;
+  return `${metres}m — area radius`;
 }
 
 const anchorKey = (kind: AskAnchor['kind'], ref: string) => `${kind}:${ref}`;
@@ -145,45 +146,30 @@ export function TriggersScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Top 3-Tab Segmented Selector */}
-        <View style={styles.tabContainer}>
-          <Pressable
-            onPress={() => setActiveTab('triggers')}
-            style={[styles.tabBtn, activeTab === 'triggers' && styles.tabBtnActive]}
-          >
-            <Text style={[styles.tabText, activeTab === 'triggers' && styles.tabTextActive]}>
-              Triggers ({state.triggers.length})
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setActiveTab('routines')}
-            style={[styles.tabBtn, activeTab === 'routines' && styles.tabBtnActive]}
-          >
-            <Text style={[styles.tabText, activeTab === 'routines' && styles.tabTextActive]}>
-              Routines ({state.routines.length})
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setActiveTab('places')}
-            style={[styles.tabBtn, activeTab === 'places' && styles.tabBtnActive]}
-          >
-            <Text style={[styles.tabText, activeTab === 'places' && styles.tabTextActive]}>
-              Places ({state.places.length})
-            </Text>
-          </Pressable>
-        </View>
+        {/* Modern 3-Tab Segmented Selector */}
+        <SegmentedTabs
+          tabs={[
+            { key: 'triggers', label: 'Triggers', count: state.triggers.length },
+            { key: 'routines', label: 'Routines', count: state.routines.length },
+            { key: 'places', label: 'Places', count: state.places.length },
+          ]}
+          value={activeTab}
+          onChange={setActiveTab}
+        />
 
         {/* ── TAB 1: TRIGGERS ── */}
         {activeTab === 'triggers' && (
           <View style={styles.tabContent}>
             <Text style={styles.tabSubtext}>
-              Triggers fire at a specific time or place and automatically ask your selected questions.
+              Triggers fire automatically when a specific time or location condition occurs, raising assigned questions.
             </Text>
 
             {state.triggers.length === 0 ? (
               <Card style={styles.emptyCard}>
+                <Text style={styles.emptyIcon}>⚡</Text>
+                <Text style={styles.emptyTitle}>No Triggers Configured</Text>
                 <Text style={styles.emptyText}>
-                  No triggers set up yet. Create a trigger to ask your questions when you arrive at a place or reach a time.
+                  Create a trigger to ask your questions automatically when you arrive at a place or reach a time.
                 </Text>
               </Card>
             ) : (
@@ -200,7 +186,10 @@ export function TriggersScreen({
             {showCreateTrigger ? (
               <Card style={styles.formCard}>
                 <View style={styles.formHeader}>
-                  <Text style={styles.formTitle}>New Trigger</Text>
+                  <View style={styles.formTitleRow}>
+                    <Text style={styles.formIcon}>⚡</Text>
+                    <Text style={styles.formTitle}>New Trigger</Text>
+                  </View>
                   <Pressable onPress={() => setShowCreateTrigger(false)} hitSlop={8}>
                     <Text style={styles.closeBtn}>✕</Text>
                   </Pressable>
@@ -331,7 +320,9 @@ export function TriggersScreen({
                 onPress={() => setShowCreateTrigger(true)}
                 style={({ pressed }) => [styles.newBtnContainer, pressed && styles.pressed]}
               >
-                <Text style={styles.newBtnPlus}>+</Text>
+                <View style={styles.plusIconBg}>
+                  <Text style={styles.newBtnPlus}>+</Text>
+                </View>
                 <Text style={styles.newBtnLabel}>Add New Trigger</Text>
               </Pressable>
             )}
@@ -392,6 +383,9 @@ function TriggerRow({
   return (
     <Card style={styles.rowCard}>
       <View style={styles.rowHead}>
+        <View style={styles.triggerBadge}>
+          <Text style={styles.triggerBadgeIcon}>⚡</Text>
+        </View>
         <View style={styles.rowText}>
           <Text style={[styles.rowLabel, !trigger.enabled && styles.off]} numberOfLines={1}>
             {trigger.label}
@@ -576,7 +570,10 @@ function Routines() {
       ))}
 
       <Card style={styles.formCard}>
-        <Text style={styles.formTitle}>Create Routine Block</Text>
+        <View style={styles.formTitleRow}>
+          <Text style={styles.formIcon}>🔄</Text>
+          <Text style={styles.formTitle}>Create Routine Block</Text>
+        </View>
         <View style={styles.newQuestion}>
           <TextInput
             value={draft}
@@ -611,9 +608,9 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
 
   const inside =
     held.length === 0 && times.length === 0
-      ? 'Nothing in it yet — add a time block below'
+      ? 'Nothing in it yet — add a time slot below'
       : [
-          times.length > 0 ? `${times.length} ${times.length === 1 ? 'time' : 'times'}` : null,
+          times.length > 0 ? `${times.length} ${times.length === 1 ? 'slot' : 'slots'}` : null,
           held.length > 0 ? `${held.length} ${held.length === 1 ? 'trigger' : 'triggers'}` : null,
           daysLabel(routine.days),
           routine.enabled ? null : 'all quiet',
@@ -633,15 +630,18 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
   };
 
   const addTime = () => {
-    const made = actions.addBreakSlot('09:00', 60, nextName(), routine.id, 'focus');
+    const made = actions.addBreakSlot('09:00', 0, nextName(), routine.id, 'focus');
     setDraft('');
     onChanged();
-    toast(`${made.label} added to ${routine.label}. Set when it starts below.`);
+    toast(`${made.label} added to ${routine.label}. Set when it reminds you below.`);
   };
 
   return (
     <Card style={styles.rowCard}>
       <View style={styles.rowHead}>
+        <View style={styles.routineBadge}>
+          <Text style={styles.routineBadgeIcon}>🔄</Text>
+        </View>
         <Pressable
           onPress={() => setOpen((was) => !was)}
           style={styles.rowText}
@@ -674,6 +674,20 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
               onChanged();
             }}
           />
+
+          {state.tags.length > 0 && (
+            <View style={styles.routineTags}>
+              <Text style={styles.sectionHeader}>TAGS ON EVERYTHING IT RAISES</Text>
+              <TagRow
+                tags={state.tags}
+                chosen={routine.tagIds ?? []}
+                onToggle={(tagId) => {
+                  actions.toggleTagOn({ kind: 'routine', id: routine.id }, tagId);
+                  onChanged();
+                }}
+              />
+            </View>
+          )}
 
           {times.length > 0 && (
             <Text style={[type.label, styles.blockLabel]}>
@@ -734,15 +748,6 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
   );
 }
 
-const LENGTHS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 480];
-
-function lengthLabel(minutes: number): string {
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0 ? `${hours} hr` : `${hours} hr ${rest} min`;
-}
-
 function BlockRow({ slot, onChanged }: { slot: BreakSlot; onChanged: () => void }) {
   const [confirming, setConfirming] = React.useState(false);
   const [draft, setDraft] = React.useState(slot.label);
@@ -796,7 +801,7 @@ function BlockRow({ slot, onChanged }: { slot: BreakSlot; onChanged: () => void 
       </View>
 
       <Text style={type.small}>
-        {slot.time} – {endOf(slot.time, slot.minutes)} · {lengthLabel(slot.minutes)}
+        {BLOCK_VERB[slot.kind ?? 'break'].start} at {slot.time}
       </Text>
 
       <Select
@@ -815,36 +820,16 @@ function BlockRow({ slot, onChanged }: { slot: BreakSlot; onChanged: () => void 
       />
 
       <TimeField
-        label="Starts"
-        title={`${slot.label} starts at`}
+        label="Remind at"
+        title={`When should ${slot.label} remind you?`}
         value={slot.time}
         onChange={(time) => {
-          actions.updateBreakSlot(slot.id, { time });
-          onChanged();
-        }}
-      />
-
-      <Select
-        label="Runs for"
-        title={`How long is ${slot.label}?`}
-        value={String(slot.minutes)}
-        options={LENGTHS.map((m) => ({
-          value: String(m),
-          label: lengthLabel(m),
-          note: `ends ${endOf(slot.time, m)}`,
-        }))}
-        onChange={(next) => {
-          actions.updateBreakSlot(slot.id, { minutes: Number(next) });
+          actions.updateBreakSlot(slot.id, { time, minutes: 0 });
           onChanged();
         }}
       />
     </Card>
   );
-}
-
-function endOf(time: string, minutes: number): string {
-  const end = Math.min(minutesOfDay(time) + minutes, 24 * 60 - 1);
-  return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
 }
 
 function Places({ onChanged }: { onChanged: () => void }) {
@@ -892,6 +877,9 @@ function PlaceRow({
   return (
     <View style={!first && styles.divided}>
       <View style={styles.pick}>
+        <View style={styles.placeBadge}>
+          <Text style={styles.placeBadgeIcon}>📍</Text>
+        </View>
         <Pressable
           onPress={() => setOpen((was) => !was)}
           style={styles.pickTextBlock}
@@ -1103,37 +1091,21 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { padding: 16, gap: 16 },
 
-  // Top 3-Tab Selector
-  tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: color.card,
-    borderRadius: radius.xl,
-    padding: 4,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderRadius: radius.lg,
-  },
-  tabBtnActive: {
-    backgroundColor: color.primaryFixed,
-  },
-  tabText: { ...type.small, fontSize: 13, fontFamily: font.medium, color: color.inkSoft },
-  tabTextActive: { fontFamily: font.semibold, color: color.primaryInk },
-
   tabContent: { gap: 16 },
+  routineTags: { gap: 8, marginTop: 4 },
   tabSubtext: { ...type.small, color: color.inkSoft, paddingHorizontal: 4, lineHeight: 18 },
 
   // Empty State
-  emptyCard: { padding: 20 },
-  emptyText: { ...type.bodyMuted, fontSize: 14 },
+  emptyCard: { padding: 24, alignItems: 'center', gap: 8, borderRadius: radius.xl },
+  emptyIcon: { fontSize: 32 },
+  emptyTitle: { ...type.h3, fontSize: 16, textAlign: 'center' },
+  emptyText: { ...type.bodyMuted, fontSize: 13, textAlign: 'center', lineHeight: 18 },
 
   // Forms
   formCard: { padding: 18, gap: 16, borderRadius: radius.xl, backgroundColor: color.card },
   formHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  formTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  formIcon: { fontSize: 18 },
   formTitle: { ...type.h3, fontSize: 16 },
   closeBtn: { fontSize: 16, color: color.inkFaint, padding: 4 },
 
@@ -1146,8 +1118,8 @@ const styles = StyleSheet.create({
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
     borderRadius: radius.lg,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     backgroundColor: color.surface,
     color: color.ink,
   },
@@ -1166,7 +1138,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 10,
     backgroundColor: color.card,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
@@ -1174,15 +1146,51 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 20,
   },
-  newBtnPlus: { fontSize: 18, color: color.primary, fontFamily: font.bold, marginTop: -2 },
+  plusIconBg: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: color.primaryFixed,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  newBtnPlus: { fontSize: 16, color: color.primaryInk, fontFamily: font.bold, marginTop: -1 },
   newBtnLabel: { ...type.button, fontSize: 14, color: color.ink, fontFamily: font.semibold },
   pressed: { opacity: 0.7 },
 
   // Cards & Rows
   listCard: { borderRadius: radius.xl, overflow: 'hidden' },
   rowCard: { padding: 16, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
-  rowHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
-  rowText: { flex: 1, gap: 3 },
+  rowHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  triggerBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: color.primaryFixed,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  triggerBadgeIcon: { fontSize: 16 },
+  routineBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: color.secondaryFixed ?? color.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  routineBadgeIcon: { fontSize: 16 },
+  placeBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: color.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  placeBadgeIcon: { fontSize: 15 },
+  rowText: { flex: 1, gap: 2 },
   rowLabel: { ...type.body, fontFamily: font.semibold, color: color.ink },
   off: { color: color.inkFaint },
   broken: { color: color.danger },
@@ -1200,8 +1208,8 @@ const styles = StyleSheet.create({
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
     backgroundColor: color.surface,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
   routineChipOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
   routineChipText: { ...type.small, fontSize: 11, color: color.inkSoft },
@@ -1239,7 +1247,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.primary,
     borderRadius: radius.lg,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 11,
   },
   smallButtonOff: { backgroundColor: color.inkFaint },
   smallButtonText: { ...type.button, fontSize: 12, color: color.onAccent },

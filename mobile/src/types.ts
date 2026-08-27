@@ -502,6 +502,19 @@ export type Routine = {
    * over triggers rather than a rewrite of them.
    */
   days?: number[];
+  /**
+   * Labels worn by everything the routine raises.
+   *
+   * A routine is the part of the day the questions inside it belong to, which
+   * is the same thing a tag says — so "Workday" carrying `work` saves putting
+   * `work` on each of its six triggers by hand, and keeps them from drifting
+   * apart as triggers are added to it later.
+   *
+   * Additive, never replacing: a trigger's own tags still apply, and an answer
+   * raised inside a routine wears both sets. Nothing here overrules a label
+   * that was put on a question deliberately.
+   */
+  tagIds?: string[];
 };
 
 /**
@@ -513,8 +526,26 @@ export type Routine = {
  */
 export type BreakSlot = {
   id: string;
-  /** HH:MM in the device's timezone. */
+  /**
+   * HH:MM in the device's timezone — when the block reminds you.
+   *
+   * The whole of what a block is timed by. It used to be the start of a span
+   * that `minutes` closed; see below for why there is no longer an end.
+   */
   time: string;
+  /**
+   * How long the block ran, on blocks written while that was a question.
+   *
+   * Nothing reads it. A block used to carry a length and fire twice — once at
+   * the start, once to say it was over — and the closing nudge arrived at an
+   * hour nobody had really chosen, which made a routine of four blocks eight
+   * notifications a day. The length control is gone and only the opening
+   * reminder is scheduled.
+   *
+   * Kept on the shape rather than migrated away, so a journal written before
+   * this still loads unchanged. It is written as 0 whenever a block's time is
+   * next set.
+   */
   minutes: number;
   label: string;
   /**

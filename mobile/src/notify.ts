@@ -32,6 +32,14 @@ type Payload =
   | { kind: 'check-in'; slot: 'morning' | 'evening' }
   | { kind: 'follow-up'; personId: string }
   | { kind: 'ask'; askId: string }
+  /**
+   * A routine's block, at the time it reminds you.
+   *
+   * `resume` is only still in the union so that a notification queued by
+   * an older build — the one that fired again when a block's length ran
+   * out — is recognised as ours and cancelled with the rest, rather than
+   * being left in the tray as somebody else's. Nothing schedules it.
+   */
   | { kind: 'break'; slotId: string; phase: 'start' | 'resume' }
   /**
    * A trigger the user built. Place triggers are not scheduled here at all —
@@ -342,29 +350,31 @@ export async function syncBreaks(state: State): Promise<void> {
 
     for (const { slot, days } of due) {
       const start = minutesOfDay(slot.time);
-      const end = start + slot.minutes;
 
-      // A block that is not a break should not be told to stop. The words
-      // come from the kind; absent is `break`, which is what every block
-      // saved before kinds existed actually was.
+      // The words come from the kind; absent is `break`, which is what every
+      // block saved before kinds existed actually was.
       const verb = BLOCK_VERB[slot.kind ?? 'break'];
 
       for (const day of days) {
         await schedule(
           { kind: 'break', slotId: slot.id, phase: 'start' },
           slot.label,
-          `${verb.start} — ${slot.minutes} minutes.`,
+          verb.start,
           weeklyTrigger(day, start),
         );
 
-        if (end < 24 * 60) {
-          await schedule(
-            { kind: 'break', slotId: slot.id, phase: 'resume' },
-            verb.end,
-            `${slot.label} is over.`,
-            weeklyTrigger(day, end),
-          );
-        }
+        /**
+         * There is no second nudge at the end any more.
+         *
+         * A block used to carry a length and fire twice — once to begin, once
+         * to say it was over. The length was guesswork at the moment of
+         * setting it up and the closing nudge arrived at a time nobody had
+         * really chosen, so a routine of four blocks was eight notifications a
+         * day, half of them wrong. A block is one time and one reminder now.
+         * `minutes` survives on the stored shape and is no longer read: it is
+         * left rather than migrated so nothing is lost from journals written
+         * before this, and it is zeroed whenever a block's time is next set.
+         */
       }
     }
   } catch {

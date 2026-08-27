@@ -34,10 +34,15 @@ export function WeekStrip({
   /**
    * Each day's counts, optionally carrying that day's score and its questions.
    *
-   * `unanswered` and `answered` are per day rather than for the week, because
+   * `answered` and `unanswered` are per day rather than for the week, because
    * the question they answer is per day: a week with eleven outstanding is not
    * the same shape as one day with eleven, and the strip is the only thing on
    * the page that can tell you which.
+   *
+   * `unanswered` is what that day asked and never got — not every question the
+   * app holds. The caller decides; see `unansweredOn`. A count of everything
+   * askable would be the same figure under all seven columns, which is a fact
+   * about the app rather than about the week.
    */
   days: (DayCheckIns & {
     score?: number | null;
@@ -103,6 +108,8 @@ export function WeekStrip({
       <View style={styles.row}>
         {days.map((day) => {
           const on = day.date === selected;
+          const answered = day.answered ?? 0;
+          const owed = day.unanswered ?? 0;
           return (
             <Pressable
               key={day.date}
@@ -115,9 +122,7 @@ export function WeekStrip({
                   ? 'no score'
                   : `scored ${day.score} out of 100`
               }. ${day.done} of ${day.total} check-ins.${
-                day.unanswered === undefined
-                  ? ''
-                  : ` ${day.unanswered} unanswered, ${day.answered ?? 0} answered.`
+                day.unanswered === undefined ? '' : ` ${answered} answered, ${owed} unanswered.`
               }`}
               style={({ pressed }) => [
                 styles.day,
@@ -153,18 +158,19 @@ export function WeekStrip({
                   numbers. This began as a card of its own above the strip —
                   two figures at 26pt with a rule between them, taking a third
                   of the screen to say what the column they belong to had room
-                  for. Outstanding on the left, answered on the right; a dot
-                  between them rather than a word, because at this size a word
-                  is what stops it fitting under a column. */}
-              {day.unanswered !== undefined && (
+                  for. Answered on the left, left unanswered on the right; a
+                  dot between them rather than a word, because at this size a
+                  word is what stops it fitting under a column.
+
+                  Drawn only where one of them is not zero. A day that asked
+                  nothing and answered nothing has nothing to report, and
+                  "0·0" under all seven columns is a row of figures that only
+                  ever says the same thing. */}
+              {day.unanswered !== undefined && (answered > 0 || owed > 0) && (
                 <Text style={styles.counts}>
-                  <Text style={day.unanswered > 0 ? styles.countOwed : styles.countNone}>
-                    {day.unanswered}
-                  </Text>
+                  <Text style={answered > 0 ? styles.countDone : styles.countNone}>{answered}</Text>
                   <Text style={styles.countNone}>·</Text>
-                  <Text style={(day.answered ?? 0) > 0 ? styles.countDone : styles.countNone}>
-                    {day.answered ?? 0}
-                  </Text>
+                  <Text style={owed > 0 ? styles.countOwed : styles.countNone}>{owed}</Text>
                 </Text>
               )}
             </Pressable>

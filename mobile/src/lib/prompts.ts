@@ -43,7 +43,7 @@ import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
 
 // Moved to `builtIns.ts` so `triggers.ts` can read the catalogue too — see the
 // note there. Re-exported so nothing that already imports them has to care.
-export { ALWAYS_ASKED, SLOTS, builtInById } from './builtIns';
+export { ALWAYS_ASKED, SLOTS, SLOT_QUESTIONS, builtInById } from './builtIns';
 export type { BuiltIn, Slot, SlotQuestion } from './builtIns';
 
 export type Prompt = {
@@ -540,6 +540,18 @@ export function triggerPrompts(
 
   const raised = trigger.label ? `Raised by ${trigger.label}.` : 'You asked to be asked here.';
 
+  /**
+   * The labels the routine this trigger belongs to puts on everything it
+   * raises — see `Routine.tagIds`.
+   *
+   * Read here rather than copied onto the trigger when it joins, so a label
+   * added to the routine reaches the triggers already in it, and taking one
+   * off takes it off all of them. A trigger in no routine contributes nothing.
+   */
+  const fromRoutine = trigger.routineId
+    ? state.routines.find((r) => r.id === trigger.routineId)?.tagIds
+    : undefined;
+
   return trigger.askIds
     .map((id): Prompt | null => {
       const ask = state.asks.find((a) => a.id === id);
@@ -554,7 +566,7 @@ export function triggerPrompts(
             : ('professional' as Domain),
           type: ask.type,
           withEmotion: ask.type === 'meal',
-          tagIds: answerTags(state, askTags(state, ask), trigger.tagIds),
+          tagIds: answerTags(state, askTags(state, ask), trigger.tagIds, fromRoutine),
         };
       }
 
@@ -566,7 +578,7 @@ export function triggerPrompts(
       return {
         ...builtIn,
         hint: builtIn.hint ?? raised,
-        tagIds: answerTags(state, trigger.tagIds),
+        tagIds: answerTags(state, trigger.tagIds, fromRoutine),
       };
     })
     .filter((prompt): prompt is Prompt => !!prompt)
@@ -682,6 +694,40 @@ const WEEK_INITIAL = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
  * The always-asked pair is filtered here, unlike today, where being asked twice
  * is the point — yesterday is finished, and a name recorded then is recorded.
  */
+/**
+ * How many questions that day actually put to you and never got an answer to.
+ *
+ * Not the same number as `promptsFor`, and deliberately: that one is every
+ * question a day could still be filled in with, which for a day you spent away
+ * from the app is the whole catalogue. Printed under a column in the week strip
+ * it said the same thing under every column — eleven, eleven, eleven — which is
+ * a fact about how many questions exist, not about that day.
+ *
+ * So this counts only what was raised. Today, that is whatever has come due by
+ * now. A day that is over is measured by the check-ins that actually opened on
+ * it: a question belonging to a slot you never reached was never asked, and
+ * counting it as unanswered is the app inventing a debt you were never told
+ * about. A day you did not open the app at all owes nothing.
+ *
+ * The two always-asked questions count once, and only on a day something
+ * opened — they are asked at every check-in, so a day with no check-in never
+ * asked them either.
+ */
+export function unansweredOn(state: State, date: string, now: Date = new Date()): number {
+  if (date === dayKey(now)) return pendingPrompts(state, now).length;
+
+  const marks = answeredOn(state, date);
+  const seen = SLOTS.filter((slot) => marks.includes(slotSeenId(slot)));
+  if (seen.length === 0) return 0;
+
+  const skipped = new Set(marks);
+  const raised = CANDIDATES.filter(
+    (c) =>
+      c.slots.some((slot) => seen.includes(slot)) && c.missing(state, date) && !skipped.has(c.id),
+  );
+  return raised.length + ALWAYS.filter((p) => !skipped.has(p.id)).length;
+}
+
 export function promptsFor(state: State, date: string): Prompt[] {
   const skipped = new Set(state.answered[date] ?? []);
 

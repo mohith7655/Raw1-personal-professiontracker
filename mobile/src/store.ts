@@ -1071,7 +1071,7 @@ export const actions = {
    * A tag on a question, trigger, or one of the two daily reminders.
    */
   toggleTagOn(
-    target: { kind: 'ask' | 'trigger' | 'reminder'; id: string },
+    target: { kind: 'ask' | 'trigger' | 'reminder' | 'routine'; id: string },
     tagId: string,
   ) {
     const put = (ids: string[] | undefined) =>
@@ -1092,6 +1092,16 @@ export const actions = {
         ...state,
         triggers: state.triggers.map((trigger) =>
           trigger.id === target.id ? { ...trigger, tagIds: put(trigger.tagIds) } : trigger,
+        ),
+      });
+      return;
+    }
+
+    if (target.kind === 'routine') {
+      commit({
+        ...state,
+        routines: state.routines.map((routine) =>
+          routine.id === target.id ? { ...routine, tagIds: put(routine.tagIds) } : routine,
         ),
       });
       return;

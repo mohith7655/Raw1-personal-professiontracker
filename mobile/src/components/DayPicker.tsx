@@ -6,10 +6,12 @@ import { DAY_INITIALS, DAY_NAMES, daysLabel } from '../types';
 /**
  * Which days a question or a trigger runs on.
  *
- * Seven circles rather than a list of presets, because the presets people
- * actually want are not the ones a menu would offer — weekdays and weekends
- * are two of them, and the third is whatever their week happens to look like.
- * The two common cases are still one tap each, as shortcuts under the row.
+ * Seven circles and nothing else. There were three shortcut chips under the
+ * row — Every day, Weekdays, Weekends — and they were a second control for
+ * something the circles already do in at most three taps, in a form where
+ * every other row is a single control. The presets people actually want are
+ * not the ones a menu offers anyway: weekdays and weekends are two of them,
+ * and the third is whatever their own week looks like.
  *
  * All seven on and all seven off mean the same thing here: every day. That is
  * deliberate. A question set to run on no days is switched off, and there is
@@ -37,8 +39,6 @@ export function DayPicker({
     // way it was before any of this existed.
     onChange(next.length === 0 || next.length === 7 ? undefined : next);
   };
-
-  const set = (next: number[] | undefined) => onChange(next);
 
   return (
     <View style={styles.root}>
@@ -68,25 +68,7 @@ export function DayPicker({
           );
         })}
       </View>
-
-      <View style={styles.shortcuts}>
-        <Shortcut label="Every day" onPress={() => set(undefined)} />
-        <Shortcut label="Weekdays" onPress={() => set([1, 2, 3, 4, 5])} />
-        <Shortcut label="Weekends" onPress={() => set([0, 6])} />
-      </View>
     </View>
-  );
-}
-
-function Shortcut({ label, onPress }: { label: string; onPress: () => void }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={({ pressed }) => [styles.shortcut, pressed && styles.pressed]}
-    >
-      <Text style={styles.shortcutText}>{label}</Text>
-    </Pressable>
   );
 }
 
@@ -111,14 +93,5 @@ const styles = StyleSheet.create({
   dayText: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.inkSoft },
   dayTextOn: { color: color.onAccent },
 
-  shortcuts: { flexDirection: 'row', gap: 8 },
-  shortcut: {
-    borderRadius: radius.full,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  shortcutText: { ...type.small, fontSize: 11, color: color.inkSoft },
   pressed: { opacity: 0.7 },
 });

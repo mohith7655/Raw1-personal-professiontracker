@@ -1,6 +1,7 @@
 import React from 'react';
 import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CategoryPicker } from '../components/CategoryPicker';
 import { CheckInTimeline } from '../components/CheckInTimeline';
 import { ResponsesSheet } from '../components/ResponsesSheet';
 import { CalendarIcon, MonthPicker } from '../components/MonthPicker';
@@ -15,8 +16,8 @@ import { readiness } from '../lib/health';
 import {
   checkPoints,
   pendingPrompts,
-  promptsFor,
   slotSeenId,
+  unansweredOn,
   weekCheckIns,
   type CheckQuestion,
   type Slot,
@@ -24,7 +25,7 @@ import {
 import { buildTimeline, KIND_DOMAIN, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, hydrationFor, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
-import { GLASS_ML, type Night, type Tag } from '../types';
+import { categoriesOf, GLASS_ML, TAG_COLORS, type Night, type Tag } from '../types';
 
 type QuickKind = 'sleep' | 'emotion' | 'meal' | 'task' | 'idea' | 'meeting';
 
@@ -106,6 +107,17 @@ export function TimelineScreen({
    * making you give up the first would be a worse filter than none.
    */
   const [tagFilter, setTagFilter] = React.useState<string | null>(null);
+  /**
+   * The category above that tag — the heading, not the finer label.
+   *
+   * Its own piece of state rather than something read off the tag, because a
+   * category is worth choosing on its own: "anything about work" is a question
+   * you have before you know which of work's tags you meant, and it is the
+   * only one answerable on a day whose entries were filed under the heading
+   * itself. Picking one also narrows the tag row beneath it to that category's
+   * own, which is what makes a list of thirty labels usable.
+   */
+  const [categoryFilter, setCategoryFilter] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState('');
 
   const today = dayKey();
@@ -130,17 +142,85 @@ export function TimelineScreen({
    * the reason. A filter whose subject no longer exists is not a filter.
    */
   const activeTag = filterTag?.id ?? null;
+  /** The headings, which is every tag that sits under nothing. */
+  const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
+  // Resolved the same way as the tag, and for the same reason: a category
+  // deleted while it was chosen must stop narrowing anything.
+  const filterCategory = categories.find((tag) => tag.id === categoryFilter) ?? null;
+  const activeCategory = filterCategory?.id ?? null;
+  /**
+   * What the tag row offers: the chosen category's own tags, or every tag that
+   * is not itself a category when no heading is chosen.
+   *
+   * Categories are kept out of the row either way — they have their own control
+   * directly above it now, and a label that appeared in both rows would be two
+   * different-looking buttons doing the same thing.
+   */
+  const offered = React.useMemo(() => {
+    const heads = new Set(categories.map((tag) => tag.id));
+    const tags = state.tags.filter((tag) => !heads.has(tag.id));
+    return activeCategory ? tags.filter((tag) => tag.parentId === activeCategory) : tags;
+  }, [state.tags, categories, activeCategory]);
+  /**
+   * The ids an entry may carry to survive the filter, or null for no filter.
+   *
+   * A tag means that tag alone. A category on its own means the heading *and
+   * everything under it*, because "Work" is not a label most entries wear —
+   * the entries wear its children, and a heading that hid them would read as
+   * an empty category rather than a narrowing.
+   */
+  const filterIds = React.useMemo(() => {
+    if (activeTag) return [activeTag];
+    if (!activeCategory) return null;
+    return [
+      activeCategory,
+      ...state.tags.filter((tag) => tag.parentId === activeCategory).map((tag) => tag.id),
+    ];
+  }, [activeTag, activeCategory, state.tags]);
+  /** Whether an entry is inside the current filter. */
+  const inFilter = React.useCallback(
+    (tagIds: string[] | undefined) =>
+      !filterIds || (tagIds ?? []).some((id) => filterIds.includes(id)),
+    [filterIds],
+  );
+  /** What is narrowing the lists, named — the finer label wins if both are set. */
+  const filterLabel = filterTag?.label ?? filterCategory?.label ?? null;
+
+  /**
+   * Chooses a heading, and drops a tag that no longer lives under it.
+   *
+   * Leaving the tag would keep filtering by a label the row below no longer
+   * shows: a list narrowed to nothing, by a control that has gone off screen.
+   */
+  const pickCategory = (next: string | undefined) => {
+    setCategoryFilter(next ?? null);
+    if (!next) return;
+    setTagFilter((current) =>
+      current && state.tags.find((tag) => tag.id === current)?.parentId === next ? current : null,
+    );
+  };
+
+  /**
+   * A heading written here rather than on the Tags screen.
+   *
+   * The same one-line trip the Questions screen offers, for the same reason:
+   * the moment you notice a category is missing is the moment you are filing
+   * something under it, and being sent to another tab loses the half-typed
+   * entry on the way. Colour is taken in turn so a few made in a row stay
+   * tellable apart; `null` back means the name is taken, and the field stays
+   * open so it can be changed.
+   */
+  const createCategory = (label: string) =>
+    actions.addTag(label, 'box', TAG_COLORS[categories.length % TAG_COLORS.length]);
 
   // The rail and the day's score still read the whole day: a filter is a way
   // of looking at the entries, not a claim about what the day contained.
   const shown = React.useMemo(
     () =>
       events.filter(
-        (event) =>
-          (!feedFilter || event.kind === QUICK_KIND[feedFilter]) &&
-          (!activeTag || (event.tagIds ?? []).includes(activeTag)),
+        (event) => (!feedFilter || event.kind === QUICK_KIND[feedFilter]) && inFilter(event.tagIds),
       ),
-    [events, feedFilter, activeTag],
+    [events, feedFilter, inFilter],
   );
 
   const isToday = selectedDate === today;
@@ -166,8 +246,10 @@ export function TimelineScreen({
         score: dayFeeling(state, day.date).score,
         // Per day, under the column it belongs to — see the note in WeekStrip.
         // A future day has nothing outstanding because it has not happened, and
-        // showing it a 0 would read as a day already dealt with.
-        unanswered: day.future ? 0 : promptsFor(state, day.date).length,
+        // showing it a 0 would read as a day already dealt with. What is
+        // counted is what that day actually asked and never got — not every
+        // question in the app, which was the same number under every column.
+        unanswered: day.future ? 0 : unansweredOn(state, day.date, now),
         answered: timeline.filter((event) => event.date === day.date).length,
       })),
     [state, timeline, weekEnd], // eslint-disable-line react-hooks/exhaustive-deps
@@ -188,10 +270,10 @@ export function TimelineScreen({
           (event) =>
             event.kind === QUICK_KIND[quickKind] &&
             weekDates.has(event.date) &&
-            (!activeTag || (event.tagIds ?? []).includes(activeTag)),
+            inFilter(event.tagIds),
         )
         .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)),
-    [timeline, quickKind, weekDates, activeTag],
+    [timeline, quickKind, weekDates, inFilter],
   );
   // A day that is over has no "waiting": nothing on it is still going to be
   // asked, whatever it left unanswered.
@@ -207,7 +289,7 @@ export function TimelineScreen({
    */
   const waiting = isToday ? pendingPrompts(state).length : 0;
   const unanswered = React.useMemo(
-    () => promptsFor(state, selectedDate).length,
+    () => unansweredOn(state, selectedDate),
     [state, selectedDate],
   );
 
@@ -283,6 +365,23 @@ export function TimelineScreen({
    */
   const filedOn = isToday ? undefined : selectedDate;
 
+  /**
+   * The labels the box will write onto what it files: the chosen heading, and
+   * the tag under it if one is chosen too.
+   *
+   * The same two chips both narrow the lists and file the next entry, which is
+   * the point — the reason you are looking at work's meals is usually that the
+   * next one is work's as well, and a second identical pair of rows for
+   * "filing" would be the same choice asked twice. The line under the box says
+   * which labels are about to be written, so it is never a silent one.
+   *
+   * A day's sleep and a day's mood are not entries and carry no labels; see
+   * below.
+   */
+  const entryTags = [activeCategory, activeTag].filter((id): id is string => !!id);
+  /** Whether this kind of record can wear a label at all. */
+  const tagsApply = quickKind !== 'sleep' && quickKind !== 'emotion';
+
   const saveQuickEntry = () => {
     const text = draft.trim();
     if (quickKind === 'sleep') {
@@ -290,11 +389,14 @@ export function TimelineScreen({
       if (!Number.isFinite(total) || total <= 0) return;
       actions.logSleep(total, 0, filedOn);
     } else if (!text) return;
+    // Sleep and mood are the day's, not one moment's — a night is one record
+    // per day and a mood is a set of words on it, so neither has anywhere to
+    // put a tag. Both are stored that way; this is not a gap being left.
     else if (quickKind === 'emotion') actions.addEmotions([text.toUpperCase()], filedOn);
-    else if (quickKind === 'meal') actions.addMeal(text, undefined, filedOn);
-    else if (quickKind === 'task') actions.addTask(text, filedOn);
-    else if (quickKind === 'idea') actions.addIdea(text, filedOn);
-    else actions.addMeeting(text, filedOn);
+    else if (quickKind === 'meal') actions.addMeal(text, undefined, filedOn, entryTags);
+    else if (quickKind === 'task') actions.addTask(text, filedOn, entryTags);
+    else if (quickKind === 'idea') actions.addIdea(text, filedOn, entryTags);
+    else actions.addMeeting(text, filedOn, entryTags);
     setDraft('');
   };
 
@@ -461,22 +563,38 @@ export function TimelineScreen({
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
               {QUICK_TYPES.map((item) => <Pressable key={item.key} onPress={() => { setQuickKind(item.key); setFeedFilter(item.key); }} accessibilityRole="button" accessibilityState={{ selected: item.key === quickKind }} accessibilityLabel={`Record a ${item.label.toLowerCase()}`} style={[styles.chip, item.key === quickKind && styles.chipOn]}><Text style={[styles.chipText, item.key === quickKind && styles.chipTextOn]}>{item.label}</Text></Pressable>)}
             </ScrollView>
-            {/* Tags, under the kinds and above the box.
+            {/* Categories, then the tags that live under them.
                 A second axis on the same card: the chips above choose what
-                shape of thing to look at, these choose what it was about. Both
-                narrow this week's list and the day's entries below, so a tag
-                picked here is answered in both places at once. Drawn only when
-                there are tags — an empty filter row is a control that does
-                nothing. */}
+                shape of thing to look at, these two rows choose what it was
+                about. Both narrow this week's list and the day's entries below
+                and both are written onto the next entry, so a heading picked
+                here is answered in three places at once.
+
+                The heading comes first because it is the coarser question and
+                because it decides what the row beneath it offers. `+ New`
+                makes one on the spot: an app whose only way to start filing is
+                a trip to another tab is an app whose filing never starts. */}
+            <CategoryPicker
+              categories={categories}
+              value={activeCategory ?? undefined}
+              onChange={pickCategory}
+              onCreate={createCategory}
+            />
+
+            <Text style={styles.rowLabel}>{activeCategory ? `${filterCategory?.label} tags` : 'Tags'}</Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.chips}
             >
-              {state.tags.length === 0 ? (
-                <Text style={styles.historyEmpty}>No tags yet — make one in Tags.</Text>
+              {offered.length === 0 ? (
+                <Text style={styles.historyEmpty}>
+                  {activeCategory
+                    ? `Nothing under ${filterCategory?.label} yet — add tags to it in Tags.`
+                    : 'No tags yet — make one in Tags.'}
+                </Text>
               ) : (
-                state.tags.map((tag) => {
+                offered.map((tag) => {
                   const on = tagFilter === tag.id;
                   return (
                     <Pressable
@@ -519,6 +637,18 @@ export function TimelineScreen({
               <Pressable onPress={saveQuickEntry} disabled={!canSave} accessibilityRole="button" accessibilityLabel="Add this entry" style={[styles.saveButton, !canSave && styles.saveButtonOff]}><Text style={styles.saveButtonText}>Add</Text></Pressable>
             </View>
 
+            {/* What the Add button is about to write, in the words on the
+                chips. Only when something is chosen: with nothing selected
+                there is no filing to explain, and a line saying so on every
+                visit would be noise on the card's quietest state. */}
+            {entryTags.length > 0 && (
+              <Text style={styles.filedHint}>
+                {tagsApply
+                  ? `Filed under ${[filterCategory?.label, filterTag?.label].filter(Boolean).join(' · ')}`
+                  : `${QUICK_TYPES.find((item) => item.key === quickKind)?.label} is recorded for the whole day, so it carries no label.`}
+              </Text>
+            )}
+
             {/* What the selected chip already holds, for the week on screen.
                 Under the box rather than over it: the card is still somewhere
                 you record, and the history is what that recording joins. */}
@@ -530,8 +660,8 @@ export function TimelineScreen({
             </View>
             {kindHistory.length === 0 ? (
               <Text style={styles.historyEmpty}>
-                {filterTag
-                  ? `Nothing tagged ${filterTag.label} this week.`
+                {filterLabel
+                  ? `Nothing tagged ${filterLabel} this week.`
                   : 'Nothing recorded this week.'}
               </Text>
             ) : (
@@ -552,16 +682,17 @@ export function TimelineScreen({
                 and a header that mentioned only one would be describing half
                 the reason something is missing. */}
             <Text style={type.eyebrow}>
-              {['Entries', feedFilter && QUICK_KIND[feedFilter], filterTag?.label]
+              {['Entries', feedFilter && QUICK_KIND[feedFilter], filterLabel]
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
             <View style={styles.feedHeadRight}>
-              {(feedFilter || activeTag) && (
+              {(feedFilter || activeTag || activeCategory) && (
                 <Pressable
                   onPress={() => {
                     setFeedFilter(null);
                     setTagFilter(null);
+                    setCategoryFilter(null);
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Show every entry"
@@ -576,8 +707,8 @@ export function TimelineScreen({
           {shown.length === 0 ? (
             <Card style={styles.emptyCard}>
               <EmptyState>
-                {feedFilter || filterTag
-                  ? `No ${[filterTag?.label, feedFilter && QUICK_KIND[feedFilter].toLowerCase()]
+                {feedFilter || filterLabel
+                  ? `No ${[filterLabel, feedFilter && QUICK_KIND[feedFilter].toLowerCase()]
                       .filter(Boolean)
                       .join(' ')} entries on this day.`
                   : 'Nothing recorded for this day yet.'}
@@ -747,6 +878,11 @@ const styles = StyleSheet.create({
   tagChip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 6, paddingHorizontal: 10 },
   tagChipText: { ...type.small, fontSize: 12 },
   tagChipTextOn: { fontFamily: 'InterSemiBold' }, entryRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.md, overflow: 'hidden' }, entryInput: { ...type.body, flex: 1, paddingHorizontal: 12, paddingVertical: 10, minWidth: 0 }, saveButton: { backgroundColor: color.primary, justifyContent: 'center', paddingHorizontal: 16 }, saveButtonOff: { backgroundColor: color.inkFaint }, saveButtonText: { ...type.button, color: color.onAccent },
+  /* Names the row under it, in the same voice as the category picker's own
+     label — two unlabelled rows of chips would be two controls with no way to
+     tell which axis either one is. */
+  rowLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, marginBottom: -6 },
+  filedHint: { ...type.small, fontSize: 11, color: color.inkSoft },
   historyHead: {
     flexDirection: 'row',
     alignItems: 'center',

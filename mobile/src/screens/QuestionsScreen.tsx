@@ -5,6 +5,7 @@ import { Card, Rule } from '../components/primitives';
 import { CategoryPicker } from '../components/CategoryPicker';
 import { DayPicker } from '../components/DayPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { SegmentedTabs } from '../components/SegmentedTabs';
 import { Select } from '../components/Select';
 import { TagGlyph } from '../components/TagGlyph';
 import { TagRow } from '../components/TagRow';
@@ -33,10 +34,12 @@ import { fromMinutes, minutesOfDay } from '../lib/date';
 import { triggerLive } from '../lib/triggers';
 import {
   ALWAYS_ASKED,
+  SLOTS,
   SLOT_LABEL,
-  builtInBySlot,
+  SLOT_QUESTIONS,
   silencingIds,
   type BuiltIn,
+  type Slot,
 } from '../lib/prompts';
 import {
   REMINDERS_SUPPORTED,
@@ -47,7 +50,7 @@ import {
   syncTriggers,
 } from '../notify';
 import { actions, getState, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import {
   MAX_REMINDER_LABEL,
   TAG_COLORS,
@@ -139,6 +142,29 @@ function categoryOfTag(tags: Tag[], tagId: string): string | undefined {
   return parent && tags.some((t) => t.id === parent) ? parent : undefined;
 }
 
+/**
+ * The app's own questions, each one once.
+ *
+ * Assembled at module load rather than per render: the built-ins are code, not
+ * state, so neither the list nor its length can change while the app runs.
+ *
+ * Once each is the point. The list used to be drawn slot by slot, so a
+ * question asked in two slots appeared twice and the tab counted fourteen of
+ * eleven — "How is the day sitting?" is one question the app asks twice, not
+ * two questions. The hours it belongs to are on the row instead.
+ */
+const BUILT_INS: (BuiltIn & { slots?: Slot[] })[] = [...SLOT_QUESTIONS, ...ALWAYS_ASKED];
+const BUILT_IN_COUNT = BUILT_INS.length;
+
+/** When the app raises it, in the words the check-in uses. */
+function askedAt(question: { slots?: Slot[] }): string {
+  if (!question.slots) return 'Every check-in';
+  // In clock order, whatever order the catalogue happens to list them in.
+  return SLOTS.filter((slot) => question.slots?.includes(slot))
+    .map((slot) => SLOT_LABEL[slot])
+    .join(' · ');
+}
+
 export function QuestionsScreen({
   onBack,
   onOpenTriggers,
@@ -150,6 +176,18 @@ export function QuestionsScreen({
   const insets = useSafeAreaInsets();
   const state = useStore();
   const { asks } = state;
+
+  /**
+   * Which of the page's three lists is on screen.
+   *
+   * The page holds three unrelated things — the questions you wrote, the ones
+   * the app asks itself, and when the phone is allowed to nudge you — and used
+   * to hold them as three collapsed sections in one scroll, where the third
+   * was reachable only by scrolling past the first two. Tabs because each of
+   * them is somewhere you arrive deliberately, and 'Yours' is where you arrive
+   * by default: the questions that are yours to change.
+   */
+  const [activeTab, setActiveTab] = React.useState<'yours' | 'builtin' | 'reminders'>('yours');
 
   const [draft, setDraft] = React.useState('');
   const [time, setTime] = React.useState('20:00');
@@ -440,16 +478,61 @@ export function QuestionsScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* The page opens on the question that brought you here — what is the
-            app asking me — rather than on the form for adding another. */}
-        <Disclosure
-          label="New question"
-          hint="Your wording, your clock, filed where you say"
-          open={composing}
-          onToggle={() => setComposing((was) => !was)}
+        {/* The three lists this page holds, named and counted. */}
+        <SegmentedTabs
+          tabs={[
+            { key: 'yours', label: 'Yours', count: asks.length },
+            { key: 'builtin', label: 'Built-in', count: BUILT_IN_COUNT },
+            // No count: this tab is two settings, not a list, and a number
+            // beside it would be a figure with nothing to be a figure of.
+            { key: 'reminders', label: 'Reminders' },
+          ]}
+          value={activeTab}
+          onChange={setActiveTab}
         />
 
-        {composing && (
+        {/* ── TAB 1: YOUR OWN QUESTIONS ── */}
+        {activeTab === 'yours' && (
+          <View style={styles.tabContent}>
+            <Text style={styles.tabSubtext}>
+              Questions in your own wording, asked at the time you give them or by a trigger.
+              Answers file under the category you choose.
+            </Text>
+
+            {/* The list first and the form last, as on Triggers: reading what
+                the app already asks is every visit, writing another is the
+                rare one. */}
+            {asks.length === 0 ? (
+              <Card style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  No questions of your own yet. Add one to be asked something in your own words —
+                  the app still asks its own either way; those are under Built-in.
+                </Text>
+              </Card>
+            ) : (
+              grouped.map((group) => (
+                <View key={group.key || 'loose'}>
+                  {group.heading && (
+                    <GroupHead
+                      category={group.category}
+                      heading={group.heading}
+                      count={group.rows.length}
+                    />
+                  )}
+                  {group.rows.map((ask) => (
+                    <AskRow
+                      key={ask.id}
+                      ask={ask}
+                      expanded={expandedId === ask.id}
+                      onToggleExpand={() => toggleExpand(ask.id)}
+                      onChanged={reschedule}
+                    />
+                  ))}
+                </View>
+              ))
+            )}
+
+            {composing ? (
           <Card style={styles.formCard}>
             <View style={styles.formHeader}>
               <Text style={styles.formTitle}>New Question</Text>
@@ -596,96 +679,69 @@ export function QuestionsScreen({
               </Text>
             </Pressable>
           </Card>
-        )}
-
-        <Text style={[type.label, styles.label, styles.listGap]}>
-          {asks.length === 0 ? 'Your questions · none yet' : `Your questions · ${asks.length}`}
-        </Text>
-
-        {asks.length === 0 && (
-          <Text style={styles.emptyNote}>
-            Nothing of your own yet. The app still asks its own, below.
-          </Text>
-        )}
-
-        {grouped.map((group) => (
-          <View key={group.key || 'loose'}>
-            {group.heading && (
-              <GroupHead
-                category={group.category}
-                heading={group.heading}
-                count={group.rows.length}
-              />
+            ) : (
+              <Pressable
+                onPress={() => setComposing(true)}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.newBtn, pressed && styles.pressed]}
+              >
+                <Text style={styles.newBtnPlus}>+</Text>
+                <Text style={styles.newBtnLabel}>Add New Question</Text>
+              </Pressable>
             )}
-            {group.rows.map((ask) => (
-              <AskRow
-                key={ask.id}
-                ask={ask}
-                expanded={expandedId === ask.id}
-                onToggleExpand={() => toggleExpand(ask.id)}
-                onChanged={reschedule}
-              />
-            ))}
           </View>
-        ))}
+        )}
 
-        <BuiltIns expandedId={expandedId} onToggleExpand={toggleExpand} />
+        {/* ── TAB 2: WHAT THE APP ASKS ── */}
+        {activeTab === 'builtin' && (
+          <View style={styles.tabContent}>
+            <Text style={styles.tabSubtext}>
+              The questions the app asks on its own, under the categories you file them under. The
+              wording and the hour are the app's; the category, the tags and the triggers that
+              raise it are yours — tap a question to set them.
+            </Text>
+            <BuiltIns expandedId={expandedId} onToggleExpand={toggleExpand} />
+          </View>
+        )}
 
-        <Text style={[type.label, styles.label, styles.listGap]}>Reminders</Text>
-        <CheckInCard />
-        <RemindersCard />
+        {/* ── TAB 3: REMINDERS ── */}
+        {activeTab === 'reminders' && (
+          <View style={styles.tabContent}>
+            <Text style={styles.tabSubtext}>
+              When the phone is allowed to nudge you, and the one switch that stops all of it.
+            </Text>
+            <CheckInCard />
+            <RemindersCard />
+          </View>
+        )}
       </ScrollView>
     </View>
   );
 }
 
 /**
- * A section that opens, with its own heading.
- *
- * The chevron turns rather than the label changing, because the label is what
- * the section *is* and swapping it for "Close" would leave nothing on screen
- * saying what is being closed.
- */
-function Disclosure({
-  label,
-  hint,
-  open,
-  onToggle,
-}: {
-  label: string;
-  hint?: string;
-  open: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onToggle}
-      accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      accessibilityLabel={`${label}. ${open ? 'Open' : 'Closed'}.`}
-      style={({ pressed }) => [styles.disclosure, pressed && styles.pressed]}
-    >
-      <View style={styles.disclosureText}>
-        <Text style={styles.disclosureLabel}>{label}</Text>
-        {hint ? <Text style={styles.disclosureHint}>{hint}</Text> : null}
-      </View>
-      <Text style={[styles.chevron, open && styles.chevronOpen]}>⌄</Text>
-    </Pressable>
-  );
-}
-
-/**
- * The questions the app asks on its own, laid out by the hour they belong to.
+ * The questions the app asks on its own, under the headings you filed them
+ * under.
  *
  * These were invisible everywhere except inside the check-in that was asking
  * them, which made this screen a list of the handful of questions the user had
  * written and silent about the dozen the app asks daily — so "Questions" named
- * a page that did not contain most of them. Read-only on purpose: they are
- * what the app is for rather than a preference, and the switch for not being
- * asked at all is the one at the foot of this page.
+ * a page that did not contain most of them. The wording and the timing stay
+ * read-only: they are what the app is for rather than a preference. What is
+ * the user's — the category, the tags, the triggers that raise it — is
+ * editable on every row.
  *
- * Each slot says the hour it opens, so the list reads in the order the day
- * happens rather than as a set of categories.
+ * Grouped by category, the same way your own questions are, rather than by the
+ * hour. The clock is the app's arrangement of them; the categories are yours,
+ * and the two lists are worth reading side by side — "everything about the
+ * body" should mean the same set of questions whoever wrote them. It also
+ * stops a question asked in two slots being drawn as two questions.
+ *
+ * The hour has not been thrown away: each row says when it is raised, which is
+ * where that fact belongs once it is no longer the heading.
+ *
+ * A journal with no categories yet reads as one plain list — no headings at
+ * all, exactly as `grouped` does above.
  */
 function BuiltIns({
   expandedId,
@@ -694,60 +750,68 @@ function BuiltIns({
   expandedId: string | null;
   onToggleExpand: (id: string) => void;
 }) {
-  const slots = React.useMemo(() => builtInBySlot(), []);
-  const [open, setOpen] = React.useState(true);
+  const state = useStore();
+  const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
+
+  const groups = React.useMemo(() => {
+    const bucket = new Map<string, (BuiltIn & { slots?: Slot[] })[]>();
+    for (const question of BUILT_INS) {
+      // A category deleted out from under a question leaves it unfiled, rather
+      // than under a heading nothing draws — the same rule the written ones
+      // follow.
+      const filed = state.builtIns[question.id]?.categoryId;
+      const key = filed && categories.some((c) => c.id === filed) ? filed : '';
+      const list = bucket.get(key);
+      if (list) list.push(question);
+      else bucket.set(key, [question]);
+    }
+
+    const out: {
+      key: string;
+      category: Tag | null;
+      heading: string | null;
+      rows: (BuiltIn & { slots?: Slot[] })[];
+    }[] = [];
+    for (const category of categories) {
+      const rows = bucket.get(category.id);
+      if (rows?.length) out.push({ key: category.id, category, heading: category.label, rows });
+    }
+    const loose = bucket.get('');
+    if (loose?.length) {
+      out.push({
+        key: '',
+        category: null,
+        // Only called "unfiled" when there is something above it to be unfiled
+        // in contrast to.
+        heading: out.length > 0 ? 'Unfiled' : null,
+        rows: loose,
+      });
+    }
+    return out;
+  }, [state.builtIns, categories]);
 
   return (
     <>
-      <View style={styles.listGap}>
-        <Disclosure
-          label="What the app asks"
-          hint="Built in, by the hour — answered in the check-in"
-          open={open}
-          onToggle={() => setOpen((was) => !was)}
-        />
-      </View>
-
-      {open && (
-        <>
-          {slots.map(({ slot, at, questions }) => (
-            <View key={slot} style={styles.slotBlock}>
-              <View style={styles.slotHead}>
-                <Text style={styles.slotTime}>{at}</Text>
-                <Text style={styles.slotName}>{SLOT_LABEL[slot]}</Text>
-              </View>
-              {questions.length === 0 ? (
-                <Text style={styles.slotEmpty}>Only the two below.</Text>
-              ) : (
-                questions.map((q) => (
-                  <BuiltInRow
-                    key={q.id}
-                    question={q}
-                    expanded={expandedId === q.id}
-                    onToggleExpand={() => onToggleExpand(q.id)}
-                  />
-                ))
-              )}
-            </View>
+      {groups.map((group) => (
+        <View key={group.key || 'loose'}>
+          {group.heading && (
+            <GroupHead
+              category={group.category}
+              heading={group.heading}
+              count={group.rows.length}
+            />
+          )}
+          {group.rows.map((q) => (
+            <BuiltInRow
+              key={q.id}
+              question={q}
+              when={askedAt(q)}
+              expanded={expandedId === q.id}
+              onToggleExpand={() => onToggleExpand(q.id)}
+            />
           ))}
-
-          {/* Listed once rather than folded into all five, which would read as
-              ten questions instead of two asked five times over. */}
-          <View style={styles.slotBlock}>
-            <View style={styles.slotHead}>
-              <Text style={styles.slotName}>Every check-in</Text>
-            </View>
-            {ALWAYS_ASKED.map((q) => (
-              <BuiltInRow
-                key={q.id}
-                question={q}
-                expanded={expandedId === q.id}
-                onToggleExpand={() => onToggleExpand(q.id)}
-              />
-            ))}
-          </View>
-        </>
-      )}
+        </View>
+      ))}
     </>
   );
 }
@@ -767,10 +831,19 @@ function BuiltIns({
  */
 function BuiltInRow({
   question,
+  when,
   expanded,
   onToggleExpand,
 }: {
   question: BuiltIn;
+  /**
+   * When the app raises it, in words — "Morning · Midday", "Every check-in".
+   *
+   * Passed in rather than worked out here because it is the caller that knows
+   * how the list is arranged: this used to be the heading the row sat under,
+   * and it moved onto the row when the headings became the categories.
+   */
+  when: string;
   expanded: boolean;
   onToggleExpand: () => void;
 }) {
@@ -803,6 +876,10 @@ function BuiltInRow({
               {question.hint}
             </Text>
           ) : null}
+          {/* The app's own timing, stated plainly. It is not editable — that
+              is what makes this a built-in — so it reads as a fact about the
+              question rather than as a control that has not been used. */}
+          <Text style={styles.builtInWhen}>{when}</Text>
           <Attached
             triggers={raisedBy}
             tags={worn}
@@ -849,8 +926,8 @@ function BuiltInRow({
           />
 
           <Text style={styles.builtInNote}>
-            The app still asks this at its own time. A category files the answer; a trigger asks it
-            again when that moment comes.
+            The app still asks this at {when.toLowerCase()}. A category and its tags decide where
+            the answer files; a trigger asks it again when that moment comes.
           </Text>
         </View>
       )}
@@ -1480,30 +1557,40 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16, paddingTop: 20 },
 
   label: { ...type.label, color: color.textMuted, marginTop: 28, marginBottom: 10 },
-  listGap: { marginTop: 44 },
-  emptyNote: { ...type.small, color: color.inkSoft, marginTop: 2 },
 
-  disclosure: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 16,
-    borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
-  },
-  disclosureText: { flex: 1, gap: 2 },
-  disclosureLabel: { ...type.body, fontFamily: 'InterSemiBold', color: color.ink },
-  disclosureHint: { ...type.small, fontSize: 12, color: color.inkSoft },
-  // Rotated rather than swapped for a second glyph, so the two states are
-  // visibly one control in two positions.
-  chevron: { ...type.body, color: color.primary, transform: [{ rotate: '0deg' }] },
+  // Worn by the accordion arrow on each question row: rotated rather than
+  // swapped for a second glyph, so the two states are one control in two
+  // positions.
   chevronOpen: { transform: [{ rotate: '180deg' }] },
 
-  slotBlock: { marginTop: 22 },
-  slotHead: { flexDirection: 'row', alignItems: 'baseline', gap: 10, marginBottom: 6 },
-  slotTime: { ...type.dataSm, color: color.primary },
-  slotName: { ...type.label, color: color.ink },
-  slotEmpty: { ...type.small, fontSize: 12, color: color.inkFaint },
+  // The body of a tab, and the line under the tabs saying what it holds. Both
+  // match the Triggers page exactly — two screens with the same shape that
+  // spaced themselves differently would read as two different shapes.
+  tabContent: { gap: 16, marginTop: 20 },
+  tabSubtext: { ...type.small, color: color.inkSoft, paddingHorizontal: 4, lineHeight: 18 },
+
+  emptyCard: { padding: 20 },
+  emptyText: { ...type.bodyMuted, fontSize: 14 },
+
+  newBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: color.card,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.xl,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+  },
+  newBtnPlus: { fontSize: 18, color: color.primary, fontFamily: font.bold, marginTop: -2 },
+  newBtnLabel: { ...type.button, fontSize: 14, color: color.ink, fontFamily: font.semibold },
+
+  // What the app raises the question at, on the row rather than as a heading
+  // over a block of rows — see `BuiltIns`.
+  builtInWhen: { ...type.small, fontSize: 11, color: color.primaryInk, marginTop: 3 },
+
   builtIn: {
     paddingVertical: 11,
     borderBottomWidth: hairline.borderWidth,
