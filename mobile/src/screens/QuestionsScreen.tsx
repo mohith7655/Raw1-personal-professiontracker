@@ -237,7 +237,8 @@ export function QuestionsScreen({
    */
   const [composing, setComposing] = React.useState(false);
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
-  const [selectedFilter, setSelectedFilter] = React.useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = React.useState<string>('all');
+  const [selectedTag, setSelectedTag] = React.useState<string>('all');
 
   const toggleExpand = React.useCallback((id: string) => {
     setExpandedId((current) => (current === id ? null : id));
@@ -307,12 +308,12 @@ export function QuestionsScreen({
     ? options.find((o) => o.kind === anchor.kind && o.ref === anchor.ref)
     : undefined;
 
-  const filterOptions = React.useMemo(() => {
+  const categoryOptions = React.useMemo(() => {
     const opts: { id: string; label: string; icon?: string }[] = [
-      { id: 'all', label: 'All', icon: '✨' },
+      { id: 'all', label: 'All Categories', icon: '✨' },
     ];
     for (const cat of categories) {
-      opts.push({ id: cat.id, label: cat.label, icon: '🏷️' });
+      opts.push({ id: cat.id, label: cat.label, icon: '📁' });
     }
     const types: { id: string; label: string; icon: string }[] = [
       { id: 'type:sleep', label: 'Sleep', icon: '🌙' },
@@ -328,6 +329,20 @@ export function QuestionsScreen({
     }
     return opts;
   }, [categories]);
+
+  const availableTagOptions = React.useMemo(() => {
+    const opts: { id: string; label: string }[] = [{ id: 'all', label: 'All Tags' }];
+    const childTags = offeredTags(
+      state.tags,
+      selectedCategory === 'all' || selectedCategory.startsWith('type:')
+        ? undefined
+        : selectedCategory,
+    );
+    for (const tag of childTags) {
+      opts.push({ id: tag.id, label: `🏷️ ${tag.label}` });
+    }
+    return opts;
+  }, [state.tags, selectedCategory]);
 
   // What the question would actually be asked at, so the choice is not made
   // blind. An anchor picked and then deleted elsewhere leaves the clock time.
@@ -348,15 +363,20 @@ export function QuestionsScreen({
    * one plain list, exactly as it did before any of this existed.
    */
   const filteredAsks = React.useMemo(() => {
-    if (selectedFilter === 'all') return asks;
-    if (selectedFilter.startsWith('type:')) {
-      const wantedType = selectedFilter.replace('type:', '');
-      return asks.filter((ask) => ask.type === wantedType);
+    let list = asks;
+    if (selectedCategory !== 'all') {
+      if (selectedCategory.startsWith('type:')) {
+        const wantedType = selectedCategory.replace('type:', '');
+        list = list.filter((ask) => ask.type === wantedType);
+      } else {
+        list = list.filter((ask) => ask.categoryId === selectedCategory);
+      }
     }
-    return asks.filter(
-      (ask) => ask.categoryId === selectedFilter || ask.tagIds?.includes(selectedFilter),
-    );
-  }, [asks, selectedFilter]);
+    if (selectedTag !== 'all') {
+      list = list.filter((ask) => ask.tagIds?.includes(selectedTag));
+    }
+    return list;
+  }, [asks, selectedCategory, selectedTag]);
 
   const grouped = React.useMemo(() => {
     const bucket = new Map<string, Ask[]>();
@@ -519,34 +539,76 @@ export function QuestionsScreen({
           onChange={setActiveTab}
         />
 
-        {/* Horizontal Category & Tag Filter Strip */}
+        {/* ── 2-Layer Filtering (Top: Categories, Bottom: Tags) ── */}
         {activeTab !== 'reminders' && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterStrip}
-            keyboardShouldPersistTaps="handled"
-          >
-            {filterOptions.map((opt) => {
-              const active = selectedFilter === opt.id;
-              return (
-                <Pressable
-                  key={opt.id}
-                  onPress={() => setSelectedFilter(opt.id)}
-                  style={({ pressed }) => [
-                    styles.filterChip,
-                    active && styles.filterChipActive,
-                    pressed && styles.pressed,
-                  ]}
+          <View style={styles.filterContainer}>
+            {/* Layer 1: Categories Bar */}
+            <View style={styles.filterRowSection}>
+              <Text style={styles.filterRowLabel}>CATEGORIES</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterStrip}
+                keyboardShouldPersistTaps="handled"
+              >
+                {categoryOptions.map((opt) => {
+                  const active = selectedCategory === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => {
+                        setSelectedCategory(opt.id);
+                        setSelectedTag('all');
+                      }}
+                      style={({ pressed }) => [
+                        styles.filterChip,
+                        active && styles.filterChipActive,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      {opt.icon ? <Text style={styles.filterChipIcon}>{opt.icon}</Text> : null}
+                      <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            {/* Layer 2: Tags Bar (Below Categories) */}
+            {availableTagOptions.length > 1 && (
+              <View style={styles.filterRowSection}>
+                <Text style={styles.filterRowLabel}>TAGS</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.filterStrip}
+                  keyboardShouldPersistTaps="handled"
                 >
-                  {opt.icon ? <Text style={styles.filterChipIcon}>{opt.icon}</Text> : null}
-                  <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+                  {availableTagOptions.map((opt) => {
+                    const active = selectedTag === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => setSelectedTag(opt.id)}
+                        style={({ pressed }) => [
+                          styles.filterChip,
+                          styles.tagChip,
+                          active && styles.tagChipActive,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text style={[styles.filterChipText, active && styles.tagChipTextActive]}>
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
+          </View>
         )}
 
         {/* ── TAB 1: YOUR OWN QUESTIONS ── */}
@@ -761,7 +823,8 @@ export function QuestionsScreen({
             <BuiltIns
               expandedId={expandedId}
               onToggleExpand={toggleExpand}
-              selectedFilter={selectedFilter}
+              selectedCategory={selectedCategory}
+              selectedTag={selectedTag}
             />
           </View>
         )}
@@ -808,31 +871,42 @@ export function QuestionsScreen({
 function BuiltIns({
   expandedId,
   onToggleExpand,
-  selectedFilter,
+  selectedCategory,
+  selectedTag,
 }: {
   expandedId: string | null;
   onToggleExpand: (id: string) => void;
-  selectedFilter: string;
+  selectedCategory: string;
+  selectedTag: string;
 }) {
   const state = useStore();
   const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
 
   const filteredBuiltIns = React.useMemo(() => {
-    if (selectedFilter === 'all') return BUILT_INS;
-    if (selectedFilter.startsWith('type:')) {
-      const wantedType = selectedFilter.replace('type:', '');
-      return BUILT_INS.filter((q) => q.type === wantedType);
+    let list = BUILT_INS;
+    if (selectedCategory !== 'all') {
+      if (selectedCategory.startsWith('type:')) {
+        const wantedType = selectedCategory.replace('type:', '');
+        list = list.filter((q) => q.type === wantedType);
+      } else {
+        const categoryTag = categories.find((c) => c.id === selectedCategory);
+        list = list.filter((q) => {
+          const settings = state.builtIns[q.id];
+          return (
+            settings?.categoryId === selectedCategory ||
+            (categoryTag && q.type.toLowerCase() === categoryTag.label.toLowerCase())
+          );
+        });
+      }
     }
-    const categoryTag = categories.find((c) => c.id === selectedFilter);
-    return BUILT_INS.filter((q) => {
-      const settings = state.builtIns[q.id];
-      return (
-        settings?.categoryId === selectedFilter ||
-        settings?.tagIds?.includes(selectedFilter) ||
-        (categoryTag && q.type.toLowerCase() === categoryTag.label.toLowerCase())
-      );
-    });
-  }, [state.builtIns, categories, selectedFilter]);
+    if (selectedTag !== 'all') {
+      list = list.filter((q) => {
+        const settings = state.builtIns[q.id];
+        return settings?.tagIds?.includes(selectedTag);
+      });
+    }
+    return list;
+  }, [state.builtIns, categories, selectedCategory, selectedTag]);
 
   const groups = React.useMemo(() => {
     const bucket = new Map<string, (BuiltIn & { slots?: Slot[] })[]>();
@@ -1850,10 +1924,24 @@ const styles = StyleSheet.create({
   detachText: { ...type.label, color: color.primary },
 
   // Horizontal Category & Tag Filter Strip
+  filterContainer: {
+    gap: 6,
+    marginVertical: 4,
+  },
+  filterRowSection: {
+    gap: 3,
+  },
+  filterRowLabel: {
+    ...type.eyebrow,
+    fontSize: 9,
+    color: color.inkFaint,
+    letterSpacing: 0.8,
+    paddingHorizontal: 4,
+  },
   filterStrip: {
     gap: 8,
     paddingHorizontal: 2,
-    paddingVertical: 8,
+    paddingVertical: 4,
   },
   filterChip: {
     flexDirection: 'row',
@@ -1869,6 +1957,20 @@ const styles = StyleSheet.create({
   filterChipActive: {
     borderColor: color.primary,
     backgroundColor: color.primaryFixed,
+  },
+  tagChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    backgroundColor: color.surface,
+    borderColor: color.line,
+  },
+  tagChipActive: {
+    borderColor: color.primary,
+    backgroundColor: color.primaryFixed,
+  },
+  tagChipTextActive: {
+    fontFamily: font.semibold,
+    color: color.primaryInk,
   },
   filterChipIcon: {
     fontSize: 12,
