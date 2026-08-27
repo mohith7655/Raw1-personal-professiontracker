@@ -139,16 +139,20 @@ export function WeekStrip({
               </Text>
               <View style={styles.stack}>
                 {/* Top segment first: the column fills upward. */}
-                {Array.from({ length: day.total }, (_, i) => day.total - 1 - i).map((level) => (
-                  <View
-                    key={level}
-                    style={[
-                      styles.segment,
-                      level < day.done && styles.segmentOn,
-                      level < day.done && day.isToday && styles.segmentToday,
-                    ]}
-                  />
-                ))}
+                {Array.from({ length: day.total }, (_, i) => day.total - 1 - i).map((level) => {
+                  const isAnswered = level < day.done;
+                  const isOwed = level >= day.done && level < day.done + owed;
+                  return (
+                    <View
+                      key={level}
+                      style={[
+                        styles.segment,
+                        isAnswered && styles.segmentAnswered,
+                        isOwed && (day.isToday ? styles.segmentTodayDue : styles.segmentPastDue),
+                      ]}
+                    />
+                  );
+                })}
               </View>
               <Text style={[styles.initial, day.isToday && styles.initialToday]}>
                 {day.initial}
@@ -170,7 +174,17 @@ export function WeekStrip({
                 <Text style={styles.counts}>
                   <Text style={answered > 0 ? styles.countDone : styles.countNone}>{answered}</Text>
                   <Text style={styles.countNone}>·</Text>
-                  <Text style={owed > 0 ? styles.countOwed : styles.countNone}>{owed}</Text>
+                  <Text
+                    style={
+                      owed > 0
+                        ? day.isToday
+                          ? styles.countTodayOwed
+                          : styles.countPastOwed
+                        : styles.countNone
+                    }
+                  >
+                    {owed}
+                  </Text>
                 </Text>
               )}
             </Pressable>
@@ -224,10 +238,9 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: color.line,
   },
-  segmentOn: { backgroundColor: color.secondaryFixed },
-  // Today is the one column still in progress, so it takes the live accent
-  // rather than the settled green the finished days wear.
-  segmentToday: { backgroundColor: color.primaryFixed },
+  segmentAnswered: { backgroundColor: '#22c55e' },
+  segmentTodayDue: { backgroundColor: '#eab308' },
+  segmentPastDue: { backgroundColor: '#ef4444' },
   score: {
     ...type.small,
     fontSize: 10,
@@ -239,7 +252,9 @@ const styles = StyleSheet.create({
   initial: { ...type.small, fontSize: 10.5, color: color.inkFaint },
   counts: { ...type.small, fontSize: 9, letterSpacing: 0.2 },
   countOwed: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
-  countDone: { color: color.good, fontFamily: 'InterSemiBold' },
+  countTodayOwed: { color: '#eab308', fontFamily: 'InterSemiBold' },
+  countPastOwed: { color: '#ef4444', fontFamily: 'InterSemiBold' },
+  countDone: { color: '#22c55e', fontFamily: 'InterSemiBold' },
   countNone: { color: color.inkFaint },
   initialToday: { color: color.primary, fontFamily: 'InterSemiBold' },
 });
