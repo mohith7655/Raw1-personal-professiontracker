@@ -1,5 +1,6 @@
 import type { Place, State, Trigger } from '../types';
 import { askTimes } from './asks';
+import { builtInById } from './builtIns';
 import { fromMinutes, minutesOfDay } from './date';
 
 /**
@@ -42,8 +43,35 @@ export function spanLabel(minutes: number): string {
   return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
+/**
+ * Whether a trigger is actually going to fire.
+ *
+ * Two switches, asking different questions. The trigger's own is whether this
+ * is a nudge you still want at all; its routine's is whether this part of your
+ * life is running today. A trigger in a switched-off routine stays on in its
+ * own right and stays quiet — which is what makes turning "Workday" off on a
+ * Friday evening a thing you can undo on Monday without remembering which six
+ * switches you flipped.
+ *
+ * A trigger in no routine answers only to itself, so the common case is
+ * unchanged.
+ */
+export function triggerLive(state: State, trigger: Trigger): boolean {
+  if (!trigger.enabled) return false;
+  if (!trigger.routineId) return true;
+  const routine = state.routines.find((r) => r.id === trigger.routineId);
+  // A routine deleted out from under a trigger leaves it ungrouped rather than
+  // silenced — the same degradation an anchor pointing at a deleted break gets.
+  return !routine || routine.enabled;
+}
+
 export function describe(state: State, trigger: Trigger): TriggerLine {
-  const live = trigger.askIds.filter((id) => state.asks.some((a) => a.id === id));
+  // A trigger may carry either kind: one of the user's own questions, or one
+  // of the app's. Counting only the first left a trigger built entirely out of
+  // built-ins reading "Its questions are gone".
+  const live = trigger.askIds.filter(
+    (id) => state.asks.some((a) => a.id === id) || !!builtInById(id),
+  );
   const count = live.length;
 
   if (trigger.when.kind === 'time') {

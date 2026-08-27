@@ -2,11 +2,12 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { askTimes } from './lib/asks';
 import { agoLabel, minutesOfDay } from './lib/date';
+import { builtInById } from './lib/builtIns';
 import { SLOT_GREETING } from './lib/prompts';
-import { describe } from './lib/triggers';
+import { describe, triggerLive } from './lib/triggers';
 import { stopGeofences, syncGeofences } from './places';
 import { actions } from './store';
-import type { BreakSchedule, Person, Reminders, State } from './types';
+import { BLOCK_VERB, type BreakSlot, type Person, type Reminders, type State } from './types';
 
 /**
  * Local notifications — the app's only voice outside itself.
@@ -194,7 +195,11 @@ export async function syncAsks(state: State): Promise<void> {
      * same rule, so the two agree on what a trigger owns.
      */
     const spoken = new Set(
-      state.triggers.filter((t) => t.enabled).flatMap((t) => t.askIds),
+      // `triggerLive`, not `enabled`: a trigger held quiet by a switched-off
+      // routine is not speaking for its questions, so those questions have to
+      // go back to carrying their own daily nudge. Read the other way, turning
+      // a routine off would silence its questions entirely.
+      state.triggers.filter((t) => triggerLive(state, t)).flatMap((t) => t.askIds),
     );
 
     const live = state.asks.filter(
@@ -244,7 +249,8 @@ export async function syncTriggers(state: State): Promise<void> {
 
     const live = state.triggers.filter(
       (trigger) =>
-        trigger.enabled &&
+        // Its own switch and its routine's — see `triggerLive`.
+        triggerLive(state, trigger) &&
         trigger.when.kind === 'time' &&
         // Either it asks something, or it was built to ask nothing — a nudge at
         // a time, which is a whole reason to want a trigger. What is skipped is
@@ -259,9 +265,12 @@ export async function syncTriggers(state: State): Promise<void> {
     for (const trigger of live) {
       const line = describe(state, trigger);
       if (!line.at) continue;
+      // Either kind — a trigger carrying one of the app's own questions should
+      // say which one, the same as it does for the user's.
       const only =
         line.count === 1
-          ? state.asks.find((ask) => trigger.askIds.includes(ask.id))
+          ? state.asks.find((ask) => trigger.askIds.includes(ask.id)) ??
+            trigger.askIds.map(builtInById).find((q) => !!q)
           : undefined;
       for (const repeat of repeatsFor(line.at, trigger.days)) {
         await schedule(
@@ -295,30 +304,64 @@ export async function syncTriggers(state: State): Promise<void> {
  * to land on the following weekday to be correct, and a "back to work" at
  * 00:30 on a day the schedule does not cover is not a reminder anyone wants.
  */
-export async function syncBreaks(breaks: BreakSchedule): Promise<void> {
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+
+/**
+ * Which days a block actually runs on, or null when it runs on none.
+ *
+ * A block takes its routine's switch and its routine's days — that is what
+ * putting it in one means. A block with no routine falls back to the old
+ * schedule-wide switch, which no screen shows any more and which only an
+ * un-adopted journal still has; see `BreakSlot.routineId` and `adoptBlocks`.
+ * A routine deleted out from under a block silences it rather than promoting
+ * it to every day: its days went with the routine, and firing on all seven
+ * would be the app inventing a schedule nobody asked for.
+ */
+function blockDays(state: State, slot: BreakSlot): number[] | null {
+  if (!slot.routineId) {
+    if (!state.breaks.enabled || state.breaks.days.length === 0) return null;
+    return state.breaks.days;
+  }
+  const routine = state.routines.find((r) => r.id === slot.routineId);
+  if (!routine || !routine.enabled) return null;
+  const days = routine.days;
+  return !days || days.length === 0 ? EVERY_DAY : days;
+}
+
+export async function syncBreaks(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   try {
     await cancelKind('break');
-    if (!breaks.enabled || breaks.days.length === 0 || breaks.slots.length === 0) return;
+    if (state.breaks.slots.length === 0) return;
+
+    const due = state.breaks.slots
+      .map((slot) => ({ slot, days: blockDays(state, slot) }))
+      .filter((row): row is { slot: BreakSlot; days: number[] } => row.days !== null);
+    if (due.length === 0) return;
     if (!(await ensurePermission())) return;
 
-    for (const day of breaks.days) {
-      for (const slot of breaks.slots) {
-        const start = minutesOfDay(slot.time);
-        const end = start + slot.minutes;
+    for (const { slot, days } of due) {
+      const start = minutesOfDay(slot.time);
+      const end = start + slot.minutes;
 
+      // A block that is not a break should not be told to stop. The words
+      // come from the kind; absent is `break`, which is what every block
+      // saved before kinds existed actually was.
+      const verb = BLOCK_VERB[slot.kind ?? 'break'];
+
+      for (const day of days) {
         await schedule(
           { kind: 'break', slotId: slot.id, phase: 'start' },
           slot.label,
-          `Time to stop for ${slot.minutes} minutes.`,
+          `${verb.start} — ${slot.minutes} minutes.`,
           weeklyTrigger(day, start),
         );
 
         if (end < 24 * 60) {
           await schedule(
             { kind: 'break', slotId: slot.id, phase: 'resume' },
-            'Back to it',
-            `${slot.label} is over — pick the work back up.`,
+            verb.end,
+            `${slot.label} is over.`,
             weeklyTrigger(day, end),
           );
         }
@@ -388,7 +431,7 @@ export async function resyncAll(state: State): Promise<void> {
   await syncDailyReminders(state.reminders);
   await syncAsks(state);
   await syncTriggers(state);
-  await syncBreaks(state.breaks);
+  await syncBreaks(state);
   if (!state.reminders.enabled) {
     await cancelKind('follow-up');
     return;
@@ -477,5 +520,20 @@ async function cancelKind(kind: Payload['kind']): Promise<void> {
 /** What a tapped notification should open. */
 export function payloadOf(response: Notifications.NotificationResponse): Payload | null {
   const data = response.notification.request.content.data as Payload | undefined;
+  return data?.kind ? data : null;
+}
+
+/**
+ * The same, read off a notification as it arrives rather than as it is tapped.
+ *
+ * A trigger that goes off while the app is open should raise its questions
+ * there and then. Only the response listener existed, so the one case where
+ * the user is demonstrably holding the phone — looking at this app — was the
+ * case where the trigger did nothing but put a banner on top of it.
+ */
+export function payloadOfNotification(
+  notification: Notifications.Notification,
+): Payload | null {
+  const data = notification.request.content.data as Payload | undefined;
   return data?.kind ? data : null;
 }

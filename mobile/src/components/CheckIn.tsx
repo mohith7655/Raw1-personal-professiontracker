@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dayAt, dayKey, rowDate, todayLabel } from '../lib/date';
 import { Prompt, promptsFor, SLOT_GREETING, slotOf } from '../lib/prompts';
 import { armFollowUp, cancelFollowUp } from '../notify';
-import { actions, feelFor, useStore } from '../store';
+import { actions, feelFor, getState, useStore } from '../store';
 import { color, hairline, radius, TRANSITION_MS, type } from '../theme';
 import {
   ENERGY_FACES,
@@ -185,7 +185,11 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
         }
       } else {
         const trimmed = draft.text.trim();
-        if (trimmed) fileEntry(prompt, trimmed, on, draft.tagIds);
+        // Whatever the Questions screen attached to this question, plus
+        // anything picked here. A built-in has no record of its own to carry a
+        // category, so its filing is applied to each answer instead — which is
+        // the only place a label on one of the app's questions can land.
+        if (trimmed) fileEntry(prompt, trimmed, on, withAttached(prompt, draft.tagIds));
       }
 
       if (draft.tags.length) actions.addEmotions(draft.tags, on);
@@ -592,6 +596,25 @@ function Answer({
 
 /** Routes a free-text answer to the horizon the question came from. */
 /** `on` is the day being filled in, or undefined for today. */
+/**
+ * The labels an answer files with: the ones attached to the question, then the
+ * ones chosen while answering it.
+ *
+ * Deduplicated, because the two lists overlap the moment someone ticks a tag
+ * that was already going to be applied — and a record wearing the same label
+ * twice is a record that reads wrong everywhere it is counted.
+ */
+function withAttached(prompt: Prompt, chosen: string[]): string[] {
+  const attached = getState().builtIns[prompt.id];
+  const all = [
+    ...(prompt.tagIds ?? []),
+    ...(attached?.categoryId ? [attached.categoryId] : []),
+    ...(attached?.tagIds ?? []),
+    ...chosen,
+  ];
+  return [...new Set(all)];
+}
+
 function fileEntry(prompt: Prompt, text: string, on?: string, tagIds?: string[]) {
   switch (prompt.type) {
     case 'meal':
@@ -608,8 +631,7 @@ function fileEntry(prompt: Prompt, text: string, on?: string, tagIds?: string[])
     case 'task':
       return actions.addTask(text, on, tagIds);
     case 'meeting':
-      // Meetings have no tag field yet; the title is filed as it was.
-      return actions.addMeeting(text);
+      return actions.addMeeting(text, on, tagIds);
     default:
       return actions.addIdea(text, on, tagIds);
   }

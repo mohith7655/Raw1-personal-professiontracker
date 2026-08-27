@@ -5,17 +5,19 @@ import { color, hairline, radius, type } from '../theme';
 import { TimePicker } from './TimePicker';
 
 /**
- * A clock time, chosen on the wheel rather than picked out of a list.
+ * A clock time, chosen on the platform's spinner rather than picked out of a
+ * list.
  *
- * The app had two ways of asking for a time and only one of them was any good.
- * Reminders opened `TimePicker` — two columns, hours and five-minute minutes,
- * any moment of the day. Everything else offered a `Select` of whole hours,
- * which could not say 18:30 at all: a trigger is a moment the user names, and
- * rounding their moment to the hour is the app deciding it knows better.
+ * The app had two ways of asking for a time and neither was any good. Most rows
+ * offered a `Select` of whole hours, which could not say 18:30 at all: a
+ * trigger is a moment the user names, and rounding their moment to the hour is
+ * the app deciding it knows better. The obvious repair was a longer list, and
+ * it was wrong — every five minutes across a day is 288 rows, which is not a
+ * list anyone reads, it is a wheel badly drawn.
  *
- * The obvious repair was a longer list, and it was wrong. Every five minutes
- * across a day is 288 rows, which is not a list anyone reads — it is a wheel
- * badly drawn. This puts the wheel behind the rows that used to hold the list.
+ * So: an actual wheel, and the phone's own. `TimePicker` opens whatever the
+ * platform uses for this, which is a control the user has already learnt
+ * somewhere else.
  *
  * Two shapes, one control. `compact` is the bare time as a button, for a row
  * that already says what the time is for; the default is a labelled row, for a

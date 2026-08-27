@@ -17,7 +17,7 @@ import {
 import { classify } from '../ai';
 import { normaliseEmotion } from '../lib/emotion';
 import { armFollowUp } from '../notify';
-import { actions } from '../store';
+import { actions, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import {
   Domain,
@@ -28,6 +28,7 @@ import {
 } from '../types';
 import { joinDraft } from '../voice';
 import { MicButton } from './MicButton';
+import { TagRow } from './TagRow';
 import { toast } from './Toast';
 
 const SHEET_RATIO = 0.6;
@@ -55,6 +56,7 @@ type Props = {
  * already decided. Everything is fully usable with the network off.
  */
 export function UniversalCapture({ intent, onClose }: Props) {
+  const state = useStore();
   const { height } = useWindowDimensions();
   const sheetHeight = Math.round(height * SHEET_RATIO);
 
@@ -66,6 +68,7 @@ export function UniversalCapture({ intent, onClose }: Props) {
   const [conflict, setConflict] = React.useState<EntryType | null>(null);
   const [sleepTotal, setSleepTotal] = React.useState('');
   const [sleepDeep, setSleepDeep] = React.useState('');
+  const [tagIds, setTagIds] = React.useState<string[]>([]);
 
   const inputRef = React.useRef<TextInput>(null);
   const translateY = React.useRef(new Animated.Value(sheetHeight)).current;
@@ -83,6 +86,7 @@ export function UniversalCapture({ intent, onClose }: Props) {
       setText(intent.draft ?? '');
       setAiType(null);
       setConflict(null);
+      setTagIds([]);
       Animated.parallel([
         Animated.timing(translateY, {
           toValue: 0,
@@ -111,6 +115,7 @@ export function UniversalCapture({ intent, onClose }: Props) {
       setEntryType(null);
       setAiType(null);
       setConflict(null);
+      setTagIds([]);
       setPickedByUser(false);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -199,25 +204,25 @@ export function UniversalCapture({ intent, onClose }: Props) {
         toast('Emotion logged');
         break;
       case 'meal':
-        actions.addMeal(trimmed);
+        actions.addMeal(trimmed, undefined, undefined, tagIds);
         toast('Meal logged');
         break;
       case 'person': {
-        const person = actions.addPerson(trimmed);
+        const person = actions.addPerson(trimmed, undefined, undefined, tagIds);
         void armFollowUp(person);
         toast(person.followUpAt ? `${person.name} saved · follow-up set` : `${person.name} saved`);
         break;
       }
       case 'idea':
-        actions.addIdea(trimmed);
+        actions.addIdea(trimmed, undefined, tagIds);
         toast('Idea saved to Professional');
         break;
       case 'task':
-        actions.addTask(trimmed);
+        actions.addTask(trimmed, undefined, tagIds);
         toast('Task added');
         break;
       case 'meeting':
-        actions.addMeeting(trimmed);
+        actions.addMeeting(trimmed, undefined, tagIds);
         toast('Meeting added');
         break;
     }
@@ -329,6 +334,22 @@ export function UniversalCapture({ intent, onClose }: Props) {
               );
             })}
           </View>
+
+          {state.tags.length > 0 && entryType && entryType !== 'sleep' && entryType !== 'emotion' && (
+            <View style={styles.captureTags}>
+              <TagRow
+                tags={state.tags}
+                chosen={tagIds}
+                onToggle={(tagId) =>
+                  setTagIds((current) =>
+                    current.includes(tagId)
+                      ? current.filter((id) => id !== tagId)
+                      : [...current, tagId],
+                  )
+                }
+              />
+            </View>
+          )}
 
           {/* Smart tag: only rendered when the model disagrees with a manual pick */}
           {conflict && (
@@ -484,6 +505,8 @@ const styles = StyleSheet.create({
   chipText: { ...type.label, color: color.textMuted },
   chipTextOn: { color: color.textLight },
   aiDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: color.textLight },
+
+  captureTags: { marginTop: 18 },
 
   smartRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
   smartLabel: { ...type.label, color: color.textMuted },

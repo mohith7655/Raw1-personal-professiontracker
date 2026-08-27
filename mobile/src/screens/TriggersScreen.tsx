@@ -1,82 +1,50 @@
 import React from 'react';
-import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Card } from '../components/primitives';
 import { DayPicker } from '../components/DayPicker';
+import { LocationAccess } from '../components/LocationAccess';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
+import { TagRow } from '../components/TagRow';
 import { TimeField } from '../components/TimeField';
 import { toast } from '../components/Toast';
 import { OFFSETS, anchorOptions, offsetLabel } from '../lib/asks';
 import { fromMinutes, minutesOfDay } from '../lib/date';
 import { describe, spanLabel } from '../lib/triggers';
-import { REMINDERS_SUPPORTED, syncAsks, syncTriggers } from '../notify';
-import {
-  PLACES_SUPPORTED,
-  findAddress,
-  hereNow,
-  openPlaceSettings,
-  placeAccess,
-  requestPlaceAccess,
-  type PlaceAccess,
-} from '../places';
+import { REMINDERS_SUPPORTED, syncAsks, syncBreaks, syncTriggers } from '../notify';
+import { PLACES_SUPPORTED, findAddress, hereNow } from '../places';
 import { actions, getState, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import {
+  BLOCK_KINDS,
+  BLOCK_LABEL,
+  BLOCK_VERB,
   DEFAULT_PLACE_RADIUS,
+  PLACE_FALLBACK,
+  PLACE_KINDS,
+  PLACE_LABEL,
   daysLabel,
   TYPE_LABEL,
   type AskAnchor,
+  type BlockKind,
+  type BreakSlot,
   type Place,
+  type PlaceKind,
+  type Routine,
   type Trigger,
   type TriggerWhen,
 } from '../types';
 
-/**
- * Triggers — a set of your questions, and the thing that raises them.
- *
- * The check-in asks at five fixed times, which is the right shape for a
- * journal and the wrong one for anything tied to a life. This is the other
- * half: ten minutes after work ends, twenty minutes after you get to the gym.
- * Same questions, raised by a moment you named rather than one the app picked.
- *
- * Two kinds, and they are genuinely different mechanisms rather than a setting.
- * A **time** trigger is a daily notification, and can hang off something else
- * that moves — lunch, a break, another question — the same way a single
- * question can. A **place** trigger is a geofence: the OS holds it and wakes
- * the app when the line is crossed, which is the only way it can work with the
- * app closed, and the price is that "when you arrive" means "shortly after".
- *
- * Questions are referenced, never copied. The same question can be raised by a
- * trigger, by the check-in and by its own clock, and editing it in Questions
- * changes it everywhere.
- */
-
-/** How long after arriving. Zero is the moment the fence reports the crossing. */
-const WAITS = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120];
-
-/** Metres. Below ~100 a fence misses as often as it fires — see `Place`. */
-/**
- * What a radius is allowed to be, in metres.
- *
- * Not a list of choices — those were five round numbers standing in for a
- * measurement the user is better placed to judge than the app is, and a flat
- * that needs 60m and a campus that needs 800m were both being asked to pick
- * 150. The bounds are the platform's, not a preference: below `MIN_RADIUS` a
- * geofence misses more often than it fires, and Android stops honouring one
- * long before `MAX_RADIUS`.
- */
 export const MIN_RADIUS = 50;
 export const MAX_RADIUS = 5000;
 
-/** Whatever was typed, brought inside what a geofence can actually do. */
 export function clampRadius(metres: number): number {
   if (!Number.isFinite(metres) || metres <= 0) return DEFAULT_PLACE_RADIUS;
   return Math.round(Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, metres)));
 }
 
-/** The reading under the field, so a number means something before it is saved. */
 function radiusNote(metres: number): string {
   if (!Number.isFinite(metres) || metres <= 0) return 'Metres from the centre';
   if (metres < 100) return `${metres}m — tight; the phone may miss a crossing`;
@@ -84,7 +52,6 @@ function radiusNote(metres: number): string {
   if (metres <= 500) return `${metres}m — this block`;
   return `${metres}m — this area`;
 }
-
 
 const anchorKey = (kind: AskAnchor['kind'], ref: string) => `${kind}:${ref}`;
 const NO_ANCHOR = 'none';
@@ -95,35 +62,31 @@ export function TriggersScreen({
   onOpenQuestions,
 }: {
   onBack: () => void;
-  /** Questions live on their own screen; this is the way to it. */
   onOpenQuestions?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
+  const [activeTab, setActiveTab] = React.useState<'triggers' | 'routines' | 'places'>('triggers');
+
+  // Trigger Creation Form State
   const [label, setLabel] = React.useState('');
   const [kind, setKind] = React.useState<'time' | 'place'>('time');
-
-  // time
   const [time, setTime] = React.useState('18:00');
   const [anchor, setAnchor] = React.useState<AskAnchor | null>(null);
-
-  // place
   const [placeId, setPlaceId] = React.useState<string>(NEW_PLACE);
   const [on, setOn] = React.useState<'arrive' | 'leave'>('arrive');
   const [wait, setWait] = React.useState(20);
-
-  // questions
   const [picked, setPicked] = React.useState<string[]>([]);
-  /** How the saved trigger will be recognised in the list. */
+  const [tagIds, setTagIds] = React.useState<string[]>([]);
   const [days, setDays] = React.useState<number[] | undefined>(undefined);
+  const [showCreateTrigger, setShowCreateTrigger] = React.useState(false);
 
   const options = React.useMemo(() => anchorOptions(state), [state]);
   const anchored = anchor
     ? options.find((o) => o.kind === anchor.kind && o.ref === anchor.ref)
     : undefined;
 
-  // What the trigger would actually fire at, so the choice is not made blind.
   const firesAt = anchored
     ? fromMinutes(Math.max(0, Math.min(1439, minutesOfDay(anchored.time) + (anchor?.offset ?? 0))))
     : time;
@@ -132,9 +95,8 @@ export function TriggersScreen({
 
   const resync = React.useCallback(() => {
     void syncTriggers(getState());
-    // A question a trigger owns stops carrying its own daily nudge, so the
-    // questions' schedule has to be rewritten whenever a trigger changes.
     void syncAsks(getState());
+    void syncBreaks(getState());
   }, []);
 
   const toggleQuestion = (id: string) =>
@@ -142,16 +104,6 @@ export function TriggersScreen({
       current.includes(id) ? current.filter((q) => q !== id) : [...current, id],
     );
 
-  /** Writes the typed question into the journal and ticks it for this trigger. */
-
-  /**
-   * A trigger needs a moment, not a question.
-   *
-   * Questions used to be required, which made the commonest thing you might
-   * want — a nudge at six, a nudge when you get to the gym — impossible to
-   * build. A trigger with none is a notification that says its own name; the
-   * questions are what it carries when it has some.
-   */
   const ready = kind === 'time' || (!!place && placeId !== NEW_PLACE);
 
   const add = () => {
@@ -162,47 +114,30 @@ export function TriggersScreen({
         : { kind: 'place', placeId, on, after: wait };
 
     const named = label.trim() || defaultLabel(kind, when, place, firesAt);
-    actions.addTrigger(named, when, picked, { days });
+    actions.addTrigger(named, when, picked, { days, tagIds });
 
     setLabel('');
     setPicked([]);
+    setTagIds([]);
     setAnchor(null);
     setDays(undefined);
+    setShowCreateTrigger(false);
     resync();
 
     toast(
       kind === 'time'
         ? REMINDERS_SUPPORTED
           ? `Asking at ${firesAt}, daily.`
-          : 'Saved. Notifications need the phone app; the check-in will still ask.'
+          : 'Saved.'
         : PLACES_SUPPORTED
-          ? `Watching ${place?.name}. ${wait > 0 ? `Asking ${spanLabel(wait)} after you ${on}.` : 'Asking when you get there.'}`
-          : 'Saved. Watching a place needs the phone app.',
+          ? `Watching ${place?.name}.`
+          : 'Saved.',
     );
   };
 
-  /**
-   * The two halves said back as sentences.
-   *
-   * A summary under each heading, so the form reads as the thing it is
-   * building rather than as a set of fields — and so an unfinished half says
-   * what it is still missing instead of going quiet.
-   */
-  const ifLine =
-    kind === 'time'
-      ? `${daysLabel(days)} at ${firesAt}`
-      : placeId && placeId !== NEW_PLACE
-        ? `${wait > 0 ? `${spanLabel(wait)} after ` : 'On '}${on === 'arrive' ? 'arriving at' : 'leaving'} ${state.places.find((p) => p.id === placeId)?.name ?? 'a place'}`
-        : 'Pick a place';
-
-  const thenLine =
-    picked.length === 0
-      ? 'Just nudge me — pick questions below to ask something'
-      : `Ask ${picked.length} ${picked.length === 1 ? 'question' : 'questions'}`;
-
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Triggers" onBack={onBack} compact />
+      <ScreenHeader title="Triggers & Routines" onBack={onBack} compact />
 
       <ScrollView
         style={styles.scroll}
@@ -210,242 +145,223 @@ export function TriggersScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.note}>
-          A trigger is a sentence: <Text style={styles.strong}>if</Text> something happens,{' '}
-          <Text style={styles.strong}>then</Text> ask these. The something is a time you pick or a
-          place you reach; the questions are ones you have written, and answering one here is the same
-          as answering it anywhere else.
-        </Text>
-
-        {state.triggers.length > 0 && (
-          <>
-            <Text style={[type.label, styles.label]}>
-              {state.triggers.length} set up
+        {/* Top 3-Tab Segmented Selector */}
+        <View style={styles.tabContainer}>
+          <Pressable
+            onPress={() => setActiveTab('triggers')}
+            style={[styles.tabBtn, activeTab === 'triggers' && styles.tabBtnActive]}
+          >
+            <Text style={[styles.tabText, activeTab === 'triggers' && styles.tabTextActive]}>
+              Triggers ({state.triggers.length})
             </Text>
-            {state.triggers.map((trigger) => (
-              <TriggerRow
-                key={trigger.id}
-                trigger={trigger}
-                onChanged={resync}
-                onOpenQuestions={onOpenQuestions}
-              />
-            ))}
-          </>
-        )}
+          </Pressable>
+          <Pressable
+            onPress={() => setActiveTab('routines')}
+            style={[styles.tabBtn, activeTab === 'routines' && styles.tabBtnActive]}
+          >
+            <Text style={[styles.tabText, activeTab === 'routines' && styles.tabTextActive]}>
+              Routines ({state.routines.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setActiveTab('places')}
+            style={[styles.tabBtn, activeTab === 'places' && styles.tabBtnActive]}
+          >
+            <Text style={[styles.tabText, activeTab === 'places' && styles.tabTextActive]}>
+              Places ({state.places.length})
+            </Text>
+          </Pressable>
+        </View>
 
-        <Text style={[type.label, styles.label, styles.gap]}>New trigger</Text>
+        {/* ── TAB 1: TRIGGERS ── */}
+        {activeTab === 'triggers' && (
+          <View style={styles.tabContent}>
+            <Text style={styles.tabSubtext}>
+              Triggers fire at a specific time or place and automatically ask your selected questions.
+            </Text>
 
-        {/* If, then. Borrowed from the shape phone routines have settled on,
-            because a trigger is the same sentence: something happens, and then
-            something is asked. Two named halves make the sentence visible —
-            without them this was one long column of controls, and which of
-            them were the condition and which the consequence had to be worked
-            out from their names. */}
-        <Section step="If" summary={ifLine} />
-
-        <Select
-          label="Raised by"
-          title="What sets it off?"
-          value={kind}
-          options={[
-            { value: 'time', label: 'A time of day' },
-            { value: 'place', label: 'Location' },
-          ]}
-          onChange={(next) => setKind(next as 'time' | 'place')}
-        />
-
-        {kind === 'time' ? (
-          <>
-            {!anchored && (
-              <TimeField label="At" title="What time?" value={time} onChange={setTime} />
-            )}
-
-            {options.length > 0 && (
-              <Select
-                label="Relative to"
-                title="Hang this off"
-                value={anchored ? anchorKey(anchored.kind, anchored.ref) : NO_ANCHOR}
-                options={[
-                  { value: NO_ANCHOR, label: 'Nothing — use a clock time' },
-                  ...options.map((o) => ({
-                    value: anchorKey(o.kind, o.ref),
-                    label: o.label,
-                    note: o.time,
-                  })),
-                ]}
-                onChange={(key) => {
-                  if (key === NO_ANCHOR) return setAnchor(null);
-                  const hit = options.find((o) => anchorKey(o.kind, o.ref) === key);
-                  if (hit) setAnchor({ kind: hit.kind, ref: hit.ref, offset: anchor?.offset ?? 0 });
-                }}
-              />
-            )}
-
-            {anchored && (
-              <>
-                <Select
-                  label="How long after"
-                  title={`How far from ${anchored.label}?`}
-                  value={String(anchor?.offset ?? 0)}
-                  options={OFFSETS.map((o) => ({
-                    value: String(o),
-                    label: offsetLabel(o),
-                    note: fromMinutes(Math.max(0, Math.min(1439, minutesOfDay(anchored.time) + o))),
-                  }))}
-                  onChange={(next) => setAnchor({ ...anchor!, offset: Number(next) })}
-                />
-                <Text style={styles.note}>
-                  Firing at {firesAt} today. Move {anchored.label} and this moves with it.
+            {state.triggers.length === 0 ? (
+              <Card style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  No triggers set up yet. Create a trigger to ask your questions when you arrive at a place or reach a time.
                 </Text>
-              </>
+              </Card>
+            ) : (
+              state.triggers.map((trigger) => (
+                <TriggerRow
+                  key={trigger.id}
+                  trigger={trigger}
+                  onChanged={resync}
+                  onOpenQuestions={onOpenQuestions}
+                />
+              ))
             )}
-          </>
-        ) : (
-          <>
-            <LocationAccess />
 
-            <Select
-              label="Place"
-              title="Which place?"
-              value={placeId}
-              options={[
-                ...state.places.map((p) => ({
-                  value: p.id,
-                  label: p.name,
-                  note: `${p.radius}m`,
-                })),
-                { value: NEW_PLACE, label: 'Add a place…' },
-              ]}
-              onChange={setPlaceId}
-            />
+            {showCreateTrigger ? (
+              <Card style={styles.formCard}>
+                <View style={styles.formHeader}>
+                  <Text style={styles.formTitle}>New Trigger</Text>
+                  <Pressable onPress={() => setShowCreateTrigger(false)} hitSlop={8}>
+                    <Text style={styles.closeBtn}>✕</Text>
+                  </Pressable>
+                </View>
 
-            {placeId === NEW_PLACE && <NewPlace onSaved={setPlaceId} />}
+                <TextInput
+                  value={label}
+                  onChangeText={setLabel}
+                  placeholder="Trigger name (e.g. After work, At the gym)..."
+                  placeholderTextColor={color.inkFaint}
+                  style={styles.nameInput}
+                />
 
-            <Select
-              label="When I"
-              title="Arriving or leaving?"
-              value={on}
-              options={[
-                { value: 'arrive', label: 'Get there' },
-                { value: 'leave', label: 'Leave' },
-              ]}
-              onChange={(next) => setOn(next as 'arrive' | 'leave')}
-            />
+                <View style={styles.formSection}>
+                  <Text style={styles.sectionHeader}>CONDITION (WHEN IT FIRES)</Text>
+                  <Select
+                    label="Fires on"
+                    title="What sets it off?"
+                    value={kind}
+                    options={[
+                      { value: 'time', label: 'Time of day' },
+                      { value: 'place', label: 'Location / Place' },
+                    ]}
+                    onChange={(next) => setKind(next as 'time' | 'place')}
+                  />
 
-            <Select
-              label="Ask after"
-              title="How long after?"
-              value={String(wait)}
-              options={WAITS.map((w) => ({ value: String(w), label: spanLabel(w) }))}
-              onChange={(next) => setWait(Number(next))}
-            />
+                  {kind === 'time' ? (
+                    <>
+                      {!anchored && (
+                        <TimeField label="At time" title="What time?" value={time} onChange={setTime} />
+                      )}
+                      {options.length > 0 && (
+                        <Select
+                          label="Relative to"
+                          title="Hang this off"
+                          value={anchored ? anchorKey(anchored.kind, anchored.ref) : NO_ANCHOR}
+                          options={[
+                            { value: NO_ANCHOR, label: 'Nothing — use clock time' },
+                            ...options.map((o) => ({
+                              value: anchorKey(o.kind, o.ref),
+                              label: o.label,
+                              note: o.time,
+                            })),
+                          ]}
+                          onChange={(key) => {
+                            if (key === NO_ANCHOR) return setAnchor(null);
+                            const hit = options.find((o) => anchorKey(o.kind, o.ref) === key);
+                            if (hit) setAnchor({ kind: hit.kind, ref: hit.ref, offset: anchor?.offset ?? 0 });
+                          }}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Select
+                        label="Place"
+                        title="Which place?"
+                        value={placeId}
+                        options={[
+                          ...state.places.map((p) => ({
+                            value: p.id,
+                            label: p.name,
+                            note: `${p.radius}m`,
+                          })),
+                          { value: NEW_PLACE, label: 'Add a place…' },
+                        ]}
+                        onChange={setPlaceId}
+                      />
+                      {placeId === NEW_PLACE && <NewPlace onSaved={setPlaceId} />}
+                      <Select
+                        label="When I"
+                        title="Arriving or leaving?"
+                        value={on}
+                        options={[
+                          { value: 'arrive', label: 'Get there' },
+                          { value: 'leave', label: 'Leave' },
+                        ]}
+                        onChange={(next) => setOn(next as 'arrive' | 'leave')}
+                      />
+                    </>
+                  )}
 
-            <Text style={styles.note}>
-              The phone reports a crossing when it notices one, not the instant it happens — a few
-              minutes either way, and nothing at all while location is off. Every place trigger is
-              &ldquo;shortly after&rdquo;.
-            </Text>
-          </>
-        )}
+                  <DayPicker days={days} onChange={setDays} />
+                </View>
 
-        <DayPicker days={days} onChange={setDays} />
+                <View style={styles.formSection}>
+                  <Text style={styles.sectionHeader}>ASSIGN QUESTIONS TO ASK</Text>
+                  {state.asks.length === 0 ? (
+                    <Text style={styles.noteText}>No questions written yet. Create questions on the Questions screen first.</Text>
+                  ) : (
+                    <Card style={styles.pickCard}>
+                      {state.asks.map((ask, i) => {
+                        const chosen = picked.includes(ask.id);
+                        return (
+                          <Pressable
+                            key={ask.id}
+                            onPress={() => toggleQuestion(ask.id)}
+                            style={({ pressed }) => [
+                              styles.pick,
+                              i > 0 && styles.divided,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <View style={[styles.box, chosen && styles.boxOn]}>{chosen && <Tick />}</View>
+                            <Text style={styles.pickText} numberOfLines={2}>
+                              {ask.question}
+                            </Text>
+                            <Text style={styles.pickType}>{TYPE_LABEL[ask.type]}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </Card>
+                  )}
+                </View>
 
-        <Section step="Then" summary={thenLine} />
-
-        {state.asks.length === 0 ? (
-          <Text style={styles.note}>
-            Nothing written yet. A trigger picks from questions you have written.
-          </Text>
-        ) : (
-          <Card style={styles.pickCard}>
-            {state.asks.map((ask, i) => {
-              const chosen = picked.includes(ask.id);
-              return (
                 <Pressable
-                  key={ask.id}
-                  onPress={() => toggleQuestion(ask.id)}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: chosen }}
-                  accessibilityLabel={ask.question}
-                  style={({ pressed }) => [
-                    styles.pick,
-                    i > 0 && styles.divided,
-                    pressed && styles.pressed,
-                  ]}
+                  onPress={add}
+                  disabled={!ready}
+                  style={[styles.primaryBtn, !ready && styles.primaryBtnOff]}
                 >
-                  <View style={[styles.box, chosen && styles.boxOn]}>{chosen && <Tick />}</View>
-                  <Text style={styles.pickText} numberOfLines={2}>
-                    {ask.question}
+                  <Text style={styles.primaryBtnText}>
+                    {picked.length === 0 ? 'Create Trigger' : `Create Trigger (${picked.length} questions)`}
                   </Text>
-                  <Text style={styles.pickType}>{TYPE_LABEL[ask.type]}</Text>
                 </Pressable>
-              );
-            })}
-          </Card>
+              </Card>
+            ) : (
+              <Pressable
+                onPress={() => setShowCreateTrigger(true)}
+                style={({ pressed }) => [styles.newBtnContainer, pressed && styles.pressed]}
+              >
+                <Text style={styles.newBtnPlus}>+</Text>
+                <Text style={styles.newBtnLabel}>Add New Trigger</Text>
+              </Pressable>
+            )}
+          </View>
         )}
 
-        {/* Written on the Questions screen, chosen here. A second place to write one
-            meant two ways in to the same list, and a question typed here that
-            fires at the trigger's own time is not the same object as one given
-            a time of its own — which is what the other screen is for. */}
-        <Pressable
-          onPress={onOpenQuestions}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.linkOut, pressed && styles.pressed]}
-        >
-          <Text style={styles.linkOutText}>Write a new question →</Text>
-        </Pressable>
-
-        {/* Named last, and given a face. A routine is recognised in a list by
-            its icon and its colour long before its name is read, which is why
-            phone routines ask for all three at the point of saving rather than
-            opening with a blank name field. */}
-        <Section step="Call it" summary={label.trim() || 'Unnamed trigger'} />
-
-        <TextInput
-          value={label}
-          onChangeText={setLabel}
-          placeholder="“After work”, “At the gym”"
-          placeholderTextColor={color.textMuted}
-          style={styles.input}
-        />
-
-
-        <Pressable
-          onPress={add}
-          disabled={!ready}
-          accessibilityRole="button"
-          style={[styles.primary, !ready && styles.primaryOff]}
-        >
-          <Text style={styles.primaryText}>
-            {kind === 'place' && placeId === NEW_PLACE
-              ? 'Pick a place'
-              : picked.length === 0
-                ? 'Add trigger · just a nudge'
-                : `Add trigger · ${picked.length} ${picked.length === 1 ? 'question' : 'questions'}`}
-          </Text>
-        </Pressable>
-
-        {state.places.length > 0 && (
-          <>
-            <Text style={[type.label, styles.label, styles.gap]}>Saved places</Text>
-            <Card style={styles.pickCard}>
-              {state.places.map((p, i) => (
-                <PlaceRow key={p.id} place={p} first={i === 0} onChanged={resync} />
-              ))}
-            </Card>
-            <Text style={styles.note}>
-              Deleting a place deletes the triggers that watched it. A fence with no coordinates is
-              not a trigger that fires late — it is one that can never fire.
+        {/* ── TAB 2: ROUTINES ── */}
+        {activeTab === 'routines' && (
+          <View style={styles.tabContent}>
+            <Text style={styles.tabSubtext}>
+              Routines represent parts of your day (e.g. Work Time, Meals, Exercise) so you can toggle a whole schedule block on or off.
             </Text>
-          </>
+            <Routines />
+          </View>
+        )}
+
+        {/* ── TAB 3: PLACES ── */}
+        {activeTab === 'places' && (
+          <View style={styles.tabContent}>
+            <Text style={styles.tabSubtext}>
+              Saved locations (e.g. Home, Office, Gym) used for location-based triggers.
+            </Text>
+            <Places onChanged={resync} />
+          </View>
         )}
       </ScrollView>
     </View>
   );
 }
 
-/** A name for a trigger the user did not name, read off what it does. */
 function defaultLabel(
   kind: 'time' | 'place',
   when: TriggerWhen,
@@ -455,26 +371,6 @@ function defaultLabel(
   if (kind === 'time' || when.kind === 'time') return `At ${firesAt}`;
   const verb = when.on === 'arrive' ? 'At' : 'Leaving';
   return `${verb} ${place?.name ?? 'a place'}`;
-}
-
-// ── existing triggers ───────────────────────────────────────────────────
-
-/**
- * One half of the sentence: the step, and what it currently says.
- *
- * The word is the anchor — "If" and "Then" are what make a column of controls
- * legible as a rule — and the line under it is that half read back, so the two
- * can be checked against each other without scrolling between them.
- */
-function Section({ step, summary }: { step: string; summary: string }) {
-  return (
-    <View style={styles.step}>
-      <Text style={styles.stepWord}>{step}</Text>
-      <Text style={styles.stepLine} numberOfLines={2}>
-        {summary}
-      </Text>
-    </View>
-  );
 }
 
 function TriggerRow({
@@ -488,21 +384,13 @@ function TriggerRow({
 }) {
   const state = useStore();
   const line = describe(state, trigger);
+  const routine = state.routines.find((r) => r.id === trigger.routineId);
+  const held = routine && !routine.enabled ? routine : undefined;
   const [confirming, setConfirming] = React.useState(false);
-  /**
-   * Whether the question list is open on this row.
-   *
-   * A trigger is worth building before you know what it should ask — "when I
-   * get to the flat" is a real thing to have written down, and the questions
-   * come later. Until now the count on this row was a statement of fact with
-   * nothing to do about it: a trigger saved with none could only be given
-   * questions from the Questions screen, one at a time, which is the
-   * wrong way round when the thing you are holding is the trigger.
-   */
   const [picking, setPicking] = React.useState(false);
 
   return (
-    <Card style={styles.row}>
+    <Card style={styles.rowCard}>
       <View style={styles.rowHead}>
         <View style={styles.rowText}>
           <Text style={[styles.rowLabel, !trigger.enabled && styles.off]} numberOfLines={1}>
@@ -511,6 +399,11 @@ function TriggerRow({
           <Text style={[type.small, line.broken && styles.broken]} numberOfLines={2}>
             {line.broken ? 'Its questions are gone' : line.when}
           </Text>
+          {held && trigger.enabled && (
+            <Text style={styles.heldText} numberOfLines={1}>
+              Quiet — {held.label} is off
+            </Text>
+          )}
         </View>
         <Switch
           value={trigger.enabled}
@@ -523,21 +416,65 @@ function TriggerRow({
         />
       </View>
 
+      {state.routines.length > 0 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pickStrip}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Pressable
+            onPress={() => {
+              actions.setTriggerRoutine(trigger.id, undefined);
+              onChanged();
+            }}
+            style={({ pressed }) => [
+              styles.routineChip,
+              !trigger.routineId && styles.routineChipOn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.routineChipText, !trigger.routineId && styles.routineChipTextOn]}>
+              On its own
+            </Text>
+          </Pressable>
+          {state.routines.map((routineItem) => {
+            const on = trigger.routineId === routineItem.id;
+            return (
+              <Pressable
+                key={routineItem.id}
+                onPress={() => {
+                  actions.setTriggerRoutine(trigger.id, on ? undefined : routineItem.id);
+                  onChanged();
+                }}
+                style={({ pressed }) => [
+                  styles.routineChip,
+                  on && styles.routineChipOn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={[styles.routineChipText, on && styles.routineChipTextOn]}>
+                  {routineItem.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      )}
+
       <View style={styles.rowFoot}>
         <Pressable
           onPress={() => setPicking((open) => !open)}
-          accessibilityRole="button"
-          accessibilityLabel={`${line.count} questions. Choose what ${trigger.label} asks.`}
           hitSlop={8}
         >
           <Text style={styles.rowCount}>
             {line.count} {line.count === 1 ? 'question' : 'questions'}
-            <Text style={styles.rowPick}>{picking ? ' · Done' : ' · Change'}</Text>
+            <Text style={styles.rowPick}>{picking ? ' · Done' : ' · Assign Questions'}</Text>
           </Text>
         </Pressable>
         {confirming ? (
           <View style={styles.confirm}>
-            <Pressable onPress={() => setConfirming(false)} accessibilityRole="button" hitSlop={8}>
+            <Pressable onPress={() => setConfirming(false)} hitSlop={8}>
               <Text style={styles.keep}>Keep</Text>
             </Pressable>
             <Pressable
@@ -545,7 +482,6 @@ function TriggerRow({
                 actions.removeTrigger(trigger.id);
                 onChanged();
               }}
-              accessibilityRole="button"
               hitSlop={8}
             >
               <Text style={styles.delete}>Delete</Text>
@@ -554,8 +490,6 @@ function TriggerRow({
         ) : (
           <Pressable
             onPress={() => setConfirming(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`Delete ${trigger.label}`}
             hitSlop={8}
           >
             <Text style={styles.delete}>Delete</Text>
@@ -563,16 +497,19 @@ function TriggerRow({
         )}
       </View>
 
-      {/* Written on the Questions screen, ticked here — the same list the form
-          offers, and the same one edited from a question's own row. Three ways
-          into one link, because a trigger and its questions get built in
-          whichever order the day happens to supply them. */}
+      {state.tags.length > 0 && (
+        <TagRow
+          tags={state.tags}
+          chosen={trigger.tagIds ?? []}
+          onToggle={(tagId) => actions.toggleTagOn({ kind: 'trigger', id: trigger.id }, tagId)}
+        />
+      )}
+
       {picking &&
         (state.asks.length === 0 ? (
           <Pressable
             onPress={onOpenQuestions}
             disabled={!onOpenQuestions}
-            accessibilityRole="button"
             style={({ pressed }) => [styles.linkOut, pressed && styles.pressed]}
           >
             <Text style={styles.linkOutText}>Write a question →</Text>
@@ -588,9 +525,6 @@ function TriggerRow({
                     actions.toggleAskOnTrigger(trigger.id, ask.id);
                     onChanged();
                   }}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: chosen }}
-                  accessibilityLabel={ask.question}
                   style={({ pressed }) => [
                     styles.pick,
                     i > 0 && styles.divided,
@@ -611,6 +545,327 @@ function TriggerRow({
   );
 }
 
+function Routines() {
+  const state = useStore();
+  const [draft, setDraft] = React.useState('');
+
+  const resync = React.useCallback(() => {
+    void syncTriggers(getState());
+    void syncAsks(getState());
+    void syncBreaks(getState());
+  }, []);
+
+  const orphans = state.breaks.slots.filter((slot) => !slot.routineId).length;
+
+  React.useEffect(() => {
+    if (orphans === 0) return;
+    if (actions.adoptBlocks('My day')) resync();
+  }, [orphans, resync]);
+
+  const add = () => {
+    const made = actions.addRoutine(draft);
+    if (!made) return;
+    setDraft('');
+    toast(`${made.label} added. Give it times, and put triggers in it from their own rows.`);
+  };
+
+  return (
+    <View style={styles.routinesSection}>
+      {state.routines.map((routine) => (
+        <RoutineRow key={routine.id} routine={routine} onChanged={resync} />
+      ))}
+
+      <Card style={styles.formCard}>
+        <Text style={styles.formTitle}>Create Routine Block</Text>
+        <View style={styles.newQuestion}>
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder="e.g. Workday, Weekend, Exercise Routine"
+            placeholderTextColor={color.inkFaint}
+            onSubmitEditing={add}
+            returnKeyType="done"
+            style={[styles.nameInput, styles.newQuestionInput]}
+          />
+          <Pressable
+            onPress={add}
+            disabled={!draft.trim()}
+            style={[styles.smallButton, !draft.trim() && styles.smallButtonOff]}
+          >
+            <Text style={styles.smallButtonText}>Add Routine</Text>
+          </Pressable>
+        </View>
+      </Card>
+    </View>
+  );
+}
+
+function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () => void }) {
+  const state = useStore();
+  const [confirming, setConfirming] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
+  const [draft, setDraft] = React.useState('');
+
+  const held = state.triggers.filter((t) => t.routineId === routine.id);
+  const times = state.breaks.slots.filter((s) => s.routineId === routine.id);
+
+  const inside =
+    held.length === 0 && times.length === 0
+      ? 'Nothing in it yet — add a time block below'
+      : [
+          times.length > 0 ? `${times.length} ${times.length === 1 ? 'time' : 'times'}` : null,
+          held.length > 0 ? `${held.length} ${held.length === 1 ? 'trigger' : 'triggers'}` : null,
+          daysLabel(routine.days),
+          routine.enabled ? null : 'all quiet',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+  const nextName = () => {
+    const taken = new Set(times.map((slot) => slot.label.toLowerCase()));
+    const name = draft.trim();
+    if (name && !taken.has(name.toLowerCase())) return name;
+    if (name) return `${name} 2`;
+    if (!taken.has('new time')) return 'New time';
+    let n = 2;
+    while (taken.has(`new time ${n}`)) n += 1;
+    return `New time ${n}`;
+  };
+
+  const addTime = () => {
+    const made = actions.addBreakSlot('09:00', 60, nextName(), routine.id, 'focus');
+    setDraft('');
+    onChanged();
+    toast(`${made.label} added to ${routine.label}. Set when it starts below.`);
+  };
+
+  return (
+    <Card style={styles.rowCard}>
+      <View style={styles.rowHead}>
+        <Pressable
+          onPress={() => setOpen((was) => !was)}
+          style={styles.rowText}
+        >
+          <Text style={[styles.rowLabel, !routine.enabled && styles.off]} numberOfLines={1}>
+            {routine.label}
+          </Text>
+          <Text style={type.small} numberOfLines={2}>
+            {inside}
+          </Text>
+        </Pressable>
+        <Switch
+          value={routine.enabled}
+          onValueChange={(enabled) => {
+            actions.updateRoutine(routine.id, { enabled });
+            onChanged();
+          }}
+          trackColor={{ true: color.primary, false: color.line }}
+          thumbColor={color.card}
+        />
+      </View>
+
+      {open && (
+        <>
+          <DayPicker
+            label="Runs on"
+            days={routine.days}
+            onChange={(days) => {
+              actions.updateRoutine(routine.id, { days });
+              onChanged();
+            }}
+          />
+
+          {times.length > 0 && (
+            <Text style={[type.label, styles.blockLabel]}>
+              {times.length === 1 ? 'Time Slot' : 'Time Slots'}
+            </Text>
+          )}
+          {times.map((slot) => (
+            <BlockRow key={slot.id} slot={slot} onChanged={onChanged} />
+          ))}
+
+          <View style={styles.newQuestion}>
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="e.g. Work time, Lunch break, Workout"
+              placeholderTextColor={color.inkFaint}
+              onSubmitEditing={addTime}
+              returnKeyType="done"
+              style={[styles.nameInput, styles.newQuestionInput]}
+            />
+            <Pressable
+              onPress={addTime}
+              style={styles.smallButton}
+            >
+              <Text style={styles.smallButtonText}>Add Time Slot</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.rowFoot}>
+            <Text style={styles.rowCount} numberOfLines={1}>
+              {held.map((t) => t.label).join(', ') || 'No triggers in it'}
+            </Text>
+            {confirming ? (
+              <View style={styles.confirm}>
+                <Pressable onPress={() => setConfirming(false)} hitSlop={8}>
+                  <Text style={styles.keep}>Keep</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    actions.removeRoutine(routine.id);
+                    onChanged();
+                    toast(`${routine.label} removed.`);
+                  }}
+                  hitSlop={8}
+                >
+                  <Text style={styles.delete}>Delete Routine</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable onPress={() => setConfirming(true)} hitSlop={8}>
+                <Text style={styles.delete}>Delete Routine</Text>
+              </Pressable>
+            )}
+          </View>
+        </>
+      )}
+    </Card>
+  );
+}
+
+const LENGTHS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 480];
+
+function lengthLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} hr` : `${hours} hr ${rest} min`;
+}
+
+function BlockRow({ slot, onChanged }: { slot: BreakSlot; onChanged: () => void }) {
+  const [confirming, setConfirming] = React.useState(false);
+  const [draft, setDraft] = React.useState(slot.label);
+
+  React.useEffect(() => setDraft(slot.label), [slot.label]);
+
+  const commit = () => {
+    const next = draft.trim();
+    if (!next) {
+      setDraft(slot.label);
+      return;
+    }
+    if (next === slot.label) return;
+    actions.updateBreakSlot(slot.id, { label: next });
+    onChanged();
+  };
+
+  return (
+    <Card style={styles.blockCard}>
+      <View style={styles.rowHead}>
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          onBlur={commit}
+          onSubmitEditing={commit}
+          returnKeyType="done"
+          placeholder="Name this time"
+          placeholderTextColor={color.inkFaint}
+          style={styles.breakName}
+        />
+        {confirming ? (
+          <View style={styles.confirm}>
+            <Pressable onPress={() => setConfirming(false)} hitSlop={8}>
+              <Text style={styles.keep}>Keep</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                actions.removeBreakSlot(slot.id);
+                onChanged();
+              }}
+              hitSlop={8}
+            >
+              <Text style={styles.delete}>Delete</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable onPress={() => setConfirming(true)} hitSlop={8}>
+            <Text style={styles.delete}>Delete</Text>
+          </Pressable>
+        )}
+      </View>
+
+      <Text style={type.small}>
+        {slot.time} – {endOf(slot.time, slot.minutes)} · {lengthLabel(slot.minutes)}
+      </Text>
+
+      <Select
+        label="For"
+        title={`What is ${slot.label} for?`}
+        value={slot.kind ?? 'break'}
+        options={BLOCK_KINDS.map((k) => ({
+          value: k,
+          label: BLOCK_LABEL[k],
+          note: BLOCK_VERB[k].start,
+        }))}
+        onChange={(next) => {
+          actions.updateBreakSlot(slot.id, { kind: next as BlockKind });
+          onChanged();
+        }}
+      />
+
+      <TimeField
+        label="Starts"
+        title={`${slot.label} starts at`}
+        value={slot.time}
+        onChange={(time) => {
+          actions.updateBreakSlot(slot.id, { time });
+          onChanged();
+        }}
+      />
+
+      <Select
+        label="Runs for"
+        title={`How long is ${slot.label}?`}
+        value={String(slot.minutes)}
+        options={LENGTHS.map((m) => ({
+          value: String(m),
+          label: lengthLabel(m),
+          note: `ends ${endOf(slot.time, m)}`,
+        }))}
+        onChange={(next) => {
+          actions.updateBreakSlot(slot.id, { minutes: Number(next) });
+          onChanged();
+        }}
+      />
+    </Card>
+  );
+}
+
+function endOf(time: string, minutes: number): string {
+  const end = Math.min(minutesOfDay(time) + minutes, 24 * 60 - 1);
+  return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+}
+
+function Places({ onChanged }: { onChanged: () => void }) {
+  const state = useStore();
+  return (
+    <View style={styles.placesSection}>
+      <Card style={styles.listCard}>
+        {state.places.length === 0 ? (
+          <Text style={styles.emptyText}>No saved places yet.</Text>
+        ) : (
+          state.places.map((place, i) => (
+            <PlaceRow key={place.id} place={place} first={i === 0} onChanged={onChanged} />
+          ))
+        )}
+      </Card>
+      <Text style={styles.sectionHeader}>ADD NEW PLACE</Text>
+      <NewPlace onSaved={() => onChanged()} />
+    </View>
+  );
+}
+
 function PlaceRow({
   place,
   first,
@@ -621,14 +876,7 @@ function PlaceRow({
   onChanged: () => void;
 }) {
   const [confirming, setConfirming] = React.useState(false);
-  /**
-   * The radius, editable in place.
-   *
-   * A radius is a guess until you have stood at the edge of it and watched
-   * whether the phone noticed — which is exactly the point at which the app
-   * used to offer no way to change it. Committed on blur rather than per
-   * keystroke, so half-typed numbers never reach the saved fence.
-   */
+  const [open, setOpen] = React.useState(false);
   const [radiusText, setRadiusText] = React.useState(String(place.radius));
 
   const commitRadius = () => {
@@ -636,185 +884,98 @@ function PlaceRow({
     setRadiusText(String(next));
     if (next !== place.radius) {
       actions.updatePlace(place.id, { radius: next });
-      // The fences carry the old radius until they are rewritten.
       onChanged();
       toast(`${place.name} is now ${next}m`);
     }
   };
 
   return (
-    <View style={[styles.pick, !first && styles.divided]}>
-      <View style={styles.pickTextBlock}>
-        <Text style={styles.rowLabel} numberOfLines={1}>
-          {place.name}
-        </Text>
-        <Text style={type.small} numberOfLines={1}>
-          {place.address || `${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)}`}
-        </Text>
-      </View>
+    <View style={!first && styles.divided}>
+      <View style={styles.pick}>
+        <Pressable
+          onPress={() => setOpen((was) => !was)}
+          style={styles.pickTextBlock}
+        >
+          <Text style={styles.rowLabel} numberOfLines={1}>
+            {place.name}
+          </Text>
+          <Text style={type.small} numberOfLines={1}>
+            {place.address || `${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)}`}
+          </Text>
+        </Pressable>
 
-      <View style={styles.radiusEdit}>
-        <TextInput
-          value={radiusText}
-          onChangeText={setRadiusText}
-          onBlur={commitRadius}
-          onSubmitEditing={commitRadius}
-          keyboardType="number-pad"
-          returnKeyType="done"
-          style={styles.radiusEditInput}
-          accessibilityLabel={`Radius for ${place.name}, in metres`}
-        />
-        <Text style={styles.radiusUnit}>m</Text>
-      </View>
-      {confirming ? (
-        <View style={styles.confirm}>
-          <Pressable onPress={() => setConfirming(false)} accessibilityRole="button" hitSlop={8}>
-            <Text style={styles.keep}>Keep</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              actions.removePlace(place.id);
-              onChanged();
-            }}
-            accessibilityRole="button"
-            hitSlop={8}
-          >
+        <View style={styles.radiusEdit}>
+          <TextInput
+            value={radiusText}
+            onChangeText={setRadiusText}
+            onBlur={commitRadius}
+            onSubmitEditing={commitRadius}
+            keyboardType="number-pad"
+            returnKeyType="done"
+            style={styles.radiusEditInput}
+          />
+          <Text style={styles.radiusUnit}>m</Text>
+        </View>
+        {confirming ? (
+          <View style={styles.confirm}>
+            <Pressable onPress={() => setConfirming(false)} hitSlop={8}>
+              <Text style={styles.keep}>Keep</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                actions.removePlace(place.id);
+                onChanged();
+              }}
+              hitSlop={8}
+            >
+              <Text style={styles.delete}>Delete</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable onPress={() => setConfirming(true)} hitSlop={8}>
             <Text style={styles.delete}>Delete</Text>
           </Pressable>
+        )}
+      </View>
+
+      {open && (
+        <View style={styles.placeKind}>
+          <KindStrip
+            name={place.name}
+            value={place.kind ?? PLACE_FALLBACK}
+            onChange={(kind) => {
+              actions.updatePlace(place.id, { kind });
+              setOpen(false);
+            }}
+          />
         </View>
-      ) : (
-        <Pressable
-          onPress={() => setConfirming(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`Delete ${place.name}`}
-          hitSlop={8}
-        >
-          <Text style={styles.delete}>Delete</Text>
-        </Pressable>
       )}
     </View>
   );
 }
 
-// ── location ────────────────────────────────────────────────────────────
-
-/**
- * What the app is currently allowed to know about where you are.
- *
- * Stated rather than assumed, because the difference between the two granted
- * states is the difference between a trigger that fires and one that does not:
- * with foreground-only permission Android will not report a crossing while the
- * app is closed, which is every crossing that matters.
- */
-function LocationAccess() {
-  const [access, setAccess] = React.useState<PlaceAccess | null>(null);
-
-  /**
-   * Takes the new answer, and arms the fences the moment it becomes `ready`.
-   *
-   * Without this a permission granted here would sit unused until the next
-   * cold start, because `syncGeofences` bails on anything short of `ready` and
-   * nothing re-runs it when the answer changes.
-   */
-  const settle = React.useCallback((next: PlaceAccess) => {
-    setAccess(next);
-    if (next === 'ready') void syncTriggers(getState());
-  }, []);
-
-  React.useEffect(() => {
-    let alive = true;
-    void placeAccess().then((next) => alive && settle(next));
-
-    // Granting "all the time" happens in Settings, outside the app — so the
-    // answer changes while this screen is backgrounded, and re-reading it on
-    // the way back is the only way to notice.
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') return;
-      void placeAccess().then((next) => alive && settle(next));
-    });
-
-    return () => {
-      alive = false;
-      sub.remove();
-    };
-  }, [settle]);
-
-  if (!PLACES_SUPPORTED) {
-    return (
-      <Text style={styles.note}>
-        A browser cannot watch a place. Set this up in the phone app — the triggers themselves sync
-        either way.
-      </Text>
-    );
-  }
-
-  if (access === null) return null;
-  if (access === 'ready') {
-    return <Text style={styles.note}>Location is on, including in the background.</Text>;
-  }
-
-  /**
-   * Ask, and fall through to Settings when asking cannot help.
-   *
-   * On Android 11 and up the background half is not grantable from a prompt at
-   * all, so a request that comes back `foreground` is not a refusal — it is the
-   * platform saying this has to happen somewhere else.
-   */
-  const grant = async () => {
-    const next = await requestPlaceAccess();
-    settle(next);
-    if (next === 'foreground') await openPlaceSettings();
-  };
-
-  return (
-    <Pressable
-      onPress={() => void grant()}
-      accessibilityRole="button"
-      style={styles.grant}
-    >
-      <Text style={styles.grantText}>
-        {access === 'foreground'
-          ? 'Allow location all the time'
-          : 'Allow location'}
-      </Text>
-      <Text style={styles.grantHint}>
-        {access === 'foreground'
-          ? 'Places are not being watched yet. This opens Settings — choose Permissions, then Location, then “Allow all the time”.'
-          : 'Needed to recognise a place at all. Android asks twice: while using the app, then always.'}
-      </Text>
-    </Pressable>
-  );
-}
-
-/**
- * Saving a place.
- *
- * Standing in it is the first option and the accurate one: an address
- * geocodes to the front of a building that may be a hundred metres from where
- * the phone actually sits, and a fence centred on the wrong side of it fires
- * late or not at all. The search is there for the place you are not at.
- */
 function NewPlace({ onSaved }: { onSaved: (placeId: string) => void }) {
   const [name, setName] = React.useState('');
   const [query, setQuery] = React.useState('');
-  /**
-   * Held as text, not as a number.
-   *
-   * A numeric field parsed on every keystroke cannot be cleared — deleting the
-   * last digit gives NaN, which falls back to a default that reappears under
-   * the cursor. The text is what the user is typing; `radius` is what it means
-   * once it is worth reading.
-   */
   const [radiusText, setRadiusText] = React.useState(String(DEFAULT_PLACE_RADIUS));
   const radius = clampRadius(Number(radiusText));
   const [busy, setBusy] = React.useState(false);
+  const [kind, setKind] = React.useState<PlaceKind>(PLACE_FALLBACK);
 
   const save = (address: string, latitude: number, longitude: number) => {
-    const place = actions.addPlace(name.trim() || address || 'Place', address, latitude, longitude, radius);
+    const place = actions.addPlace(
+      name.trim() || address || 'Place',
+      address,
+      latitude,
+      longitude,
+      radius,
+      kind,
+    );
     onSaved(place.id);
     setName('');
     setQuery('');
-    toast(`Saved ${place.name}.`);
+    setKind(PLACE_FALLBACK);
+    toast(`Saved ${place.name} under ${PLACE_LABEL[kind]}.`);
   };
 
   const useHere = async () => {
@@ -842,10 +1003,12 @@ function NewPlace({ onSaved }: { onSaved: (placeId: string) => void }) {
       <TextInput
         value={name}
         onChangeText={setName}
-        placeholder="What do you call it? “Gym”"
-        placeholderTextColor={color.textMuted}
-        style={styles.input}
+        placeholder="What do you call it? “Gym”, “Office”"
+        placeholderTextColor={color.inkFaint}
+        style={styles.nameInput}
       />
+
+      <KindStrip name={name.trim() || 'This place'} value={kind} onChange={setKind} />
 
       <View style={styles.radiusRow}>
         <Text style={styles.radiusLabel}>How close counts</Text>
@@ -854,22 +1017,20 @@ function NewPlace({ onSaved }: { onSaved: (placeId: string) => void }) {
           onChangeText={setRadiusText}
           keyboardType="number-pad"
           placeholder={String(DEFAULT_PLACE_RADIUS)}
-          placeholderTextColor={color.textMuted}
-          style={[styles.input, styles.radiusInput]}
-          accessibilityLabel="Radius in metres"
+          placeholderTextColor={color.inkFaint}
+          style={[styles.nameInput, styles.radiusInput]}
         />
         <Text style={styles.radiusUnit}>m</Text>
       </View>
-      <Text style={styles.note}>{radiusNote(radius)}</Text>
+      <Text style={styles.noteText}>{radiusNote(radius)}</Text>
 
       <Pressable
         onPress={() => void useHere()}
         disabled={busy || !PLACES_SUPPORTED}
-        accessibilityRole="button"
-        style={[styles.primary, (busy || !PLACES_SUPPORTED) && styles.primaryOff]}
+        style={[styles.primaryBtn, (busy || !PLACES_SUPPORTED) && styles.primaryBtnOff]}
       >
         {busy ? <ActivityIndicator color={color.onAccent} /> : (
-          <Text style={styles.primaryText}>Use where I am now</Text>
+          <Text style={styles.primaryBtnText}>Use where I am now</Text>
         )}
       </Pressable>
 
@@ -878,15 +1039,13 @@ function NewPlace({ onSaved }: { onSaved: (placeId: string) => void }) {
           value={query}
           onChangeText={setQuery}
           placeholder="…or search an address"
-          placeholderTextColor={color.textMuted}
+          placeholderTextColor={color.inkFaint}
           onSubmitEditing={() => void search()}
-          style={[styles.input, styles.newQuestionInput]}
+          style={[styles.nameInput, styles.newQuestionInput]}
         />
         <Pressable
           onPress={() => void search()}
           disabled={busy || query.trim().length < 3}
-          accessibilityRole="button"
-          accessibilityLabel="Search for this address"
           style={[
             styles.smallButton,
             (busy || query.trim().length < 3) && styles.smallButtonOff,
@@ -899,146 +1058,209 @@ function NewPlace({ onSaved }: { onSaved: (placeId: string) => void }) {
   );
 }
 
+function KindStrip({
+  name,
+  value,
+  onChange,
+}: {
+  name: string;
+  value: PlaceKind;
+  onChange: (kind: PlaceKind) => void;
+}) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.pickStrip}
+      keyboardShouldPersistTaps="handled"
+    >
+      {PLACE_KINDS.map((kind) => {
+        const on = value === kind;
+        return (
+          <Pressable
+            key={kind}
+            onPress={() => onChange(kind)}
+            style={[styles.routineChip, on && styles.routineChipOn]}
+          >
+            <Text style={[styles.routineChipText, on && styles.routineChipTextOn]}>
+              {PLACE_LABEL[kind]}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
 const Tick = () => (
   <Svg width={12} height={12} viewBox="0 0 24 24">
-    <Path
-      d="M5 13l4 4L19 7"
-      stroke={color.onAccent}
-      strokeWidth={3}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
+    <Path d="M20 6L9 17l-5-5" stroke={color.onAccent} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" fill="none" />
   </Svg>
 );
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { padding: 16, gap: 10 },
-  pressed: { opacity: 0.6 },
+  content: { padding: 16, gap: 16 },
 
-  label: { marginTop: 2 },
-
-  // ── if / then ─────────────────────────────────────────────────────────
-  strong: { fontFamily: 'InterSemiBold', color: color.ink },
-  radiusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  radiusLabel: { ...type.body, flex: 1 },
-  radiusInput: { width: 92, textAlign: 'right' },
-  radiusUnit: { ...type.small, color: color.inkSoft },
-  radiusEdit: { flexDirection: 'row', alignItems: 'center', gap: 3, marginRight: 10 },
-  radiusEditInput: {
-    ...type.small,
-    minWidth: 46,
-    textAlign: 'right',
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-    borderRadius: radius.sm,
+  // Top 3-Tab Selector
+  tabContainer: {
+    flexDirection: 'row',
+    backgroundColor: color.card,
+    borderRadius: radius.xl,
+    padding: 4,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderRadius: radius.lg,
+  },
+  tabBtnActive: {
+    backgroundColor: color.primaryFixed,
+  },
+  tabText: { ...type.small, fontSize: 13, fontFamily: font.medium, color: color.inkSoft },
+  tabTextActive: { fontFamily: font.semibold, color: color.primaryInk },
+
+  tabContent: { gap: 16 },
+  tabSubtext: { ...type.small, color: color.inkSoft, paddingHorizontal: 4, lineHeight: 18 },
+
+  // Empty State
+  emptyCard: { padding: 20 },
+  emptyText: { ...type.bodyMuted, fontSize: 14 },
+
+  // Forms
+  formCard: { padding: 18, gap: 16, borderRadius: radius.xl, backgroundColor: color.card },
+  formHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  formTitle: { ...type.h3, fontSize: 16 },
+  closeBtn: { fontSize: 16, color: color.inkFaint, padding: 4 },
+
+  formSection: { gap: 10, paddingTop: 10, borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
+  sectionHeader: { ...type.eyebrow, fontSize: 10, color: color.inkSoft, letterSpacing: 0.8 },
+
+  nameInput: {
+    ...type.body,
+    fontFamily: font.semibold,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.lg,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: color.surface,
     color: color.ink,
   },
-  step: { marginTop: 14, gap: 2 },
-  stepWord: { ...type.h3, fontSize: 17, color: color.ink },
-  stepLine: { ...type.small, color: color.inkSoft },
-  lookRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
-  lookName: { flex: 1 },
-  look: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  lookSwatch: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
-    borderWidth: 1.5,
-    borderColor: color.line,
+
+  primaryBtn: {
+    backgroundColor: color.primary,
+    borderRadius: radius.lg,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  primaryBtnOff: { opacity: 0.4 },
+  primaryBtnText: { ...type.button, color: color.onAccent, fontSize: 14 },
+
+  newBtnContainer: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  lookLetter: { ...type.body, fontFamily: 'InterBold', fontSize: 16 },
-  gap: { marginTop: 10 },
-  note: { ...type.small, lineHeight: 18 },
-
-  input: {
-    ...type.body,
+    gap: 8,
     backgroundColor: color.card,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-  },
-
-  primary: {
-    backgroundColor: color.primary,
-    borderRadius: radius.md,
+    borderRadius: radius.xl,
     paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 4,
+    paddingHorizontal: 20,
   },
-  primaryOff: { backgroundColor: color.inkFaint },
-  primaryText: { ...type.button, color: color.onAccent },
+  newBtnPlus: { fontSize: 18, color: color.primary, fontFamily: font.bold, marginTop: -2 },
+  newBtnLabel: { ...type.button, fontSize: 14, color: color.ink, fontFamily: font.semibold },
+  pressed: { opacity: 0.7 },
 
-  linkOut: { paddingVertical: 10 },
-  linkOutText: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
-  newQuestion: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
-  newQuestionInput: { flex: 1, minWidth: 0 },
-  smallButton: {
-    backgroundColor: color.primary,
-    borderRadius: radius.md,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  smallButtonOff: { backgroundColor: color.inkFaint },
-  smallButtonText: { ...type.button, fontSize: 13, color: color.onAccent },
-
-  // one trigger
-  row: { padding: 14, gap: 10 },
-  rowHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  rowText: { flex: 1, gap: 2 },
-  rowLabel: { ...type.body, fontFamily: 'InterSemiBold' },
+  // Cards & Rows
+  listCard: { borderRadius: radius.xl, overflow: 'hidden' },
+  rowCard: { padding: 16, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
+  rowHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  rowText: { flex: 1, gap: 3 },
+  rowLabel: { ...type.body, fontFamily: font.semibold, color: color.ink },
   off: { color: color.inkFaint },
-  broken: { color: color.warn },
-  rowFoot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderTopWidth: hairline.borderWidth,
-    borderTopColor: color.line,
-    paddingTop: 10,
-  },
-  rowCount: { ...type.small, fontSize: 12 },
-  // The affordance, not the fact: the count is a statement, "Change" is the
-  // part that says you may.
-  rowPick: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
-  confirm: { flexDirection: 'row', gap: 16 },
-  keep: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.inkSoft },
-  delete: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.warn },
+  broken: { color: color.danger },
+  heldText: { ...type.small, fontSize: 11, color: color.warn },
+  rowFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  rowCount: { ...type.small, fontSize: 12, color: color.inkSoft },
+  rowPick: { fontFamily: font.semibold, color: color.primaryInk },
+  confirm: { flexDirection: 'row', gap: 12 },
+  keep: { ...type.small, fontFamily: font.semibold, color: color.ink },
+  delete: { ...type.small, fontFamily: font.semibold, color: color.danger },
 
-  // picking questions, and listing places
-  pickCard: { paddingHorizontal: 14 },
-  pick: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
+  pickStrip: { gap: 6, marginVertical: 4 },
+  routineChip: {
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.surface,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  routineChipOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
+  routineChipText: { ...type.small, fontSize: 11, color: color.inkSoft },
+  routineChipTextOn: { fontFamily: font.semibold, color: color.primaryInk },
+
+  // Questions Pick List
+  pickCard: { borderRadius: radius.lg, overflow: 'hidden', marginTop: 6 },
+  pick: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
-  pickText: { ...type.body, fontSize: 14, flex: 1 },
-  pickTextBlock: { flex: 1, gap: 2 },
-  pickType: { ...type.small, fontSize: 11 },
   box: {
-    width: 20,
-    height: 20,
-    borderRadius: radius.sm,
-    borderWidth: 1.6,
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    borderWidth: hairline.borderWidth,
     borderColor: color.line,
     alignItems: 'center',
     justifyContent: 'center',
   },
   boxOn: { backgroundColor: color.primary, borderColor: color.primary },
+  pickText: { ...type.small, flex: 1, color: color.ink },
+  pickType: { ...type.small, fontSize: 10, color: color.inkFaint },
+  linkOut: { paddingVertical: 8 },
+  linkOutText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.primaryInk },
 
-  grant: {
-    backgroundColor: color.primaryFixed,
-    borderRadius: radius.md,
-    padding: 14,
-    gap: 4,
+  // Routines & Places
+  routinesSection: { gap: 16 },
+  placesSection: { gap: 16 },
+  blockLabel: { marginTop: 8 },
+  blockCard: { padding: 14, gap: 10, borderRadius: radius.lg, backgroundColor: color.surface, marginTop: 6 },
+  breakName: { ...type.body, fontFamily: font.semibold, color: color.ink, flex: 1 },
+
+  newQuestion: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  newQuestionInput: { flex: 1 },
+  smallButton: {
+    backgroundColor: color.primary,
+    borderRadius: radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
-  grantText: { ...type.body, fontFamily: 'InterSemiBold', color: color.primaryInk },
-  grantHint: { ...type.small, fontSize: 12 },
+  smallButtonOff: { backgroundColor: color.inkFaint },
+  smallButtonText: { ...type.button, fontSize: 12, color: color.onAccent },
 
-  newPlace: { padding: 14, gap: 10 },
+  pickTextBlock: { flex: 1, gap: 2 },
+  radiusEdit: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  radiusEditInput: {
+    ...type.small,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.sm,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    width: 44,
+    textAlign: 'center',
+  },
+  radiusUnit: { ...type.small, color: color.inkFaint },
+  placeKind: { padding: 8 },
+  newPlace: { padding: 16, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
+  radiusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  radiusLabel: { ...type.small, color: color.inkSoft, flex: 1 },
+  radiusInput: { width: 70, textAlign: 'center' },
+  noteText: { ...type.small, fontSize: 11, color: color.inkFaint },
 });

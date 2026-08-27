@@ -100,6 +100,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       title: meeting.title,
       detail: meeting.attended ? 'Attended' : undefined,
       closed: meeting.attended,
+      tagIds: meeting.tagIds,
     });
   }
 

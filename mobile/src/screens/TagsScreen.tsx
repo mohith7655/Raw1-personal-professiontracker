@@ -5,22 +5,21 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { TagGlyph } from '../components/TagGlyph';
 import { toast } from '../components/Toast';
 import { Card } from '../components/ui';
-import { actions, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
-import { TAG_COLORS, TAG_ICONS, type Tag } from '../types';
+import { syncAsks } from '../notify';
+import { actions, getState, useStore } from '../store';
+import { color, font, hairline, radius, type } from '../theme';
+import {
+  TAG_COLORS,
+  TAG_ICONS,
+  categoriesOf,
+  isCategory,
+  type EntryType,
+  type Tag,
+} from '../types';
 
-/**
- * The user's own labels.
- *
- * The app names records by shape — meal, idea, person — and that vocabulary is
- * fixed, because the storage depends on it. This is the other vocabulary: what
- * you call a thing. "Knowledge", "eating out", "deep work" are not shapes, and
- * nothing here needs to know what any of them mean.
- *
- * A tag is a word, an icon and a colour, and the colour dresses the word only.
- * A row tinted end to end reads as a status — overdue, failing, urgent — and a
- * tag is a name, not a verdict.
- */
+const DEFAULT_ASK_TIME = '20:00';
+const DEFAULT_ASK_TYPE: EntryType = 'idea';
+
 export function TagsScreen({ onBack }: { onBack: () => void }) {
   const state = useStore();
   const insets = useSafeAreaInsets();
@@ -28,10 +27,24 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
   const [label, setLabel] = React.useState('');
   const [icon, setIcon] = React.useState<string>(TAG_ICONS[0]);
   const [tone, setTone] = React.useState<string>(TAG_COLORS[0]);
-  /** The tag being edited, or null while the form is making a new one. */
   const [editing, setEditing] = React.useState<Tag | null>(null);
-  /** The tag this one sits under, or null for a top-level tag. */
+  const [composing, setComposing] = React.useState(false);
+  const [openId, setOpenId] = React.useState<string | null>(null);
   const [parentId, setParentId] = React.useState<string | null>(null);
+
+  /** Top-level parent categories */
+  const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
+  const tagCount = state.tags.length - categories.length;
+
+  const page = React.useRef<ScrollView>(null);
+  const formY = React.useRef(0);
+
+  const open = React.useCallback(() => {
+    setComposing(true);
+    requestAnimationFrame(() =>
+      page.current?.scrollTo({ y: Math.max(0, formY.current - 12), animated: true }),
+    );
+  }, []);
 
   const reset = () => {
     setEditing(null);
@@ -39,6 +52,7 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
     setIcon(TAG_ICONS[0]);
     setTone(TAG_COLORS[0]);
     setParentId(null);
+    setComposing(false);
   };
 
   const save = () => {
@@ -57,8 +71,6 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
       return;
     }
 
-    // Null means the name is taken — see the store. Said plainly here rather
-    // than silently merging into the tag that already holds it.
     if (actions.addTag(name, icon, tone, parentId ?? undefined) === null) {
       toast(`You already have a tag called ${name}`);
       return;
@@ -73,237 +85,468 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
     setIcon(tag.icon);
     setTone(tag.color);
     setParentId(tag.parentId ?? null);
+    open();
+  };
+
+  const isSubTag = parentId !== null;
+
+  const handleSelectMode = (mode: 'category' | 'tag') => {
+    if (mode === 'category') {
+      setParentId(null);
+    } else {
+      const available = categories.filter(
+        (c) => c.id !== editing?.id && !descends(state.tags, c, editing),
+      );
+      setParentId(available[0]?.id ?? null);
+    }
   };
 
   return (
     <View style={styles.root}>
       <ScreenHeader title="Tags" onBack={onBack} />
       <ScrollView
+        ref={page}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]}
         keyboardShouldPersistTaps="handled"
       >
-        <Card style={styles.card}>
-          <Text style={type.eyebrow}>{editing ? 'Edit tag' : 'New tag'}</Text>
-
-          <View style={styles.previewRow}>
-            <TagGlyph name={icon} color={tone} />
-            {/* The colour on the word and nowhere else — this row is the
-                promise the rest of the app has to keep. */}
-            <Text style={[styles.preview, { color: tone }]} numberOfLines={1}>
-              {label.trim() || 'Your tag'}
-            </Text>
-            {/* Said at the top, where the tag is being drawn, rather than only
-                at the control three sections below it. */}
-            {parentId ? (
-              <Text style={styles.under} numberOfLines={1}>
-                under {state.tags.find((t) => t.id === parentId)?.label}
-              </Text>
-            ) : null}
-          </View>
-
-          <TextInput
-            value={label}
-            onChangeText={setLabel}
-            placeholder="knowledge, eating out, deep work…"
-            placeholderTextColor={color.inkFaint}
-            style={styles.input}
-            autoCapitalize="none"
-            returnKeyType="done"
-            onSubmitEditing={save}
-          />
-
-          <Text style={styles.groupLabel}>Icon</Text>
-          <View style={styles.grid}>
-            {TAG_ICONS.map((name) => (
-              <Pressable
-                key={name}
-                onPress={() => setIcon(name)}
-                accessibilityRole="button"
-                accessibilityLabel={`Icon ${name}`}
-                accessibilityState={{ selected: name === icon }}
-                style={[styles.swatch, name === icon && { borderColor: tone }]}
-              >
-                <TagGlyph name={name} color={name === icon ? tone : color.inkFaint} />
-              </Pressable>
-            ))}
-          </View>
-
-          <Text style={styles.groupLabel}>Colour</Text>
-          <View style={styles.grid}>
-            {TAG_COLORS.map((swatch) => (
-              <Pressable
-                key={swatch}
-                onPress={() => setTone(swatch)}
-                accessibilityRole="button"
-                accessibilityLabel={`Colour ${swatch}`}
-                accessibilityState={{ selected: swatch === tone }}
-                style={[styles.swatch, swatch === tone && { borderColor: swatch }]}
-              >
-                {/* The letter, not a filled chip: the colour is only ever going
-                    to appear on text, so the picker shows it as text. */}
-                <Text style={[styles.swatchLetter, { color: swatch }]}>A</Text>
-              </Pressable>
-            ))}
-          </View>
-
-          <Text style={styles.groupLabel}>Parent tag</Text>
-          {/* The control was a row of names under the words "Sits under", which
-              says what it does only to someone who already knows. The heading
-              names the thing, and the line says what each half of the choice
-              means — including that not choosing is a real answer and the one
-              most tags want. */}
-          <Text style={styles.hint}>
-            {state.tags.length === 0 || (state.tags.length === 1 && editing)
-              ? 'Leave as None. Once you have a second tag, this is where you file it under the first.'
-              : 'None makes a top-level tag. Picking one makes this a child of it, listed underneath.'}
-          </Text>
-          <View style={styles.grid}>
-            <Pressable
-              onPress={() => setParentId(null)}
-              accessibilityRole="button"
-              accessibilityLabel="No parent — a top-level tag"
-              accessibilityState={{ selected: parentId === null }}
-              style={[styles.parent, parentId === null && { borderColor: tone }]}
-            >
-              <Text style={[styles.parentText, parentId === null && { color: tone }]}>
-                None · top level
-              </Text>
-            </Pressable>
-            {/* A tag cannot sit under itself or under anything below it — the
-                store refuses the loop, and offering it here would be offering
-                something that silently does nothing. */}
-            {state.tags
-              .filter((candidate) => candidate.id !== editing?.id && !descends(state.tags, candidate, editing))
-              .map((candidate) => (
-                <Pressable
-                  key={candidate.id}
-                  onPress={() => setParentId(candidate.id)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: parentId === candidate.id }}
-                  style={[styles.parent, parentId === candidate.id && { borderColor: candidate.color }]}
-                >
-                  <Text
-                    style={[
-                      styles.parentText,
-                      { color: parentId === candidate.id ? candidate.color : color.inkSoft },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {candidate.label}
-                  </Text>
-                </Pressable>
-              ))}
-          </View>
-
-          <View style={styles.actions}>
-            {editing ? (
-              <Pressable onPress={reset} accessibilityRole="button" style={styles.ghost}>
-                <Text style={styles.ghostText}>Cancel</Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={save}
-              disabled={!label.trim()}
-              accessibilityRole="button"
-              style={[styles.save, !label.trim() && styles.saveOff]}
-            >
-              <Text style={styles.saveText}>{editing ? 'Save' : 'Add tag'}</Text>
-            </Pressable>
-          </View>
-        </Card>
-
+        {/* Header Bar */}
         <View style={styles.listHead}>
-          <Text style={type.eyebrow}>Your tags</Text>
-          <Text style={styles.count}>{state.tags.length}</Text>
+          <Text style={styles.sectionTitle}>Your Categories</Text>
+          <View style={styles.badgePill}>
+            <Text style={styles.badgeText}>
+              {categories.length} {categories.length === 1 ? 'Category' : 'Categories'} ·{' '}
+              {tagCount} {tagCount === 1 ? 'Tag' : 'Tags'}
+            </Text>
+          </View>
         </View>
 
         {state.tags.length === 0 ? (
-          <Card style={styles.empty}>
+          <Card style={styles.emptyCard}>
             <Text style={styles.emptyText}>
-              No tags yet. A tag is what you call a thing — the app already knows what shape it is.
+              No categories or tags created yet. Create a category to organize your tags, journal entries, and questions.
             </Text>
-            {/* Drawn rather than described. "Tags can be nested" is a sentence
-                nobody pictures; two rows under a third is the whole idea, and
-                it is the same shape the real list takes once there is one. */}
-            <View style={styles.sample}>
+            <View style={styles.sampleBox}>
               <View style={styles.sampleRow}>
-                <TagGlyph name="box" color={color.inkFaint} size={14} />
+                <TagGlyph name="box" color={color.primaryInk} size={16} />
                 <Text style={styles.sampleParent}>Work</Text>
+                <View style={styles.tagChip}>
+                  <Text style={styles.tagChipText}>Category</Text>
+                </View>
               </View>
               {['Deep work', 'Meetings'].map((child) => (
                 <View key={child} style={[styles.sampleRow, styles.sampleChild]}>
-                  <Text style={styles.branch}>└</Text>
-                  <TagGlyph name="tag" color={color.inkFaint} size={13} />
+                  <View style={styles.guideLine} />
+                  <TagGlyph name="tag" color={color.inkSoft} size={14} />
                   <Text style={styles.sampleText}>{child}</Text>
+                  <Text style={styles.sampleTagNote}>Tag</Text>
                 </View>
               ))}
             </View>
-            <Text style={styles.emptyText}>
-              Make one, then make another and set “Sits under” to the first.
-            </Text>
           </Card>
         ) : (
-          <Card style={styles.list}>
+          <Card style={styles.listCard}>
             {ordered(state.tags).map(({ tag, depth }, index) => (
-              // A rule only between families, never between a parent and its
-              // own children — a line through the middle of a group is what
-              // made the child read as an unrelated tag that happened to be
-              // indented, rather than as part of what is above it.
-              <View key={tag.id} style={[styles.rowBlock, index > 0 && depth === 0 && styles.divided]}>
-              <View style={[styles.row, depth > 0 && { paddingLeft: 14 + depth * 18 }]}>
-                {/* A child is drawn under its parent and indented, so the two
-                    read as one thing and its kinds rather than as three words
-                    that happen to be adjacent. */}
-                {depth > 0 && <Text style={styles.branch}>└─</Text>}
-                <TagGlyph name={tag.icon} color={tag.color} />
-                <Pressable
-                  style={styles.rowBody}
-                  onPress={() => edit(tag)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Edit ${tag.label}`}
-                >
-                  <Text
-                    style={[styles.rowLabel, depth > 0 && styles.rowChild, { color: tag.color }]}
-                    numberOfLines={1}
-                  >
-                    {tag.label}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    actions.removeTag(tag.id);
-                    if (editing?.id === tag.id) reset();
-                    toast(`${tag.label} removed`);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove ${tag.label}`}
-                  hitSlop={10}
-                >
-                  <Text style={styles.remove}>Remove</Text>
-                </Pressable>
-              </View>
-
-              {/* What this tag is on. Managed from here rather than from each
-                  question and trigger, because attaching one label to six
-                  things is one job, and doing it from the other side is six. */}
-              <Applies tag={tag} depth={depth} />
-              </View>
+              <TagRowItem
+                key={tag.id}
+                tag={tag}
+                depth={depth}
+                first={index === 0}
+                open={openId === tag.id}
+                onToggle={() => setOpenId((current) => (current === tag.id ? null : tag.id))}
+                onEdit={() => edit(tag)}
+                onRemoved={() => {
+                  if (openId === tag.id) setOpenId(null);
+                  if (editing?.id === tag.id) reset();
+                }}
+              />
             ))}
           </Card>
         )}
+
+        {/* Form Card */}
+        <View
+          onLayout={(event) => {
+            formY.current = event.nativeEvent.layout.y;
+          }}
+        >
+          {composing ? (
+            <Card style={styles.formCard}>
+              <View style={styles.formHeader}>
+                <Text style={styles.formTitle}>
+                  {editing
+                    ? `Edit ${parentId ? 'Tag' : 'Category'}`
+                    : `Create ${parentId ? 'Tag' : 'Category'}`}
+                </Text>
+                <Pressable onPress={reset} hitSlop={8}>
+                  <Text style={styles.closeBtn}>✕</Text>
+                </Pressable>
+              </View>
+
+              {/* Segmented Switcher: Category vs Tag */}
+              <View style={styles.segmentedContainer}>
+                <Pressable
+                  onPress={() => handleSelectMode('category')}
+                  style={[styles.segmentTab, !isSubTag && styles.segmentActive]}
+                >
+                  <Text style={[styles.segmentText, !isSubTag && styles.segmentTextActive]}>
+                    Category
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => handleSelectMode('tag')}
+                  style={[styles.segmentTab, isSubTag && styles.segmentActive]}
+                >
+                  <Text style={[styles.segmentText, isSubTag && styles.segmentTextActive]}>
+                    Tag
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* Parent Category Selector when creating/editing a Tag under a Category */}
+              {isSubTag && (
+                <View style={styles.parentSection}>
+                  <Text style={styles.fieldLabel}>FILE UNDER CATEGORY</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.chipStrip}
+                    keyboardShouldPersistTaps="handled"
+                  >
+                    {categories
+                      .filter(
+                        (candidate) =>
+                          candidate.id !== editing?.id && !descends(state.tags, candidate, editing),
+                      )
+                      .map((candidate) => {
+                        const selected = parentId === candidate.id;
+                        return (
+                          <Pressable
+                            key={candidate.id}
+                            onPress={() => setParentId(candidate.id)}
+                            style={[
+                              styles.parentChip,
+                              selected && {
+                                borderColor: candidate.color,
+                                backgroundColor: candidate.color + '14',
+                              },
+                            ]}
+                          >
+                            <TagGlyph name={candidate.icon} color={candidate.color} size={14} />
+                            <Text
+                              style={[
+                                styles.parentChipText,
+                                { color: selected ? candidate.color : color.inkSoft },
+                              ]}
+                            >
+                              under {candidate.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                  </ScrollView>
+                </View>
+              )}
+
+              {/* Name Input */}
+              <View style={styles.nameContainer}>
+                <View style={[styles.iconBoxPreview, { backgroundColor: tone + '18' }]}>
+                  <TagGlyph name={icon} color={tone} size={18} />
+                </View>
+                <TextInput
+                  value={label}
+                  onChangeText={setLabel}
+                  placeholder={parentId ? 'Tag name (e.g. deep work)...' : 'Category name (e.g. Work)...'}
+                  placeholderTextColor={color.inkFaint}
+                  style={[styles.nameInput, { color: tone }]}
+                  autoCapitalize="none"
+                  returnKeyType="done"
+                  onSubmitEditing={save}
+                />
+              </View>
+
+              {/* Color Swatches */}
+              <View style={styles.pickerSection}>
+                <Text style={styles.fieldLabel}>COLOUR</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.swatchStrip}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {TAG_COLORS.map((swatch) => {
+                    const active = swatch === tone;
+                    return (
+                      <Pressable
+                        key={swatch}
+                        onPress={() => setTone(swatch)}
+                        style={styles.colorWrapper}
+                      >
+                        <View
+                          style={[
+                            styles.colorDot,
+                            { backgroundColor: swatch },
+                            active && styles.colorDotActive,
+                          ]}
+                        />
+                        {active && (
+                          <View style={[styles.colorRing, { borderColor: swatch }]} />
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              {/* Icon Swatches */}
+              <View style={styles.pickerSection}>
+                <Text style={styles.fieldLabel}>ICON</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.swatchStrip}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {TAG_ICONS.map((name) => {
+                    const active = name === icon;
+                    return (
+                      <Pressable
+                        key={name}
+                        onPress={() => setIcon(name)}
+                        style={[
+                          styles.iconChip,
+                          active && {
+                            borderColor: tone,
+                            backgroundColor: tone + '15',
+                          },
+                        ]}
+                      >
+                        <TagGlyph
+                          name={name}
+                          color={active ? tone : color.inkFaint}
+                          size={16}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              {/* Form Buttons */}
+              <View style={styles.formActions}>
+                <Pressable onPress={reset} style={styles.cancelBtn}>
+                  <Text style={styles.cancelBtnText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  onPress={save}
+                  disabled={!label.trim()}
+                  style={[styles.saveBtn, !label.trim() && styles.saveBtnDisabled]}
+                >
+                  <Text style={styles.saveBtnText}>
+                    {editing ? 'Save Changes' : parentId ? 'Add Tag' : 'Add Category'}
+                  </Text>
+                </Pressable>
+              </View>
+            </Card>
+          ) : (
+            <Pressable
+              onPress={open}
+              style={({ pressed }) => [styles.newBtnContainer, pressed && styles.pressed]}
+            >
+              <Text style={styles.newBtnPlus}>+</Text>
+              <Text style={styles.newBtnLabel}>Add Category or Tag</Text>
+            </Pressable>
+          )}
+        </View>
       </ScrollView>
     </View>
   );
 }
 
-/**
- * The tags as a tree, flattened back into rows with their depth.
- *
- * Parents first, each followed by its own children — which is the order the
- * list has to be drawn in, and the only place the nesting is worked out.
- * Orphans, whose parent was deleted out from under them mid-render, are shown
- * at the top level rather than dropped.
- */
+function TagRowItem({
+  tag,
+  depth,
+  first,
+  open,
+  onToggle,
+  onEdit,
+  onRemoved,
+}: {
+  tag: Tag;
+  depth: number;
+  first: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onEdit: () => void;
+  onRemoved: () => void;
+}) {
+  const state = useStore();
+  const [assigning, setAssigning] = React.useState(false);
+  const [adding, setAdding] = React.useState(false);
+  const [draft, setDraft] = React.useState('');
+  const [asking, setAsking] = React.useState(false);
+  const [question, setQuestion] = React.useState('');
+
+  React.useEffect(() => {
+    if (open) return;
+    setAssigning(false);
+    setAdding(false);
+    setAsking(false);
+  }, [open]);
+
+  const category = isCategory(state.tags, tag);
+  const under = state.tags.filter((t) => t.parentId === tag.id);
+  const carrying = taggableTargets(state).filter((target) =>
+    target.kind === 'ask' && category
+      ? target.categoryId === tag.id
+      : targetHasTag(state, target, tag),
+  ).length;
+
+  const addChild = () => {
+    const name = draft.trim();
+    if (!name) return;
+    const made = actions.addTag(name, 'tag', tag.color, tag.id);
+    if (!made) {
+      toast(`You already have a label called ${name}`);
+      return;
+    }
+    setDraft('');
+    setAdding(false);
+    toast(`${name} added under ${tag.label}`);
+  };
+
+  const addQuestion = () => {
+    const text = question.trim();
+    if (!text) return;
+    const made = actions.addAsk(text, DEFAULT_ASK_TIME, DEFAULT_ASK_TYPE);
+    actions.toggleAskLabel(made.id, tag.id);
+    setQuestion('');
+    setAsking(false);
+    void syncAsks(getState());
+    toast(`Asked at ${DEFAULT_ASK_TIME} daily, under ${tag.label}.`);
+  };
+
+  const remove = () => {
+    const kind = category ? 'Category' : 'Tag';
+    actions.removeTag(tag.id);
+    onRemoved();
+    toast(
+      under.length > 0
+        ? `${tag.label} removed · ${under.length} ${under.length === 1 ? 'tag' : 'tags'} now on their own`
+        : `${kind} ${tag.label} removed`,
+    );
+  };
+
+  const summary = [
+    category && under.length > 0
+      ? `${under.length} ${under.length === 1 ? 'tag' : 'tags'}`
+      : null,
+    carrying > 0 ? `${carrying} ${carrying === 1 ? 'question' : 'questions'}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <View style={[styles.rowBlock, !first && depth === 0 && styles.rowDivided]}>
+      <Pressable
+        style={[
+          styles.row,
+          depth > 0 && styles.rowChildIndent,
+        ]}
+        onPress={onToggle}
+      >
+        {depth > 0 && <View style={[styles.treeGuideLine, { backgroundColor: tag.color + '60' }]} />}
+        <TagGlyph name={tag.icon} color={tag.color} size={depth > 0 ? 15 : 18} />
+        <View style={styles.rowBody}>
+          <Text
+            style={[
+              styles.rowLabel,
+              depth > 0 ? styles.childLabel : styles.categoryLabel,
+              { color: tag.color },
+            ]}
+            numberOfLines={1}
+          >
+            {tag.label}
+          </Text>
+        </View>
+        {summary ? <Text style={styles.rowCountBadge}>{summary}</Text> : null}
+        <Text style={[styles.chevron, open && styles.chevronOpen]}>⌄</Text>
+      </Pressable>
+
+      {/* Expanded Action Bar */}
+      {open && (
+        <View style={[styles.actionsRow, depth > 0 && styles.actionsChildIndent]}>
+          <Pressable onPress={onEdit} style={styles.actionPill}>
+            <Text style={styles.actionPillText}>✎ Edit</Text>
+          </Pressable>
+          {category && (
+            <Pressable onPress={() => setAdding((was) => !was)} style={styles.actionPill}>
+              <Text style={styles.actionPillText}>{adding ? '− Tag' : '+ Tag'}</Text>
+            </Pressable>
+          )}
+          <Pressable onPress={() => setAsking((was) => !was)} style={styles.actionPill}>
+            <Text style={styles.actionPillText}>{asking ? '− Question' : '+ Question'}</Text>
+          </Pressable>
+          <Pressable onPress={() => setAssigning((was) => !was)} style={styles.actionPill}>
+            <Text style={styles.actionPillText}>
+              {carrying > 0 ? `Assign (${carrying})` : 'Assign'}
+            </Text>
+          </Pressable>
+          <Pressable onPress={remove} style={[styles.actionPill, styles.actionPillDanger]}>
+            <Text style={styles.actionDangerText}>Delete</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {open && adding && (
+        <View style={[styles.addRow, depth > 0 && styles.addRowChildIndent]}>
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={`Tag name under ${tag.label}...`}
+            placeholderTextColor={color.inkFaint}
+            autoFocus
+            autoCapitalize="none"
+            returnKeyType="done"
+            onSubmitEditing={addChild}
+            style={styles.addInput}
+          />
+          <Pressable
+            onPress={addChild}
+            disabled={!draft.trim()}
+            style={[styles.addButton, !draft.trim() && styles.addButtonOff]}
+          >
+            <Text style={styles.addButtonText}>Add Tag</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {open && asking && (
+        <View style={[styles.addRow, depth > 0 && styles.addRowChildIndent]}>
+          <TextInput
+            value={question}
+            onChangeText={setQuestion}
+            placeholder={`Question under ${tag.label}...`}
+            placeholderTextColor={color.inkFaint}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={addQuestion}
+            style={styles.addInput}
+          />
+          <Pressable
+            onPress={addQuestion}
+            disabled={!question.trim()}
+            style={[styles.addButton, !question.trim() && styles.addButtonOff]}
+          >
+            <Text style={styles.addButtonText}>Add Question</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {open && assigning && <AppliesAll tag={tag} depth={depth} />}
+    </View>
+  );
+}
+
 function ordered(tags: Tag[]): { tag: Tag; depth: number }[] {
   const out: { tag: Tag; depth: number }[] = [];
   const has = (id: string) => tags.some((t) => t.id === id);
@@ -313,8 +556,6 @@ function ordered(tags: Tag[]): { tag: Tag; depth: number }[] {
       const under = tag.parentId && has(tag.parentId) ? tag.parentId : undefined;
       if (under !== parent) continue;
       out.push({ tag, depth });
-      // Depth is capped only by the store's loop guard; nothing here needs a
-      // limit, because a tree with no cycles always terminates.
       walk(tag.id, depth + 1);
     }
   };
@@ -323,13 +564,6 @@ function ordered(tags: Tag[]): { tag: Tag; depth: number }[] {
   return out;
 }
 
-/**
- * Whether `candidate` sits somewhere below `tag`.
- *
- * Used to keep a tag from being offered its own descendant as a parent, which
- * would make a loop the store would then refuse — better not to offer it than
- * to offer it and do nothing.
- */
 function descends(tags: Tag[], candidate: Tag, tag: Tag | null): boolean {
   if (!tag) return false;
   const seen = new Set<string>();
@@ -342,59 +576,71 @@ function descends(tags: Tag[], candidate: Tag, tag: Tag | null): boolean {
   return false;
 }
 
-/**
- * The questions and triggers a tag is attached to.
- *
- * Both lists in one place because they are the same decision — "this label
- * belongs on that" — and splitting them by what kind of thing it is would make
- * the user hold the distinction the app already knows.
- */
-function Applies({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
+type TaggableKind = 'ask' | 'meal' | 'person' | 'idea' | 'task' | 'meeting' | 'place';
+type TaggableTarget = {
+  id: string;
+  label: string;
+  kind: TaggableKind;
+  categoryId?: string;
+  tagIds?: string[];
+};
+
+function taggableTargets(state: ReturnType<typeof useStore>): TaggableTarget[] {
+  return [
+    ...state.asks.map((item) => ({ id: item.id, label: item.question, kind: 'ask' as const, categoryId: item.categoryId, tagIds: item.tagIds })),
+    ...state.meals.map((item) => ({ id: item.id, label: `Meal · ${item.text}`, kind: 'meal' as const, tagIds: item.tagIds })),
+    ...state.people.map((item) => ({ id: item.id, label: `Person · ${item.name}`, kind: 'person' as const, tagIds: item.tagIds })),
+    ...state.ideas.map((item) => ({ id: item.id, label: `Idea · ${item.text}`, kind: 'idea' as const, tagIds: item.tagIds })),
+    ...state.tasks.map((item) => ({ id: item.id, label: `Task · ${item.text}`, kind: 'task' as const, tagIds: item.tagIds })),
+    ...state.meetings.map((item) => ({ id: item.id, label: `Meeting · ${item.title}`, kind: 'meeting' as const, tagIds: item.tagIds })),
+    ...state.places.map((item) => ({ id: item.id, label: `Place · ${item.name}`, kind: 'place' as const, tagIds: item.tagIds })),
+  ];
+}
+
+function targetHasTag(state: ReturnType<typeof useStore>, target: TaggableTarget, tag: Tag): boolean {
+  if ((target.tagIds ?? []).includes(tag.id)) return true;
+  if (!isCategory(state.tags, tag)) return false;
+  return (target.tagIds ?? []).some((id) => state.tags.find((candidate) => candidate.id === id)?.parentId === tag.id);
+}
+
+function AppliesAll({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
   const state = useStore();
-  /**
-   * Questions, and only questions.
-   *
-   * Not triggers: a trigger is a moment rather than a subject, and it carries
-   * the questions that do have subjects. Not the two daily reminders either —
-   * they are tagged on their own rows on the Questions screen, where their
-   * names are, rather than turning up here as two chips that read like
-   * questions and are not.
-   *
-   * Every question, including ones already tagged, so this reads as the list
-   * to tick down rather than a list of leftovers.
-   */
-  const targets = state.asks;
-
-  if (targets.length === 0) return null;
-
+  const targets = taggableTargets(state);
+  const category = isCategory(state.tags, tag);
+  if (targets.length === 0) {
+    return (
+      <View style={[styles.appliesContainer, depth > 0 && { paddingLeft: 28 }]}>
+        <Text style={styles.appliesEmpty}>Nothing to tag yet. Add a question or journal entry first.</Text>
+      </View>
+    );
+  }
   return (
-    <View style={[styles.applies, depth > 0 && { paddingLeft: 14 + depth * 18 + 16 }]}>
-      <Text style={styles.appliesLabel}>On questions</Text>
-      <View style={styles.appliesRow}>
+    <View style={[styles.appliesContainer, depth > 0 && { paddingLeft: 28 }]}>
+      <Text style={styles.appliesTitle}>
+        {category ? `Tap an item to file under ${tag.label}:` : `Tap an item to tag with ${tag.label}:`}
+      </Text>
+      <View style={styles.appliesChipGroup}>
         {targets.map((target) => {
-          const on = (target.tagIds ?? []).includes(tag.id);
+          const on = target.kind === 'ask' && category ? target.categoryId === tag.id : targetHasTag(state, target, tag);
           return (
             <Pressable
-              key={target.id}
-              onPress={() => actions.toggleTagOn({ kind: 'ask', id: target.id }, tag.id)}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: on }}
-              accessibilityLabel={`${tag.label} on ${target.question}`}
+              key={`${target.kind}:${target.id}`}
+              onPress={() => target.kind === 'ask' ? actions.toggleAskLabel(target.id, tag.id) : actions.toggleTagOnEntry({ kind: target.kind, id: target.id }, tag.id)}
               style={({ pressed }) => [
-                styles.target,
-                on && { borderColor: tag.color },
+                styles.targetChip,
+                on && { borderColor: tag.color, backgroundColor: tag.color + '12' },
                 pressed && styles.pressed,
               ]}
             >
               <Text
                 style={[
-                  styles.targetText,
+                  styles.targetChipText,
                   { color: on ? tag.color : color.inkSoft },
-                  on && styles.targetOn,
+                  on && styles.targetChipTextActive,
                 ]}
                 numberOfLines={1}
               >
-                {target.question}
+                {target.label}
               </Text>
             </Pressable>
           );
@@ -406,106 +652,312 @@ function Applies({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 14 },
-  card: { padding: 14, gap: 10 },
+  content: { padding: 16, gap: 16 },
 
-  previewRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
-  preview: { ...type.body, fontFamily: 'InterSemiBold', flex: 1 },
-
-  input: {
-    ...type.body,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-
-  groupLabel: { ...type.small, fontSize: 11, color: color.inkFaint, marginTop: 4 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  swatch: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
-    borderWidth: 1.5,
-    borderColor: color.line,
+  // List Header
+  listHead: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
   },
-  swatchLetter: { ...type.body, fontFamily: 'InterBold', fontSize: 17 },
-  parent: {
+  sectionTitle: { ...type.h3, fontSize: 17 },
+  badgePill: {
+    backgroundColor: color.line,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: radius.full,
-    borderWidth: 1.5,
-    borderColor: color.line,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    maxWidth: '100%',
   },
-  parentText: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.inkSoft },
-  hint: { ...type.small, fontSize: 11, color: color.inkFaint, marginBottom: 4 },
-  under: { ...type.small, fontSize: 11, color: color.inkFaint },
+  badgeText: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.inkSoft },
 
-  actions: { flexDirection: 'row', gap: 8, marginTop: 6 },
-  save: {
-    flex: 1,
-    backgroundColor: color.primary,
-    borderRadius: radius.md,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  saveOff: { backgroundColor: color.inkFaint },
-  saveText: { ...type.button, color: color.onAccent },
-  ghost: {
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.md,
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    alignItems: 'center',
-  },
-  ghostText: { ...type.button, color: color.ink },
+  // Cards
+  listCard: { borderRadius: radius.xl, overflow: 'hidden' },
+  emptyCard: { padding: 20, gap: 12 },
+  emptyText: { ...type.bodyMuted, fontSize: 14 },
 
-  listHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  count: { ...type.small, fontSize: 11 },
-  empty: { padding: 16 },
-  emptyText: { ...type.small, color: color.inkSoft },
-  list: { overflow: 'hidden' },
+  // Sample Box
+  sampleBox: { gap: 8, marginTop: 8, paddingLeft: 4 },
+  sampleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sampleChild: { paddingLeft: 20, position: 'relative' },
+  sampleParent: { ...type.body, fontFamily: font.semibold },
+  sampleText: { ...type.small, color: color.inkSoft },
+  sampleTagNote: { ...type.small, fontSize: 10, color: color.inkFaint },
+  tagChip: {
+    backgroundColor: color.primaryFixed,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+  },
+  tagChipText: { ...type.small, fontSize: 10, fontFamily: font.semibold, color: color.primaryInk },
+  guideLine: {
+    position: 'absolute',
+    left: 8,
+    top: -2,
+    bottom: 8,
+    width: 2,
+    backgroundColor: color.line,
+    borderRadius: 1,
+  },
+
+  // Row Item
+  rowBlock: { paddingBottom: 0 },
+  rowDivided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    position: 'relative',
+  },
+  rowChildIndent: { paddingLeft: 34 },
+  treeGuideLine: {
+    position: 'absolute',
+    left: 20,
+    top: 0,
+    bottom: 0,
+    width: 2,
+    borderRadius: 1,
+  },
+  rowBody: { flex: 1 },
+  rowLabel: { ...type.body },
+  categoryLabel: { fontFamily: font.semibold, fontSize: 15 },
+  childLabel: { fontFamily: font.medium, fontSize: 14 },
+  rowCountBadge: {
+    ...type.small,
+    fontSize: 11,
+    color: color.inkFaint,
+    backgroundColor: color.surface,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+  },
+  chevron: { ...type.small, fontSize: 12, color: color.inkFaint, marginLeft: 2 },
+  chevronOpen: { transform: [{ rotate: '180deg' }] },
+
+  // Row Action Buttons
+  actionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    marginTop: -2,
+  },
+  actionsChildIndent: { paddingLeft: 34 },
+  actionPill: {
+    backgroundColor: color.surface,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  actionPillText: { ...type.small, fontSize: 12, fontFamily: font.medium, color: color.ink },
+  actionPillDanger: { borderColor: '#fecaca', backgroundColor: '#fef2f2' },
+  actionDangerText: { ...type.small, fontSize: 12, fontFamily: font.medium, color: color.danger },
+
+  // Inline Add Inputs
+  addRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+  },
+  addRowChildIndent: { paddingLeft: 34 },
+  addInput: {
+    ...type.small,
+    flex: 1,
+    color: color.ink,
+    borderRadius: radius.md,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  addButton: {
+    backgroundColor: color.primary,
+    borderRadius: radius.md,
     paddingHorizontal: 14,
-    paddingVertical: 13,
+    paddingVertical: 9,
+    justifyContent: 'center',
   },
-  rowBlock: { paddingBottom: 2 },
-  branch: { ...type.small, color: color.inkFaint, marginRight: -2 },
-  rowChild: { fontFamily: 'InterMedium', fontSize: 14 },
-  sample: {
-    gap: 6,
-    marginTop: 12,
-    marginBottom: 12,
-    paddingLeft: 2,
-  },
-  sampleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  sampleChild: { paddingLeft: 16 },
-  sampleParent: { ...type.body, fontFamily: 'InterSemiBold', color: color.inkFaint },
-  sampleText: { ...type.small, color: color.inkFaint },
-  divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
-  applies: { paddingHorizontal: 14, paddingBottom: 10, gap: 5 },
-  appliesLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint },
-  appliesRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  target: {
+  addButtonOff: { backgroundColor: color.inkFaint },
+  addButtonText: { ...type.button, fontSize: 12, color: color.onAccent },
+
+  // Applies Container
+  appliesContainer: { paddingHorizontal: 16, paddingBottom: 14, gap: 8 },
+  appliesTitle: { ...type.eyebrow, fontSize: 10, color: color.inkSoft },
+  appliesEmpty: { ...type.small, color: color.inkFaint },
+  appliesChipGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  targetChip: {
     borderRadius: radius.full,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
-    paddingHorizontal: 10,
+    backgroundColor: color.surface,
+    paddingHorizontal: 12,
     paddingVertical: 5,
-    maxWidth: '100%',
   },
-  targetText: { ...type.small, fontSize: 11 },
-  targetOn: { fontFamily: 'InterSemiBold' },
+  targetChipText: { ...type.small, fontSize: 11 },
+  targetChipTextActive: { fontFamily: font.semibold },
+
+  // Composer / Form Card
+  formCard: { padding: 18, gap: 16, borderRadius: radius.xl },
+  formHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  formTitle: { ...type.h3, fontSize: 16 },
+  closeBtn: { fontSize: 16, color: color.inkFaint, padding: 4 },
+
+  // Segmented Switcher
+  segmentedContainer: {
+    flexDirection: 'row',
+    backgroundColor: color.surface,
+    borderRadius: radius.lg,
+    padding: 3,
+  },
+  segmentTab: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: radius.md - 2,
+  },
+  segmentActive: {
+    backgroundColor: color.card,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  segmentText: { ...type.small, fontSize: 13, fontFamily: font.medium, color: color.inkSoft },
+  segmentTextActive: { fontFamily: font.semibold, color: color.ink },
+
+  // Parent Category Section
+  parentSection: { gap: 8 },
+  chipStrip: { gap: 8, paddingRight: 4, alignItems: 'center' },
+  parentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  parentChipText: { ...type.small, fontSize: 12, fontFamily: font.medium },
+
+  // Input Box
+  nameContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.lg,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    backgroundColor: color.surface,
+  },
+  iconBoxPreview: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nameInput: {
+    flex: 1,
+    ...type.body,
+    fontFamily: font.semibold,
+    paddingVertical: 8,
+  },
+
+  // Picker Sections
+  pickerSection: { gap: 8 },
+  fieldLabel: { ...type.eyebrow, fontSize: 10, color: color.inkSoft },
+  swatchStrip: { gap: 10, paddingRight: 4, alignItems: 'center' },
+
+  // Color Dots
+  colorWrapper: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  colorDot: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+  },
+  colorDotActive: {
+    transform: [{ scale: 0.9 }],
+  },
+  colorRing: {
+    position: 'absolute',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 2,
+  },
+
+  // Icon Chips
+  iconChip: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.lg,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  // Form Footer Actions
+  formActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  cancelBtn: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.lg,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelBtnText: { ...type.button, fontSize: 14, color: color.ink },
+  saveBtn: {
+    flex: 1,
+    backgroundColor: color.primary,
+    borderRadius: radius.lg,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveBtnDisabled: { backgroundColor: color.inkFaint },
+  saveBtnText: { ...type.button, fontSize: 14, color: color.onAccent },
+
+  // Floating Trigger Button
+  newBtnContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: color.card,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.xl,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  newBtnPlus: { fontSize: 18, color: color.primary, fontFamily: font.bold, marginTop: -2 },
+  newBtnLabel: { ...type.button, fontSize: 14, color: color.ink, fontFamily: font.semibold },
   pressed: { opacity: 0.7 },
-  rowBody: { flex: 1 },
-  rowLabel: { ...type.body, fontFamily: 'InterSemiBold' },
-  remove: { ...type.small, fontSize: 11, color: color.danger },
 });

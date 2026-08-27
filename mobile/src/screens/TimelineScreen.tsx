@@ -2,6 +2,7 @@ import React from 'react';
 import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CheckInTimeline } from '../components/CheckInTimeline';
+import { ResponsesSheet } from '../components/ResponsesSheet';
 import { CalendarIcon, MonthPicker } from '../components/MonthPicker';
 import { Card, EmptyState } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
@@ -14,6 +15,7 @@ import { readiness } from '../lib/health';
 import {
   checkPoints,
   pendingPrompts,
+  promptsFor,
   slotSeenId,
   weekCheckIns,
   type CheckQuestion,
@@ -162,8 +164,13 @@ export function TimelineScreen({
       weekCheckIns(state, now, weekEnd).map((day) => ({
         ...day,
         score: dayFeeling(state, day.date).score,
+        // Per day, under the column it belongs to — see the note in WeekStrip.
+        // A future day has nothing outstanding because it has not happened, and
+        // showing it a 0 would read as a day already dealt with.
+        unanswered: day.future ? 0 : promptsFor(state, day.date).length,
+        answered: timeline.filter((event) => event.date === day.date).length,
       })),
-    [state, weekEnd], // eslint-disable-line react-hooks/exhaustive-deps
+    [state, timeline, weekEnd], // eslint-disable-line react-hooks/exhaustive-deps
   );
   /**
    * What has been recorded under the selected chip, across the week on screen.
@@ -188,7 +195,24 @@ export function TimelineScreen({
   );
   // A day that is over has no "waiting": nothing on it is still going to be
   // asked, whatever it left unanswered.
+  /**
+   * What is still outstanding on the day being looked at.
+   *
+   * `pendingPrompts` reads the clock, so it only means anything about today —
+   * hence the second branch. A past day is not asking anything *now*, but it
+   * still has questions that were never answered, and `promptsFor` is the same
+   * rule with the clock taken out. The rail has always used the first number;
+   * the bar above it needs the second, or every day but today would claim to
+   * have nothing outstanding.
+   */
   const waiting = isToday ? pendingPrompts(state).length : 0;
+  const unanswered = React.useMemo(
+    () => promptsFor(state, selectedDate).length,
+    [state, selectedDate],
+  );
+
+  /** The sheet listing what the day's questions were answered with. */
+  const [responsesOpen, setResponsesOpen] = React.useState(false);
 
   /**
    * How far a swipe travels, decided by where it started.
@@ -313,6 +337,51 @@ export function TimelineScreen({
               onStep={(weeks) => step(7, weeks > 0 ? 1 : -1)}
               canGoForward={!isToday}
             />
+          </View>
+
+          {/* One line, not a card.
+              The counts live under their own day in the strip above; what is
+              left here is the pair of doors — answer what is outstanding, or
+              read back what is not. As a card this was two figures at 26pt
+              with a rule between them, a third of the screen spent saying what
+              seven columns already say. */}
+          <View style={styles.questionsBar}>
+            <Pressable
+              onPress={() => onCheckIn?.(undefined)}
+              disabled={!onCheckIn || unanswered === 0}
+              accessibilityRole="button"
+              accessibilityLabel={
+                unanswered === 0
+                  ? 'Nothing unanswered'
+                  : `${unanswered} unanswered. Opens the check-in.`
+              }
+              hitSlop={8}
+              style={({ pressed }) => [pressed && styles.pressed]}
+            >
+              <Text style={styles.questionsLink}>
+                {unanswered === 0 ? (
+                  <Text style={styles.questionsQuiet}>Nothing unanswered</Text>
+                ) : (
+                  `Answer ${unanswered} →`
+                )}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setResponsesOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel={`${events.length} answered. Opens the responses.`}
+              hitSlop={8}
+              style={({ pressed }) => [pressed && styles.pressed]}
+            >
+              <Text style={styles.questionsLink}>
+                {events.length === 0 ? (
+                  <Text style={styles.questionsQuiet}>Nothing answered yet</Text>
+                ) : (
+                  `See ${events.length} answered →`
+                )}
+              </Text>
+            </Pressable>
           </View>
 
           {/* The day's check-ins, for whichever day is selected. Sleep is
@@ -520,6 +589,14 @@ export function TimelineScreen({
         </View>
       </ScrollView>
 
+      {responsesOpen && (
+        <ResponsesSheet
+          events={events}
+          title={isToday ? "Today's responses" : `Responses · ${shortDate(selectedDate)}`}
+          onClose={() => setResponsesOpen(false)}
+        />
+      )}
+
       {monthOpen && (
         <MonthPicker
           selected={selectedDate}
@@ -638,6 +715,19 @@ function Half({ label, value, tone }: { label: string; value: number | null; ton
 }
 
 const styles = StyleSheet.create({
+  // Two doors on one line. The numbers they refer to are in the strip above,
+  // under the days they belong to.
+  questionsBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 2,
+    marginBottom: 6,
+  },
+  questionsLink: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.primaryInk },
+  questionsQuiet: { ...type.small, fontSize: 12, fontFamily: 'Inter', color: color.inkFaint },
+  pressed: { opacity: 0.7 },
   root: { flex: 1, backgroundColor: color.surface }, scroll: { flex: 1 }, content: { padding: 16, gap: 14 },
   dateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }, dateHeadText: { flexShrink: 1 }, dateSub: { ...type.small, marginTop: 2 }, headActions: { flexDirection: 'row', alignItems: 'center', gap: 10 }, iconButton: { padding: 4 }, todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 12, paddingVertical: 7 }, todayButtonText: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
   topGrid: { flexDirection: 'row', gap: 10 }, scoreCard: { flex: 1, padding: 14, minHeight: 128 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 8 }, scoreValue: { ...type.metric, color: color.primary }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 4 },

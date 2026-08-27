@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card, Rule } from '../components/primitives';
+import { CategoryPicker } from '../components/CategoryPicker';
 import { DayPicker } from '../components/DayPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
@@ -9,6 +10,16 @@ import { TagGlyph } from '../components/TagGlyph';
 import { TagRow } from '../components/TagRow';
 import { TimeField } from '../components/TimeField';
 import { TimePicker } from '../components/TimePicker';
+import {
+  PlaceFields,
+  TriggerBuilder,
+  WhenKind,
+  defaultLabel,
+  emptyPlaceWhen,
+  placeLine,
+  placeReady,
+  type PlaceWhen,
+} from '../components/TriggerBuilder';
 import { toast } from '../components/Toast';
 import {
   OFFSETS,
@@ -19,28 +30,36 @@ import {
   relationLabel,
 } from '../lib/asks';
 import { fromMinutes, minutesOfDay } from '../lib/date';
-import { silencingIds } from '../lib/prompts';
+import { triggerLive } from '../lib/triggers';
+import {
+  ALWAYS_ASKED,
+  SLOT_LABEL,
+  builtInBySlot,
+  silencingIds,
+  type BuiltIn,
+} from '../lib/prompts';
 import {
   REMINDERS_SUPPORTED,
   disableAll,
   ensurePermission,
   resyncAll,
   syncAsks,
-  syncBreaks,
   syncTriggers,
 } from '../notify';
 import { actions, getState, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import {
   MAX_REMINDER_LABEL,
+  TAG_COLORS,
   TYPE_LABEL,
-  WEEKDAY_LABEL,
+  categoriesOf,
   daysLabel,
   type Ask,
   type AskAnchor,
   type EntryType,
   type Tag,
   type Trigger,
+  type TriggerWhen,
 } from '../types';
 
 /**
@@ -54,6 +73,18 @@ import {
  * Times come from a short list rather than a free picker: a question that
  * fires at 20:00 is no worse for not firing at 20:07. The list is chosen from
  * rather than tapped through — see `Select` for why that changed.
+ *
+ * The saved questions read as a list under headings of the user's own. A
+ * heading is a top-level tag — a category, in the words the Tags screen uses —
+ * and one can be made here mid-sentence rather than by going there for it. The
+ * form asks for it first and the finer labels under it second, which is the
+ * order the list itself is drawn in.
+ *
+ * What raises a question — a time of day or a place — is built in the form
+ * too, rather than on another screen; see `TriggerPicker`.
+ * Breaks used to sit at the foot of this screen
+ * and have moved to Triggers, which is where everything that decides when the
+ * app speaks now lives; this screen decides what it asks.
  */
 
 
@@ -68,6 +99,45 @@ const TYPES: EntryType[] = ['idea', 'task', 'meal', 'emotion', 'person', 'meetin
  */
 const anchorKey = (kind: AskAnchor['kind'], ref: string) => `${kind}:${ref}`;
 const NO_ANCHOR = 'none';
+
+/**
+ * The tags a question may wear: all of them, minus the categories themselves.
+ *
+ * These were once narrowed to the chosen category's own, on the reasoning that
+ * filing under Health should offer Health's tags. It read as a bug. Picking a
+ * category emptied the row — a category with nothing under it yet offers
+ * nothing at all — so choosing where a question filed appeared to delete the
+ * labels you were about to use.
+ *
+ * Sorting is the repair, not filtering. The heading is chosen first — coarse
+ * before fine, the same order the saved list is drawn in — and its own labels
+ * lead the row, with everything else still reachable behind them. Picking one
+ * from another heading re-files the question, which is the fastest way to
+ * correct a heading chosen too quickly.
+ *
+ * Categories are kept out of this row entirely: they have their own control
+ * above, and a label in both would be the same word meaning two different
+ * things a centimetre apart.
+ */
+function offeredTags(tags: Tag[], categoryId?: string): Tag[] {
+  const categories = categoriesOf(tags);
+  const offered = tags.filter((tag) => !categories.some((c) => c.id === tag.id));
+  if (!categoryId) return offered;
+  // Sorted, not filtered. The heading is chosen first now, so its own labels
+  // are the ones being reached for and they lead — but the rest stay on the
+  // row, because picking one from elsewhere is how a question gets re-filed,
+  // and a row that emptied itself when a heading was chosen read as a bug.
+  return [
+    ...offered.filter((tag) => tag.parentId === categoryId),
+    ...offered.filter((tag) => tag.parentId !== categoryId),
+  ];
+}
+
+/** The category a tag lives in, if that category is still there. */
+function categoryOfTag(tags: Tag[], tagId: string): string | undefined {
+  const parent = tags.find((t) => t.id === tagId)?.parentId;
+  return parent && tags.some((t) => t.id === parent) ? parent : undefined;
+}
 
 export function QuestionsScreen({
   onBack,
@@ -92,6 +162,24 @@ export function QuestionsScreen({
   const [tagIds, setTagIds] = React.useState<string[]>([]);
   /** Triggers that will raise it, on top of whatever clock it is given. */
   const [triggerIds, setTriggerIds] = React.useState<string[]>([]);
+  /** Which heading it files under. Undefined is uncategorised. */
+  const [categoryId, setCategoryId] = React.useState<string | undefined>(undefined);
+  /**
+   * Whether this question is asked at a time or on reaching a place.
+   *
+   * The two are one question — *when should this be asked?* — so they are one
+   * control. A place answer was reachable only through "Raised by · + New",
+   * which is a sentence about triggers rather than about being asked
+   * somewhere, and anyone looking for it went to "Ask at" and found a clock
+   * with no way out of the clock.
+   *
+   * What each one builds is still different underneath, and has to be: a time
+   * is the question's own `time` field, and a place is a geofence, which only
+   * a trigger can hold. `add` makes that trigger and hands the question to it.
+   */
+  const [asking, setAsking] = React.useState<'time' | 'place'>('time');
+  /** Where it is asked, while `asking` is 'place'. */
+  const [where, setWhere] = React.useState<PlaceWhen>(() => emptyPlaceWhen());
   /**
    * Whether the anchor controls are showing.
    *
@@ -100,11 +188,55 @@ export function QuestionsScreen({
    * clock time", which is a row of text saying that a feature is not in use.
    */
   const [advanced, setAdvanced] = React.useState(false);
+  /**
+   * Whether the new-question form is open. Closed is the resting state.
+   *
+   * The form used to stand permanently at the top of the page: a text field, a
+   * trigger row, a category, tags, a clock, a filing type and a day picker —
+   * most of a screen's worth of controls, above the list of questions they
+   * make. Writing a question is the rare visit; reading what the app asks is
+   * every other one, and the page opened on the wrong one.
+   */
+  const [composing, setComposing] = React.useState(false);
+  const [expandedId, setExpandedId] = React.useState<string | null>(null);
 
-  const toggleTag = (tagId: string) =>
-    setTagIds((current) =>
-      current.includes(tagId) ? current.filter((t) => t !== tagId) : [...current, tagId],
-    );
+  const toggleExpand = React.useCallback((id: string) => {
+    setExpandedId((current) => (current === id ? null : id));
+  }, []);
+
+  /**
+   * A category written on this screen rather than on the Tags screen.
+   *
+   * It is a tag, so it needs the two things every tag has and this form has no
+   * room to ask for. The icon is the one the Tags screen draws parents with,
+   * and the colour is taken in turn, so a few categories made in a row are
+   * still tellable apart at a glance. Both are editable where tags are edited.
+   */
+  const createCategory = (label: string) =>
+    actions.addTag(label, 'box', TAG_COLORS[categories.length % TAG_COLORS.length]);
+
+  /**
+   * Puts a tag on the question, and files the question where that tag lives.
+   *
+   * The same rule the Tags screen assigns by — see `toggleAskLabel`. A tag only
+   * means anything inside its own category, so picking one from a different
+   * category moves the question rather than leaving it filed under a heading
+   * the label does not belong to. The tags already chosen belonged to the old
+   * heading, which is why this replaces them rather than appending.
+   */
+  const toggleTag = (tagId: string) => {
+    if (tagIds.includes(tagId)) {
+      setTagIds(tagIds.filter((t) => t !== tagId));
+      return;
+    }
+    const parent = categoryOfTag(state.tags, tagId);
+    if (parent && parent !== categoryId) {
+      setCategoryId(parent);
+      setTagIds([tagId]);
+      return;
+    }
+    setTagIds([...tagIds, tagId]);
+  };
 
   const toggleTrigger = (triggerId: string) =>
     setTriggerIds((current) =>
@@ -122,6 +254,15 @@ export function QuestionsScreen({
    */
   const raised = triggerIds.length > 0;
 
+  /** The top of the tag tree — see `Tag`. Both the picker and the list use it. */
+  const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
+
+  /** Every tag, minus the categories, the chosen heading's own first. */
+  const offered = React.useMemo(
+    () => offeredTags(state.tags, categoryId),
+    [state.tags, categoryId],
+  );
+
   const options = React.useMemo(() => anchorOptions(state), [state]);
   const anchored = anchor
     ? options.find((o) => o.kind === anchor.kind && o.ref === anchor.ref)
@@ -134,6 +275,47 @@ export function QuestionsScreen({
         Math.max(0, Math.min(1439, minutesOfDay(anchored.time) + (anchor?.offset ?? 0))),
       )
     : time;
+
+  /**
+   * The saved questions, under their headings.
+   *
+   * Creation order for the headings rather than alphabetical: the categories
+   * were made in the order the questions were thought of, and re-sorting them
+   * would shuffle a list the user has a spatial memory of. Uncategorised comes
+   * last, and only calls itself that when there is something above it to be
+   * uncategorised in contrast to — a journal with no categories at all reads as
+   * one plain list, exactly as it did before any of this existed.
+   */
+  const grouped = React.useMemo(() => {
+    const bucket = new Map<string, Ask[]>();
+    for (const ask of asks) {
+      // A category deleted out from under a question leaves it loose rather
+      // than filed under a heading that is no longer drawn anywhere. So does
+      // one that has since been filed under something else and stopped being a
+      // category at all.
+      const key =
+        ask.categoryId && categories.some((c) => c.id === ask.categoryId) ? ask.categoryId : '';
+      const list = bucket.get(key);
+      if (list) list.push(ask);
+      else bucket.set(key, [ask]);
+    }
+
+    const out: { key: string; category: Tag | null; heading: string | null; rows: Ask[] }[] = [];
+    for (const category of categories) {
+      const rows = bucket.get(category.id);
+      if (rows?.length) out.push({ key: category.id, category, heading: category.label, rows });
+    }
+    const loose = bucket.get('');
+    if (loose?.length) {
+      out.push({
+        key: '',
+        category: null,
+        heading: out.length > 0 ? 'Uncategorised' : null,
+        rows: loose,
+      });
+    }
+    return out;
+  }, [asks, categories]);
 
   /** The list is keyed by a single string, so kind and ref travel together. */
   const pickAnchor = (key: string) => {
@@ -158,28 +340,75 @@ export function QuestionsScreen({
     void syncTriggers(getState());
   }, []);
 
+  /**
+   * Whether the form has an answer to every question it is asking.
+   *
+   * The words are the only hard requirement in the time case. Asking at a
+   * place needs the place: a fence with no coordinates is not a question that
+   * arrives late, it is one that can never arrive.
+   */
+  const ready =
+    !!draft.trim() && (asking === 'time' || placeReady(state.places, where));
+
   const add = async () => {
     const question = draft.trim();
     if (!question) return;
+    if (!ready) return;
+
+    const atPlace = asking === 'place';
 
     // The resolved time goes in as the clock time too: it is what the question
-    // falls back to if whatever it hangs off is ever deleted.
+    // falls back to if whatever it hangs off is ever deleted. A question asked
+    // at a place keeps one as well — it is what it falls back to if the fence
+    // is ever deleted, and `syncAsks` does not use it while a live trigger
+    // carries the question.
     const made = actions.addAsk(
       question,
       firesAt,
       kind,
-      anchored ? (anchor ?? undefined) : undefined,
+      !atPlace && anchored ? (anchor ?? undefined) : undefined,
     );
     if (days) actions.updateAsk(made.id, { days });
     if (tagIds.length > 0) actions.updateAsk(made.id, { tagIds });
+    if (categoryId) actions.updateAsk(made.id, { categoryId });
     // Written onto each trigger's own list, which is where the link lives —
     // a question does not hold its triggers, a trigger holds its questions.
     for (const triggerId of triggerIds) actions.toggleAskOnTrigger(triggerId, made.id);
+
+    /**
+     * "Ask me at the gym" is a geofence, and only a trigger can hold one.
+     *
+     * So the answer given on the Ask row becomes a real trigger, made here and
+     * carrying this question from birth. It is not hidden: it appears in the
+     * "Raised by" chips, on the Triggers screen, and can be given more
+     * questions or put in a routine like any other. The alternative — a place
+     * stored on the question itself — would be a second geofence mechanism
+     * that the scheduler, the day rail and the Triggers screen would all have
+     * to learn separately.
+     */
+    const fence: TriggerWhen | null = atPlace
+      ? { kind: 'place', placeId: where.placeId, on: where.on, after: where.after }
+      : null;
+    const built = fence
+      ? actions.addTrigger(
+          defaultLabel(fence, state.places.find((p) => p.id === where.placeId)?.name),
+          fence,
+          [made.id],
+          { days },
+        )
+      : null;
+
     setDraft('');
     setAnchor(null);
     setDays(undefined);
     setTagIds([]);
     setTriggerIds([]);
+    setAsking('time');
+    setWhere(emptyPlaceWhen());
+    setComposing(false);
+    // The category is deliberately kept. Questions arrive in runs — three
+    // about the body, then four about work — and re-picking the same heading
+    // for each of them is the app making you say something it already knows.
 
     if (!REMINDERS_SUPPORTED) {
       toast('Saved. Notifications need the phone app; the check-in will still ask.');
@@ -192,11 +421,14 @@ export function QuestionsScreen({
     }
     reschedule();
     toast(
-      anchored
-        ? `Asking ${relationLabel(anchor?.offset ?? 0, anchored.label)} — ${firesAt} today.`
-        : `Asking at ${firesAt}, daily.`,
+      built
+        ? `Asking ${placeLine(state.places, where)?.toLowerCase()} — saved as “${built.label}”.`
+        : anchored
+          ? `Asking ${relationLabel(anchor?.offset ?? 0, anchored.label)} — ${firesAt} today.`
+          : `Asking at ${firesAt}, daily.`,
     );
   };
+
 
   return (
     <View style={styles.root}>
@@ -208,285 +440,526 @@ export function QuestionsScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text style={[type.label, styles.label]}>Daily check-in</Text>
-        <CheckInCard />
-        <RemindersCard />
-
-        <Text style={[type.label, styles.label, styles.listGap]}>New question</Text>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="Did you walk today?"
-          placeholderTextColor={color.textMuted}
-          multiline
-          style={styles.input}
+        {/* The page opens on the question that brought you here — what is the
+            app asking me — rather than on the form for adding another. */}
+        <Disclosure
+          label="New question"
+          hint="Your wording, your clock, filed where you say"
+          open={composing}
+          onToggle={() => setComposing((was) => !was)}
         />
 
-        {/* First, because it is the question that changes the rest of the form.
-            A trigger is a moment the user named — six o'clock, arriving at the
-            gym — and it decides when this gets asked. Pick one and the clock
-            below is not just unnecessary, it is inert: a question a trigger
-            raises does not fire on its own time. See `syncAsks`. */}
-        <TriggerPicker
-          triggers={state.triggers}
-          chosen={triggerIds}
-          onToggle={toggleTrigger}
-          onNew={onOpenTriggers}
-        />
+        {composing && (
+          <Card style={styles.formCard}>
+            <View style={styles.formHeader}>
+              <Text style={styles.formTitle}>New Question</Text>
+              <Pressable onPress={() => setComposing(false)} hitSlop={8}>
+                <Text style={styles.closeBtn}>✕</Text>
+              </Pressable>
+            </View>
 
-        {/* What it is about, which is what makes the answer findable next to
-            everything else on the subject. Draws nothing until there are tags. */}
-        <TagRow tags={state.tags} chosen={tagIds} onToggle={toggleTag} />
+            {/* Question Text Box */}
+            <View style={styles.inputContainer}>
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                placeholder="Did you walk today? (Type your question...)"
+                placeholderTextColor={color.inkFaint}
+                multiline
+                style={styles.input}
+              />
+            </View>
 
-        {/* The clock time is only in play while nothing else decides it. */}
-        {!raised && !anchored && (
-          <TimeField label="Ask at" title="What time?" value={time} onChange={setTime} />
+            {/* Category & Tags */}
+            <View style={styles.formSection}>
+              <Text style={styles.sectionHeader}>CATEGORY & TAGS</Text>
+              <CategoryPicker
+                categories={categories}
+                value={categoryId}
+                onChange={(next) => {
+                  setCategoryId(next);
+                  setTagIds([]);
+                }}
+                onCreate={createCategory}
+              />
+
+              <TagRow tags={offered} chosen={tagIds} onToggle={toggleTag} />
+            </View>
+
+            {/* Raised By Triggers */}
+            <View style={styles.formSection}>
+              <Text style={styles.sectionHeader}>RAISED BY (TRIGGERS)</Text>
+              <TriggerPicker
+                triggers={state.triggers}
+                chosen={triggerIds}
+                onToggle={toggleTrigger}
+                onNew={onOpenTriggers}
+              />
+            </View>
+
+            {/* Timing & Scheduling Block */}
+            {!raised && (
+              <View style={styles.formSection}>
+                <Text style={styles.sectionHeader}>WHEN TO ASK</Text>
+                <View style={styles.askWhen}>
+                  <WhenKind
+                    value={asking}
+                    onChange={(next) => {
+                      setAsking(next);
+                      if (next === 'place') setAnchor(null);
+                    }}
+                    labels={{ time: 'At a time', place: 'At a place' }}
+                  />
+                </View>
+
+                {!raised && asking === 'time' && !anchored && (
+                  <TimeField label="Ask at" title="What time?" value={time} onChange={setTime} />
+                )}
+
+                {!raised && asking === 'place' && (
+                  <>
+                    <PlaceFields value={where} onChange={setWhere} />
+                    <Text style={styles.askWhenLine}>
+                      {placeReady(state.places, where)
+                        ? `${placeLine(state.places, where)} · ${daysLabel(days)}`
+                        : 'Pick a place, or save the one you are standing in.'}
+                    </Text>
+                  </>
+                )}
+
+                {!raised && asking === 'time' && options.length > 0 && advanced && (
+                  <Select
+                    label="Relative to"
+                    title="Hang this off"
+                    value={anchored ? anchorKey(anchored.kind, anchored.ref) : NO_ANCHOR}
+                    options={[
+                      { value: NO_ANCHOR, label: 'Nothing — use a clock time' },
+                      ...options.map((o) => ({
+                        value: anchorKey(o.kind, o.ref),
+                        label: o.label,
+                        note: o.time,
+                      })),
+                    ]}
+                    onChange={pickAnchor}
+                  />
+                )}
+
+                {!raised && asking === 'time' && anchored && (
+                  <Select
+                    label="How long after"
+                    title={`How far from ${anchored.label}?`}
+                    value={String(anchor?.offset ?? 0)}
+                    options={OFFSETS.map((o) => ({
+                      value: String(o),
+                      label: offsetLabel(o),
+                      note: fromMinutes(
+                        Math.max(0, Math.min(1439, minutesOfDay(anchored.time) + o)),
+                      ),
+                    }))}
+                    onChange={(next) => setAnchor({ ...anchor!, offset: Number(next) })}
+                  />
+                )}
+
+                <Select
+                  label="File as"
+                  title="File the answer as"
+                  value={kind}
+                  options={TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
+                  onChange={setKind}
+                />
+
+                {!raised && <DayPicker days={days} onChange={setDays} />}
+
+                {!raised && asking === 'time' && !anchored && options.length > 0 && !advanced && (
+                  <Pressable
+                    onPress={() => setAdvanced(true)}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [pressed && styles.pressed]}
+                  >
+                    <Text style={styles.moreLink}>Hang it off something instead →</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            {/* Form Footer Action */}
+            <Pressable
+              onPress={() => void add()}
+              style={[styles.primary, !ready && styles.primaryOff]}
+              disabled={!ready}
+              accessibilityRole="button"
+            >
+              <Text style={styles.primaryText}>
+                {asking === 'place' && draft.trim() && !placeReady(state.places, where)
+                  ? 'Pick a place'
+                  : 'Add Question'}
+              </Text>
+            </Pressable>
+          </Card>
         )}
-
-        {!raised && options.length > 0 && advanced && (
-          <Select
-            label="Relative to"
-            title="Hang this off"
-            value={anchored ? anchorKey(anchored.kind, anchored.ref) : NO_ANCHOR}
-            options={[
-              { value: NO_ANCHOR, label: 'Nothing — use a clock time' },
-              ...options.map((o) => ({
-                value: anchorKey(o.kind, o.ref),
-                label: o.label,
-                note: o.time,
-              })),
-            ]}
-            onChange={pickAnchor}
-          />
-        )}
-
-        {!raised && anchored && (
-          <>
-            <Select
-              label="How long after"
-              title={`How far from ${anchored.label}?`}
-              value={String(anchor?.offset ?? 0)}
-              options={OFFSETS.map((o) => ({
-                value: String(o),
-                label: offsetLabel(o),
-                note: fromMinutes(
-                  Math.max(0, Math.min(1439, minutesOfDay(anchored.time) + o)),
-                ),
-              }))}
-              onChange={(next) => setAnchor({ ...anchor!, offset: Number(next) })}
-            />
-          </>
-        )}
-
-        <Select
-          label="File as"
-          title="File the answer as"
-          value={kind}
-          options={TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
-          onChange={setKind}
-        />
-
-        {/* Which days is the trigger's business once one is chosen — it has
-            its own, and two answers to the same question would disagree. */}
-        {!raised && <DayPicker days={days} onChange={setDays} />}
-
-        {/* Offered, not shown. One line that costs nothing until it is wanted,
-            in place of a control that was permanently saying it was unused. */}
-        {!raised && !anchored && options.length > 0 && !advanced && (
-          <Pressable
-            onPress={() => setAdvanced(true)}
-            accessibilityRole="button"
-            style={({ pressed }) => [pressed && styles.pressed]}
-          >
-            <Text style={styles.moreLink}>Hang it off something instead →</Text>
-          </Pressable>
-        )}
-
-        <Pressable
-          onPress={() => void add()}
-          style={[styles.primary, !draft.trim() && styles.primaryOff]}
-          disabled={!draft.trim()}
-          accessibilityRole="button"
-        >
-          <Text style={styles.primaryText}>Add question</Text>
-        </Pressable>
 
         <Text style={[type.label, styles.label, styles.listGap]}>
-          {asks.length === 0 ? 'Nothing set up yet' : `${asks.length} set up`}
+          {asks.length === 0 ? 'Your questions · none yet' : `Your questions · ${asks.length}`}
         </Text>
 
-        {asks.map((ask) => (
-          <AskRow key={ask.id} ask={ask} onChanged={reschedule} />
+        {asks.length === 0 && (
+          <Text style={styles.emptyNote}>
+            Nothing of your own yet. The app still asks its own, below.
+          </Text>
+        )}
+
+        {grouped.map((group) => (
+          <View key={group.key || 'loose'}>
+            {group.heading && (
+              <GroupHead
+                category={group.category}
+                heading={group.heading}
+                count={group.rows.length}
+              />
+            )}
+            {group.rows.map((ask) => (
+              <AskRow
+                key={ask.id}
+                ask={ask}
+                expanded={expandedId === ask.id}
+                onToggleExpand={() => toggleExpand(ask.id)}
+                onChanged={reschedule}
+              />
+            ))}
+          </View>
         ))}
 
-        <Breaks />
+        <BuiltIns expandedId={expandedId} onToggleExpand={toggleExpand} />
+
+        <Text style={[type.label, styles.label, styles.listGap]}>Reminders</Text>
+        <CheckInCard />
+        <RemindersCard />
       </ScrollView>
     </View>
   );
 }
 
-/** Break lengths worth offering. Stepped, like every other time in this app. */
-const LENGTHS = [5, 10, 15, 20, 30, 45, 60];
+/**
+ * A section that opens, with its own heading.
+ *
+ * The chevron turns rather than the label changing, because the label is what
+ * the section *is* and swapping it for "Close" would leave nothing on screen
+ * saying what is being closed.
+ */
+function Disclosure({
+  label,
+  hint,
+  open,
+  onToggle,
+}: {
+  label: string;
+  hint?: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onToggle}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={`${label}. ${open ? 'Open' : 'Closed'}.`}
+      style={({ pressed }) => [styles.disclosure, pressed && styles.pressed]}
+    >
+      <View style={styles.disclosureText}>
+        <Text style={styles.disclosureLabel}>{label}</Text>
+        {hint ? <Text style={styles.disclosureHint}>{hint}</Text> : null}
+      </View>
+      <Text style={[styles.chevron, open && styles.chevronOpen]}>⌄</Text>
+    </Pressable>
+  );
+}
 
 /**
- * When to stop and when to start again, by day of the week.
+ * The questions the app asks on its own, laid out by the hour they belong to.
  *
- * Each break schedules two notifications rather than one. The stop is the
- * reminder people ask for; the resume is the one that makes it safe to take —
- * a break with no end is why the ten-minute one becomes forty.
+ * These were invisible everywhere except inside the check-in that was asking
+ * them, which made this screen a list of the handful of questions the user had
+ * written and silent about the dozen the app asks daily — so "Questions" named
+ * a page that did not contain most of them. Read-only on purpose: they are
+ * what the app is for rather than a preference, and the switch for not being
+ * asked at all is the one at the foot of this page.
+ *
+ * Each slot says the hour it opens, so the list reads in the order the day
+ * happens rather than as a set of categories.
  */
-function Breaks() {
-  const { breaks } = useStore();
-
-  /**
-   * Every edit rewrites the whole schedule, same contract as the questions.
-   *
-   * The questions go with it because a break can be anchoring some of them:
-   * moving lunch has to move the notification for "half an hour before lunch"
-   * too, and that one is not in the break schedule at all.
-   */
-  const reschedule = React.useCallback(() => {
-    void syncBreaks(getState().breaks);
-    void syncAsks(getState());
-  }, []);
-
-  const toggle = async (on: boolean) => {
-    actions.setBreaks({ enabled: on });
-    if (!on) {
-      reschedule();
-      toast('Break reminders off.');
-      return;
-    }
-    if (!REMINDERS_SUPPORTED) {
-      toast('Saved. Break reminders need the phone app.');
-      return;
-    }
-    if (!(await ensurePermission())) {
-      toast('Saved, but notifications are off for this app.');
-      return;
-    }
-    reschedule();
-    toast(`${breaks.slots.length} breaks, ${breaks.days.length} days a week.`);
-  };
+function BuiltIns({
+  expandedId,
+  onToggleExpand,
+}: {
+  expandedId: string | null;
+  onToggleExpand: (id: string) => void;
+}) {
+  const slots = React.useMemo(() => builtInBySlot(), []);
+  const [open, setOpen] = React.useState(true);
 
   return (
-    <View style={styles.breaksBlock}>
-      <View style={styles.breaksHead}>
-        <Text style={[type.label, styles.breaksTitle]}>Breaks</Text>
-        <Switch
-          value={breaks.enabled}
-          onValueChange={(on) => void toggle(on)}
-          trackColor={{ true: color.primary, false: color.muted }}
-          thumbColor={color.surface}
+    <>
+      <View style={styles.listGap}>
+        <Disclosure
+          label="What the app asks"
+          hint="Built in, by the hour — answered in the check-in"
+          open={open}
+          onToggle={() => setOpen((was) => !was)}
         />
       </View>
 
-      <Text style={[type.label, styles.label]}>Days</Text>
-      <View style={styles.dayRow}>
-        {WEEKDAY_LABEL.map((name, day) => {
-          const on = breaks.days.includes(day);
-          return (
-            <Pressable
-              key={day}
-              onPress={() => {
-                actions.toggleBreakDay(day);
-                reschedule();
-              }}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              accessibilityLabel={name}
-              style={[styles.day, on && styles.dayOn]}
-            >
-              <Text style={[styles.dayText, on && styles.dayTextOn]}>{name}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {open && (
+        <>
+          {slots.map(({ slot, at, questions }) => (
+            <View key={slot} style={styles.slotBlock}>
+              <View style={styles.slotHead}>
+                <Text style={styles.slotTime}>{at}</Text>
+                <Text style={styles.slotName}>{SLOT_LABEL[slot]}</Text>
+              </View>
+              {questions.length === 0 ? (
+                <Text style={styles.slotEmpty}>Only the two below.</Text>
+              ) : (
+                questions.map((q) => (
+                  <BuiltInRow
+                    key={q.id}
+                    question={q}
+                    expanded={expandedId === q.id}
+                    onToggleExpand={() => onToggleExpand(q.id)}
+                  />
+                ))
+              )}
+            </View>
+          ))}
 
-      <Text style={[type.label, styles.label]}>
-        {breaks.slots.length === 0 ? 'No breaks set' : `${breaks.slots.length} a day`}
-      </Text>
-
-      {breaks.slots.map((slot) => (
-        <View key={slot.id} style={styles.slotRow}>
-          <View style={styles.slotText}>
-            <Text style={type.body}>{slot.label}</Text>
-            <Text style={styles.slotWhen}>
-              {slot.time} – {endOf(slot.time, slot.minutes)} · {slot.minutes} min
-            </Text>
+          {/* Listed once rather than folded into all five, which would read as
+              ten questions instead of two asked five times over. */}
+          <View style={styles.slotBlock}>
+            <View style={styles.slotHead}>
+              <Text style={styles.slotName}>Every check-in</Text>
+            </View>
+            {ALWAYS_ASKED.map((q) => (
+              <BuiltInRow
+                key={q.id}
+                question={q}
+                expanded={expandedId === q.id}
+                onToggleExpand={() => onToggleExpand(q.id)}
+              />
+            ))}
           </View>
+        </>
+      )}
+    </>
+  );
+}
 
-          {/* A picker rather than a stepper.
-              Stepping suited a list of nineteen hours; at five-minute steps the
-              same button is twenty-four taps to move a break by an hour, which
-              is a control that got worse as the data got better. */}
-          <TimeField
-            compact
-            value={slot.time}
-            label={`${slot.label} start`}
-            title={`${slot.label} starts at`}
-            onChange={(time) => {
-              actions.updateBreakSlot(slot.id, { time });
-              reschedule();
+/**
+ * One of the app's own questions: what it asks, where the answer goes, and
+ * what the user has attached to it.
+ *
+ * The wording, the timing and the shape of the answer stay the app's — those
+ * are what a built-in *is*, and a screen offering to edit them would be
+ * offering a different feature. What is the user's is where the answer files
+ * and what raises the question, so those two are editable and nothing else.
+ *
+ * Closed by default. Ten of these with their controls open is a wall, and the
+ * common visit to this section is reading what the app asks rather than
+ * changing it.
+ */
+function BuiltInRow({
+  question,
+  expanded,
+  onToggleExpand,
+}: {
+  question: BuiltIn;
+  expanded: boolean;
+  onToggleExpand: () => void;
+}) {
+  const state = useStore();
+
+  const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
+  const settings = state.builtIns[question.id] ?? {};
+  const raisedBy = state.triggers.filter((t) => t.askIds.includes(question.id));
+
+  // The same rule the user's own questions follow — see `offeredTags`.
+  const offered = offeredTags(state.tags, settings.categoryId);
+
+  const worn = [settings.categoryId, ...(settings.tagIds ?? [])]
+    .map((id) => state.tags.find((tag) => tag.id === id))
+    .filter((tag): tag is Tag => !!tag);
+
+  return (
+    <View style={styles.builtIn}>
+      <Pressable
+        onPress={onToggleExpand}
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`Expand ${question.question}`}
+        style={styles.builtInHead}
+      >
+        <View style={styles.builtInText}>
+          <Text style={styles.builtInQuestion}>{question.question}</Text>
+          {question.hint ? (
+            <Text style={styles.builtInHint} numberOfLines={2}>
+              {question.hint}
+            </Text>
+          ) : null}
+          <Attached
+            triggers={raisedBy}
+            tags={worn}
+            empty={expanded ? undefined : 'No trigger or tag — tap to add'}
+          />
+        </View>
+        <View style={styles.builtInSide}>
+          <Text style={styles.builtInType}>{TYPE_LABEL[question.type]}</Text>
+          <Text style={styles.chevronOpen}>{expanded ? '⌃' : '⌄'}</Text>
+        </View>
+      </Pressable>
+
+      {expanded && (
+        <View style={styles.builtInEditor}>
+          <CategoryPicker
+            categories={categories}
+            value={settings.categoryId}
+            onChange={(categoryId) => actions.setBuiltIn(question.id, { categoryId })}
+            onCreate={(label) =>
+              actions.addTag(label, 'box', TAG_COLORS[categories.length % TAG_COLORS.length])
+            }
+          />
+
+          <TagRow
+            tags={offered}
+            chosen={settings.tagIds ?? []}
+            onToggle={(tagId) => {
+              const parent = categoryOfTag(state.tags, tagId);
+              if (!(settings.tagIds ?? []).includes(tagId) && parent && parent !== settings.categoryId) {
+                actions.setBuiltIn(question.id, { categoryId: parent, tagIds: [tagId] });
+                return;
+              }
+              actions.toggleBuiltInTag(question.id, tagId);
             }}
           />
 
-          <Pressable
-            onPress={() => {
-              const at = LENGTHS.indexOf(slot.minutes);
-              const next = LENGTHS[(at >= 0 ? at + 1 : 0) % LENGTHS.length];
-              actions.updateBreakSlot(slot.id, { minutes: next });
-              reschedule();
+          <TriggerPicker
+            triggers={state.triggers}
+            chosen={raisedBy.map((t) => t.id)}
+            onToggle={(triggerId) => {
+              actions.toggleAskOnTrigger(triggerId, question.id);
+              void syncTriggers(getState());
             }}
-            accessibilityRole="button"
-            accessibilityLabel={`Change ${slot.label} length`}
-            style={styles.slotBtn}
-          >
-            <Text style={styles.slotBtnText}>{slot.minutes}m</Text>
-          </Pressable>
+          />
 
-          <Pressable
-            onPress={() => {
-              actions.removeBreakSlot(slot.id);
-              reschedule();
-            }}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel={`Remove ${slot.label}`}
-          >
-            <Text style={styles.slotRemove}>✕</Text>
-          </Pressable>
+          <Text style={styles.builtInNote}>
+            The app still asks this at its own time. A category files the answer; a trigger asks it
+            again when that moment comes.
+          </Text>
         </View>
-      ))}
-
-      <Pressable
-        onPress={() => {
-          actions.addBreakSlot('16:00', 15, 'Break');
-          reschedule();
-        }}
-        accessibilityRole="button"
-        style={styles.secondary}
-      >
-        <Text style={styles.secondaryText}>Add a break</Text>
-      </Pressable>
+      )}
     </View>
   );
 }
 
-/** "13:00" + 45 -> "13:45". Clamped at the end of the day, never wrapped. */
-function endOf(time: string, minutes: number): string {
-  const end = Math.min(minutesOfDay(time) + minutes, 24 * 60 - 1);
-  return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+/**
+ * What is attached to a question, small, on the row you read it from.
+ *
+ * Two different kinds of thing, told apart by shape rather than by a heading,
+ * because a heading each would cost two lines on every row in the list:
+ *
+ *   - a **trigger** is a moment, drawn as a filled chip with a bolt. It is the
+ *     more consequential of the two — it decides whether the question arrives
+ *     at all — so it comes first and carries the weight.
+ *   - a **tag** is a subject, drawn as its own glyph and word in its own
+ *     colour, the way a tag appears everywhere else in the app.
+ *
+ * Silent when there is nothing to say, *unless* the caller passes `empty`.
+ * On a written question the summary line already answers "when is this
+ * asked" — "20:00 · every day" — so a row adding "no trigger" would be
+ * labouring a point already made. One of the app's own questions says only
+ * "Sleep" or "Meal", so on those the absence is worth a line: without it
+ * nothing on the row suggests a trigger is a thing that could be attached at
+ * all, which is exactly how you end up looking for the feature and concluding
+ * it is missing.
+ *
+ * Used by both the user's questions and the app's own, so the two report what
+ * is on them in the same shape — a built-in with a trigger and a label is
+ * carrying exactly what a written one carries.
+ */
+function Attached({
+  triggers,
+  tags,
+  empty,
+}: {
+  triggers: Trigger[];
+  tags: Tag[];
+  /** What to say when nothing is attached. Omitted means say nothing. */
+  empty?: string;
+}) {
+  if (triggers.length === 0 && tags.length === 0) {
+    return empty ? <Text style={styles.attachedEmpty}>{empty}</Text> : null;
+  }
+
+  return (
+    <View style={styles.attached}>
+      {triggers.map((trigger) => (
+        <View key={trigger.id} style={styles.raisedChip}>
+          {/* The bolt says "something sets this off" in one character, which
+              is the whole reason a trigger chip is not just another tag. */}
+          <Text style={styles.raisedBolt}>⚡</Text>
+          <Text style={styles.raisedText} numberOfLines={1}>
+            {trigger.label}
+          </Text>
+        </View>
+      ))}
+      {tags.map((tag) => (
+        <View key={tag.id} style={styles.askTag}>
+          <TagGlyph name={tag.icon} color={tag.color} size={11} />
+          <Text style={[styles.askTagText, { color: tag.color }]}>{tag.label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * The heading over one category's questions.
+ *
+ * Only a heading. It used to carry a rename and a delete, from when a category
+ * was its own small thing that existed nowhere else — a typo in one would
+ * otherwise have been permanent. A category is a tag now, which means it is
+ * also on meals and ideas and people, and a Delete on a list of questions is
+ * the wrong place from which to take a label off all of them. Editing lives
+ * where the tags do.
+ *
+ * It wears its own icon and colour, which is the whole reason a category is a
+ * tag rather than a bare word: the heading over the questions and the label on
+ * their answers are visibly the same thing.
+ */
+function GroupHead({ category, heading, count }: { category: Tag | null; heading: string; count: number }) {
+  return (
+    <View style={styles.groupHeadRow}>
+      {category && <TagGlyph name={category.icon} color={category.color} size={13} />}
+      <Text style={[styles.groupHeadText, category ? { color: category.color } : null]}>
+        {heading}
+        <Text style={styles.groupCount}>{`  ${count}`}</Text>
+      </Text>
+    </View>
+  );
 }
 
 /** One saved question: its time, where it files, and a switch to silence it. */
 /**
- * Which triggers raise a question, chosen from the question's side.
+ * Which triggers raise a question, chosen — or built — from the question's side.
  *
  * The same link the Triggers screen edits, read the other way round. Both are
  * needed because people arrive from both directions: sometimes you are
  * building "when I get to work" and listing what it should ask, and sometimes
  * you have just written a question and know exactly when you want it.
+ *
+ * That second direction used to stop here. The row could only offer triggers
+ * that already existed, so the answer everybody has to "when should this be
+ * asked?" — *when I get to the gym* — meant abandoning a half-written question,
+ * going to another screen, and coming back to an empty form. `+ New` opens a
+ * trigger builder in place, with both kinds on it: a time of day, or a place.
+ * See `TriggerBuilder`.
  *
  * Horizontal chips rather than a list. Unlike the tags beside it, this does
  * not go silent when there is nothing to show: a tag is a nicety you can live
@@ -503,30 +976,15 @@ function TriggerPicker({
   triggers: Trigger[];
   chosen: string[];
   onToggle: (triggerId: string) => void;
-  /** The way to build one, for when there are none. */
+  /** The full editor, for the parts this form deliberately does not carry. */
   onNew?: () => void;
 }) {
-  if (triggers.length === 0) {
-    return (
-      <View style={styles.pickerRoot}>
-        <Text style={styles.pickerLabel}>Raised by</Text>
-        <Pressable
-          onPress={onNew}
-          disabled={!onNew}
-          accessibilityRole={onNew ? 'button' : undefined}
-          style={({ pressed }) => [pressed && styles.pressed]}
-        >
-          <Text style={styles.pickerEmpty}>
-            A clock time, for now. {onNew ? 'Build a trigger →' : 'Triggers are built in Triggers.'}
-          </Text>
-        </Pressable>
-      </View>
-    );
-  }
+  const [building, setBuilding] = React.useState(false);
 
   return (
     <View style={styles.pickerRoot}>
       <Text style={styles.pickerLabel}>Raised by</Text>
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -548,40 +1006,90 @@ function TriggerPicker({
                 pressed && styles.pressed,
               ]}
             >
-              <Text
-                style={[styles.pickerText, on && styles.pickerTextOn]}
-                numberOfLines={1}
-              >
+              <Text style={[styles.pickerText, on && styles.pickerTextOn]} numberOfLines={1}>
                 {trigger.label}
               </Text>
             </Pressable>
           );
         })}
+
+        {/* Last, and quieter than the triggers themselves — the way to make
+            one, not one of the things being chosen between. The same shape the
+            category row uses for the same job. */}
+        <Pressable
+          onPress={() => setBuilding((was) => !was)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: building }}
+          accessibilityLabel="Build a trigger — a time of day, or a place"
+          style={({ pressed }) => [styles.pickerChip, styles.pickerNew, pressed && styles.pressed]}
+        >
+          <Text style={styles.pickerNewText}>{building ? '− New' : '+ New'}</Text>
+        </Pressable>
       </ScrollView>
+
+      {/* Said only while there is nothing to pick and nothing being built. A
+          question with no trigger is not in a bad state — it has a clock. */}
+      {triggers.length === 0 && !building && (
+        <Text style={styles.pickerEmpty}>
+          A clock time, for now. A trigger raises it at a moment you name instead — a time of day,
+          or a place you reach.
+        </Text>
+      )}
+
+      {building && (
+        <TriggerBuilder
+          onMade={(made) => {
+            setBuilding(false);
+            // Ticked as it is made. Building a trigger from inside a question
+            // is already saying the question should be on it.
+            onToggle(made.id);
+            toast(`${made.label} added, and this question is on it.`);
+          }}
+          onCancel={() => setBuilding(false)}
+        />
+      )}
+
+      {/* Anchors, the questions that ride along, which routine it belongs to:
+          all of it is on the trigger's own screen, and none of it is worth
+          carrying here. */}
+      {onNew && !building && (
+        <Pressable
+          onPress={onNew}
+          accessibilityRole="button"
+          style={({ pressed }) => [pressed && styles.pressed]}
+        >
+          <Text style={styles.pickerLink}>All triggers and routines →</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
 
-function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
+function AskRow({
+  ask,
+  expanded,
+  onToggleExpand,
+  onChanged,
+}: {
+  ask: Ask;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onChanged: () => void;
+}) {
   const state = useStore();
+  const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
   const [confirming, setConfirming] = React.useState(false);
-  /** Closed is the resting state: a list to read, not a page of forms. */
-  const [open, setOpen] = React.useState(false);
 
-  // Its tags, resolved now rather than stored: a tag renamed or deleted has to
-  // change here too. Same treatment as a trigger's, for the same reason.
   const worn = (ask.tagIds ?? [])
     .map((id) => state.tags.find((tag) => tag.id === id))
     .filter((tag): tag is Tag => !!tag);
 
-  // The anchor may have been deleted since; then this reads as a plain time.
   const held = ask.anchor && anchorExists(state, ask.anchor) ? ask.anchor : undefined;
   const target = held
     ? anchorOptions(state, ask.id).find((o) => o.kind === held.kind && o.ref === held.ref)
     : undefined;
   const firesAt = askTime(state, ask);
 
-  /** On an anchored question the tappable number is the gap, not the clock. */
   const stepOffset = () => {
     if (!held) return;
     const at = OFFSETS.indexOf(held.offset);
@@ -591,70 +1099,79 @@ function AskRow({ ask, onChanged }: { ask: Ask; onChanged: () => void }) {
     onChanged();
   };
 
-  /** Keeps the time it was firing at, and stops following the anchor. */
   const detach = () => {
     actions.updateAsk(ask.id, { anchor: undefined, time: firesAt });
     onChanged();
   };
 
   const raisedBy = state.triggers.filter((t) => t.askIds.includes(ask.id));
-
-  /**
-   * One line saying everything the row used to spend a screen on.
-   *
-   * A question is read far more often than it is edited, and every one of them
-   * was carrying an open day picker, a trigger picker and a delete button
-   * whether or not anyone was changing it. Ten questions was a page you
-   * scrolled past rather than a list you read.
-   */
-  const summary = [
-    firesAt,
-    TYPE_LABEL[ask.type].toLowerCase(),
-    daysLabel(ask.days).toLowerCase(),
-    raisedBy.length > 0 ? raisedBy.map((t) => t.label).join(', ') : null,
-  ]
-    .filter(Boolean)
+  const summary = [firesAt, TYPE_LABEL[ask.type].toLowerCase(), daysLabel(ask.days).toLowerCase()]
     .join(' · ');
+
+  const carried = raisedBy.some((t) => triggerLive(state, t));
 
   return (
     <View style={styles.ask}>
       <Pressable
-        onPress={() => setOpen((was) => !was)}
+        onPress={onToggleExpand}
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        accessibilityLabel={`${ask.question}. ${summary}. Tap to ${open ? 'close' : 'edit'}.`}
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`${ask.question}. ${summary}.`}
         style={styles.askHead}
       >
         <View style={styles.askHeadText}>
           <Text style={styles.askText}>{ask.question}</Text>
           <Text style={styles.askSummary} numberOfLines={1}>
-            {summary}
+            {carried ? `${TYPE_LABEL[ask.type].toLowerCase()} · raised by` : summary}
           </Text>
-          {worn.length > 0 && (
-            <View style={styles.askTags}>
-              {worn.map((tag) => (
-                <View key={tag.id} style={styles.askTag}>
-                  <TagGlyph name={tag.icon} color={tag.color} size={11} />
-                  <Text style={[styles.askTagText, { color: tag.color }]}>{tag.label}</Text>
-                </View>
-              ))}
-            </View>
-          )}
+          <Attached triggers={raisedBy} tags={worn} />
         </View>
-        <Switch
-          value={ask.enabled}
-          onValueChange={(enabled) => {
-            actions.updateAsk(ask.id, { enabled });
-            onChanged();
-          }}
-          trackColor={{ true: color.personal, false: color.muted }}
-          thumbColor={color.surface}
-        />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Switch
+            value={ask.enabled}
+            onValueChange={(enabled) => {
+              actions.updateAsk(ask.id, { enabled });
+              onChanged();
+            }}
+            trackColor={{ true: color.personal, false: color.muted }}
+            thumbColor={color.surface}
+          />
+          <Text style={styles.chevronOpen}>{expanded ? '⌃' : '⌄'}</Text>
+        </View>
       </Pressable>
 
       {/* Everything below is editing, and editing is the rare case. */}
-      {open && (
+      {expanded && (
         <>
+          {/* Re-filing a question is the whole reason the headings above are
+              worth anything: a list only stays sorted if a question can move
+              once you have decided where it really belongs. */}
+          {/* The heading first, then the labels under it — the same order and
+              the same rule as the new-question form, so a question does not
+              behave one way while it is written and another once it is saved. */}
+          <CategoryPicker
+            categories={categories}
+            value={ask.categoryId}
+            onChange={(categoryId) => {
+              actions.updateAsk(ask.id, { categoryId, tagIds: [] });
+              onChanged();
+            }}
+            onCreate={(label) =>
+              actions.addTag(label, 'box', TAG_COLORS[categories.length % TAG_COLORS.length])
+            }
+          />
+
+          <TagRow
+            tags={offeredTags(state.tags, ask.categoryId)}
+            chosen={ask.tagIds ?? []}
+            onToggle={(tagId) => {
+              // Files the question under the tag's category as it goes on. The
+              // store holds that rule; the Tags screen assigns by it too.
+              actions.toggleAskLabel(ask.id, tagId);
+              onChanged();
+            }}
+          />
+
           <TriggerPicker
             triggers={state.triggers}
             chosen={raisedBy.map((t) => t.id)}
@@ -964,76 +1481,140 @@ const styles = StyleSheet.create({
 
   label: { ...type.label, color: color.textMuted, marginTop: 28, marginBottom: 10 },
   listGap: { marginTop: 44 },
+  emptyNote: { ...type.small, color: color.inkSoft, marginTop: 2 },
 
-  breaksBlock: {
-    marginTop: 48,
-    paddingTop: 24,
-    borderTopWidth: hairline.borderWidth,
-    borderTopColor: color.muted,
-  },
-  breaksHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  breaksTitle: { ...type.h3, color: color.textDark },
-
-  dayRow: { flexDirection: 'row', gap: 6 },
-  day: {
-    flex: 1,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  dayOn: { backgroundColor: color.primary, borderColor: color.primary },
-  dayText: { ...type.dataXs, color: color.textMuted },
-  dayTextOn: { color: color.textLight },
-
-  slotRow: {
+  disclosure: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 12,
-    borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
-  },
-  slotText: { flex: 1 },
-  slotWhen: { ...type.dataXs, marginTop: 2 },
-  slotBtn: {
-    borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-  },
-  slotBtnText: { ...type.dataXs, color: color.textDark },
-  slotRemove: { ...type.body, color: color.textMuted },
-
-  secondary: {
-    marginTop: 16,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    gap: 12,
     paddingVertical: 16,
-    alignItems: 'center',
-  },
-  secondaryText: { ...type.button, color: color.textDark },
-
-  input: {
-    fontSize: 20,
-    lineHeight: 28,
-    color: color.textDark,
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.muted,
-    paddingBottom: 10,
-    minHeight: 40,
+  },
+  disclosureText: { flex: 1, gap: 2 },
+  disclosureLabel: { ...type.body, fontFamily: 'InterSemiBold', color: color.ink },
+  disclosureHint: { ...type.small, fontSize: 12, color: color.inkSoft },
+  // Rotated rather than swapped for a second glyph, so the two states are
+  // visibly one control in two positions.
+  chevron: { ...type.body, color: color.primary, transform: [{ rotate: '0deg' }] },
+  chevronOpen: { transform: [{ rotate: '180deg' }] },
+
+  slotBlock: { marginTop: 22 },
+  slotHead: { flexDirection: 'row', alignItems: 'baseline', gap: 10, marginBottom: 6 },
+  slotTime: { ...type.dataSm, color: color.primary },
+  slotName: { ...type.label, color: color.ink },
+  slotEmpty: { ...type.small, fontSize: 12, color: color.inkFaint },
+  builtIn: {
+    paddingVertical: 11,
+    borderBottomWidth: hairline.borderWidth,
+    borderBottomColor: color.line,
+  },
+  builtInHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  builtInText: { flex: 1, gap: 2 },
+  builtInQuestion: { ...type.body, fontSize: 15, color: color.ink },
+  builtInHint: { ...type.small, fontSize: 11, color: color.inkFaint },
+  builtInSide: { alignItems: 'flex-end', gap: 6 },
+  builtInType: { ...type.small, fontSize: 11, color: color.inkSoft },
+  builtInEdit: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold', color: color.primaryInk },
+  builtInEditor: { paddingBottom: 6 },
+  builtInNote: { ...type.small, fontSize: 11, color: color.inkFaint, marginTop: 12, lineHeight: 16 },
+
+  // The heading over one category's questions. A rule under it rather than a
+  // filled bar: this is a divider in a list, not a section of its own.
+  // The rule belongs to the row; the weight belongs to the words. Kept apart
+  // because the row is a View when the heading is tappable, and font styles on
+  // a View are silently dropped.
+  groupHeadRow: {
+    marginTop: 26,
+    paddingBottom: 8,
+    borderBottomWidth: hairline.borderWidth,
+    borderBottomColor: color.line,
+  },
+  groupHead: {
+    ...type.label,
+    color: color.ink,
+    marginTop: 26,
+    paddingBottom: 8,
+    borderBottomWidth: hairline.borderWidth,
+    borderBottomColor: color.line,
+  },
+  groupHeadText: { ...type.label, color: color.ink },
+  groupCount: { ...type.label, color: color.inkFaint },
+  groupEdit: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 10 },
+  groupEditInput: {
+    ...type.body,
+    fontSize: 14,
+    flex: 1,
+    minWidth: 0,
+    color: color.ink,
+    borderRadius: radius.sm,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  groupSave: { ...type.label, color: color.primary },
+  groupDelete: { ...type.label, color: color.textMuted },
+
+  formCard: {
+    padding: 18,
+    gap: 16,
+    borderRadius: radius.xl,
+    backgroundColor: color.card,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  formHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  formTitle: {
+    ...type.h3,
+    fontSize: 16,
+  },
+  closeBtn: {
+    fontSize: 16,
+    color: color.inkFaint,
+    padding: 4,
+  },
+  inputContainer: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.lg,
+    backgroundColor: color.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  input: {
+    fontSize: 16,
+    lineHeight: 22,
+    fontFamily: 'InterMedium',
+    color: color.ink,
+    minHeight: 48,
     textAlignVertical: 'top',
   },
-
-
+  formSection: {
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: hairline.borderWidth,
+    borderTopColor: color.line,
+  },
+  sectionHeader: {
+    ...type.eyebrow,
+    fontSize: 10,
+    color: color.inkSoft,
+    letterSpacing: 0.8,
+  },
   primary: {
     backgroundColor: color.primary,
-    paddingVertical: 16,
+    borderRadius: radius.lg,
+    paddingVertical: 14,
     alignItems: 'center',
-    marginTop: 24,
+    marginTop: 12,
   },
-  primaryOff: { opacity: 0.35 },
-  primaryText: { ...type.button, color: color.textLight },
+  primaryOff: { opacity: 0.4 },
+  primaryText: { ...type.button, color: color.onAccent, fontSize: 14 },
 
   ask: { paddingVertical: 16, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.muted },
   askHead: { flexDirection: 'row', alignItems: 'center', gap: 16 },
@@ -1052,18 +1633,55 @@ const styles = StyleSheet.create({
   },
   pickerChipOn: { borderColor: color.primary },
   pickerText: { ...type.small, fontSize: 12, color: color.inkSoft },
+  askWhen: { marginTop: 14, gap: 6 },
+  askWhenLine: { ...type.small, fontSize: 11, color: color.inkSoft, marginTop: 2 },
+
+  pickerNew: { borderStyle: 'dashed' },
+  pickerNewText: {
+    ...type.small,
+    fontSize: 12,
+    color: color.primaryInk,
+    fontFamily: 'InterSemiBold',
+  },
+  pickerLink: {
+    ...type.small,
+    fontSize: 11,
+    color: color.primaryInk,
+    fontFamily: 'InterSemiBold',
+    marginTop: 6,
+  },
   pickerEmpty: { ...type.small, fontSize: 12, color: color.primaryInk },
   moreLink: { ...type.small, fontSize: 12, color: color.primaryInk, fontFamily: 'InterSemiBold' },
   pickerTextOn: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
   pressed: { opacity: 0.7 },
 
-  askTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 6 },
+  // One wrapped row of small things: triggers first, then labels.
+  attached: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 6 },
+  raisedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderRadius: radius.full,
+    backgroundColor: color.primaryFixed,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    maxWidth: 190,
+  },
+  raisedBolt: { fontSize: 9 },
+  // Quieter than the hint above it: this is the shape of an absence, and it
+  // should never out-weigh the question it sits under.
+  attachedEmpty: { ...type.small, fontSize: 11, color: color.inkFaint, marginTop: 4 },
+  raisedText: {
+    ...type.small,
+    fontSize: 11,
+    fontFamily: 'InterSemiBold',
+    color: color.primaryInk,
+  },
+
   askTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   askTagText: { ...type.small, fontSize: 11, fontFamily: 'InterMedium' },
   askMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
-  askDays: { marginTop: 10 },
   askTime: { ...type.dataSm, color: color.primary },
-  askKind: { ...type.dataXs, flex: 1 },
   delete: { paddingHorizontal: 4 },
   deleteText: { ...type.label, color: color.textMuted },
   detachText: { ...type.label, color: color.primary },

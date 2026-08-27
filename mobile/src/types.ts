@@ -199,6 +199,8 @@ export type Meeting = {
   time: string;
   title: string;
   attended: boolean;
+  /** Ids from `state.tags`. */
+  tagIds?: string[];
 };
 export type Project = { id: string; name: string; progress: number };
 
@@ -262,6 +264,26 @@ export function daysLabel(days: Days): string {
   return set.map((d) => DAY_NAMES[d].slice(0, 3)).join(', ');
 }
 
+/**
+ * What the user attached to one of the app's own questions.
+ *
+ * The built-in questions are code, not records — they have no row to write a
+ * `categoryId` onto the way an `Ask` does. This is that row, kept beside them
+ * and keyed by the built-in's own stable id, so the app's questions can be
+ * filed and labelled like the user's own without becoming editable in the ways
+ * they should not be: the wording, the timing and the shape of the answer are
+ * still the app's.
+ *
+ * Absent means nothing has been attached, which is every built-in until
+ * someone says otherwise.
+ */
+export type BuiltInSettings = {
+  /** A top-level tag — see `isCategory`. */
+  categoryId?: string;
+  /** Tags under that category, put on whatever the answer files. */
+  tagIds?: string[];
+};
+
 export type Ask = {
   id: string;
   /**
@@ -288,6 +310,15 @@ export type Ask = {
   days?: number[];
   /** Tags this question wears — attached from the Tags screen. */
   tagIds?: string[];
+  /**
+   * The category it is filed under — an id from `state.tags`, and always a
+   * top-level one. See `isCategory`.
+   *
+   * Absent is uncategorised, which is what every question written before this
+   * existed is, and what a question stays until someone says otherwise: an app
+   * that guesses a heading for you is inventing your filing.
+   */
+  categoryId?: string;
 };
 
 /**
@@ -308,7 +339,61 @@ export type Place = {
   longitude: number;
   /** Metres. Small enough to mean this building, large enough to fire at all. */
   radius: number;
+  /**
+   * What sort of place it is. Absent means it has not been said.
+   *
+   * A fixed set rather than the user's own tags, and deliberately: a tag is
+   * what you call a subject, and this is what a place *is* — the same handful
+   * of answers for everybody, which is why the app can name them. Twenty saved
+   * places is a list you scan; twenty saved places under five headings is a
+   * list you read.
+  */
+  kind?: PlaceKind;
+  /** Ids from `state.tags`, so saved places can be filed with the journal. */
+  tagIds?: string[];
 };
+
+/**
+ * The sorts of place worth telling apart.
+ *
+ * Short on purpose. These exist to group a list and to give a saved place a
+ * word when its name is "XGHJ+7M" — not to describe anywhere anyone has ever
+ * been. `other` is the honest answer and the default one.
+ */
+export type PlaceKind =
+  | 'home'
+  | 'work'
+  | 'gym'
+  | 'food'
+  | 'outdoors'
+  | 'social'
+  | 'errand'
+  | 'other';
+
+export const PLACE_KINDS: PlaceKind[] = [
+  'home',
+  'work',
+  'gym',
+  'food',
+  'outdoors',
+  'social',
+  'errand',
+  'other',
+];
+
+export const PLACE_LABEL: Record<PlaceKind, string> = {
+  home: 'Home',
+  work: 'Work',
+  gym: 'Gym',
+  food: 'Food',
+  outdoors: 'Outdoors',
+  social: 'Social',
+  errand: 'Errands',
+  other: 'Other',
+};
+
+/** The heading a kindless place files under, so nothing falls out of the list. */
+export const PLACE_FALLBACK: PlaceKind = 'other';
 
 /** Metres. Below ~100 a geofence misses as often as it fires. */
 export const DEFAULT_PLACE_RADIUS = 150;
@@ -346,21 +431,85 @@ export type Trigger = {
   /** Which days it runs. Absent is every day — see `Ask.days`. */
   days?: number[];
   /**
-   * No tags, deliberately.
+   * Labels shared by every answer this trigger raises.
    *
-   * A trigger is not a subject, it is a moment — six o'clock, or arriving at
-   * the gym. What the answer is *about* belongs to the question being asked,
-   * and a tag on both would be the same label in two places with no rule for
-   * which one wins. Questions carry the tags; a trigger carries the questions.
+   * A question can still carry its own labels. These are the context of the
+   * moment itself — for example, an "At the office" trigger can put `Work`
+   * and `Office` on every answer it raises.
    */
+  tagIds?: string[];
+  /**
+   * The routine this belongs to, if any — see `Routine`.
+   *
+   * A trigger in a switched-off routine does not fire, whatever its own switch
+   * says. The two are not the same question: the routine is whether this part
+   * of your life is running today, and the switch is whether this trigger is
+   * one you still want at all.
+   */
+  routineId?: string;
 };
 
 /**
- * One planned break: when it starts and how long it runs.
+ * What a block of the day is for.
  *
- * Two nudges come out of each — one to stop at `time`, one to pick the work
- * back up `minutes` later. A break you are not told the end of is a break you
- * either cut short by watching the clock or lose the afternoon to.
+ * The schedule held nothing but breaks, which made it useless for the half of
+ * the day that is not one: someone who wants to be told to start at nine had
+ * to call it "Break" and read a notification saying to stop. The mechanism was
+ * always general — a named stretch with a start and an end, two nudges, and a
+ * time other things can hang off — and only the wording was not.
+ */
+export type BlockKind = 'break' | 'focus' | 'meeting' | 'personal';
+
+export const BLOCK_KINDS: BlockKind[] = ['break', 'focus', 'meeting', 'personal'];
+
+export const BLOCK_LABEL: Record<BlockKind, string> = {
+  break: 'Break',
+  focus: 'Focus',
+  meeting: 'Meeting',
+  personal: 'Personal',
+};
+
+/** What each kind says when it opens, and when it closes. */
+export const BLOCK_VERB: Record<BlockKind, { start: string; end: string }> = {
+  break: { start: 'Time to stop', end: 'Back to it' },
+  focus: { start: 'Time to start', end: 'Time is up' },
+  meeting: { start: 'Starting now', end: 'Should be done' },
+  personal: { start: 'Yours now', end: 'Time is up' },
+};
+
+/**
+ * A named group of triggers, with one switch over all of them.
+ *
+ * Triggers accumulate: an alarm at nine, a nudge on arriving at the office, a
+ * wrap-up at half five. Individually correct, and collectively wrong on a
+ * Saturday — and turning six switches off on Friday evening is not something
+ * anyone does twice. A routine is the switch you actually want.
+ *
+ * A trigger belongs to at most one, which is why the link is a `routineId` on
+ * the trigger rather than a list of ids here. Membership of two would mean
+ * deciding what a trigger does when one of its routines is on and the other is
+ * off, and every answer to that is a rule the user has to hold in their head.
+ */
+export type Routine = {
+  id: string;
+  label: string;
+  enabled: boolean;
+  /**
+   * Which days the routine runs. Absent is every day — see `Ask.days`.
+   *
+   * This is what its blocks are scheduled on. A trigger in a routine keeps its
+   * own days: it was given them when it was built, and a routine is a switch
+   * over triggers rather than a rewrite of them.
+   */
+  days?: number[];
+};
+
+/**
+ * One planned block of the day: when it starts and how long it runs.
+ *
+ * Two nudges come out of each — one at `time`, one `minutes` later. A stretch
+ * you are not told the end of is one you either cut short by watching the clock
+ * or lose the afternoon to.
  */
 export type BreakSlot = {
   id: string;
@@ -368,10 +517,36 @@ export type BreakSlot = {
   time: string;
   minutes: number;
   label: string;
+  /**
+   * What it is for. Absent on every block saved before blocks were anything
+   * but breaks, which is exactly what those were — so absent reads as `break`
+   * everywhere rather than being migrated.
+   */
+  kind?: BlockKind;
+  /**
+   * The routine that owns it — see `Routine`.
+   *
+   * Blocks used to be a schedule of their own, with one switch and one set of
+   * days over all of them, which is why "work time" and "meal time" could not
+   * both exist on terms that made sense: one runs on weekdays and one runs
+   * every day. A block belongs to a routine now, and takes that routine's
+   * switch and days.
+   *
+   * Absent means a block written before that was true. `adoptBlocks` gives
+   * those a routine on first run rather than leaving them to be governed by a
+   * switch no screen shows any more.
+   */
+  routineId?: string;
 };
 
 /**
- * The working week's breaks.
+ * Where the day's blocks are kept.
+ *
+ * `slots` is the live part: every named stretch of the day, each pointing at
+ * the routine that owns it. `enabled` and `days` are what governed them before
+ * routines did, and now govern only a block that has not been adopted by one —
+ * see `BreakSlot.routineId`. No screen offers them any more; they are the
+ * fallback that keeps an un-migrated journal behaving as it did.
  *
  * `days` uses the same numbering as `Date#getDay` — 0 is Sunday — because
  * every other date calculation in the app already speaks it. The notification
@@ -390,9 +565,9 @@ export const DEFAULT_BREAKS: BreakSchedule = {
   // wants one can add the day.
   days: [1, 2, 3, 4, 5],
   slots: [
-    { id: 'morning', time: '11:00', minutes: 15, label: 'Morning break' },
-    { id: 'lunch', time: '13:00', minutes: 45, label: 'Lunch' },
-    { id: 'afternoon', time: '15:30', minutes: 15, label: 'Afternoon break' },
+    { id: 'morning', time: '11:00', minutes: 15, label: 'Morning break', kind: 'break' },
+    { id: 'lunch', time: '13:00', minutes: 45, label: 'Lunch', kind: 'break' },
+    { id: 'afternoon', time: '15:30', minutes: 15, label: 'Afternoon break', kind: 'break' },
   ],
 };
 
@@ -475,22 +650,43 @@ export type Tag = {
   /** One of `TAG_COLORS`. Applied to the tag's own text, never to a surface. */
   color: string;
   /**
-   * The tag this one sits under, if any.
+   * The tag this one sits under. Absent makes it a **category**.
    *
    * A flat list stops working at about fifteen labels: "Work" and "Deep work"
    * and "Work travel" are three unrelated words in a row, when two of them are
    * kinds of the first. Nesting says so.
    *
-   * A parent is a tag like any other — it can be attached to things itself, it
-   * has its own colour, and nothing is required to have children. What the
-   * relationship buys is reading: the list groups, and a child inherits its
-   * parent's colour unless it was given one of its own.
+   * The two levels have names, because the user works in them. A top-level tag
+   * is a category — the heading a thing files under, and what the Questions
+   * screen groups by. Everything else is a tag, and lives under one. They are
+   * one type rather than two because they are one idea at two heights: a
+   * category is attachable like any other label, carries its own icon and
+   * colour, and stops being a category the moment it is filed under something.
    *
    * Domain does not come into it. A tag is not personal or professional; the
    * records it lands on are, and the same label can sit on both.
    */
   parentId?: string;
 };
+
+/**
+ * Whether a tag is a category — that is, whether it sits at the top.
+ *
+ * Takes the whole list because a `parentId` pointing at a tag that has since
+ * been deleted is not a child of anything: it has been orphaned back up to the
+ * top, and every reader has to agree about that or a question ends up filed
+ * under a heading nothing draws.
+ */
+export function isCategory(tags: Tag[], tag: Tag): boolean {
+  return !tag.parentId || !tags.some((t) => t.id === tag.parentId);
+}
+
+/** The categories, in the order they were made. */
+export const categoriesOf = (tags: Tag[]): Tag[] => tags.filter((t) => isCategory(tags, t));
+
+/** The tags filed under one category. */
+export const tagsUnder = (tags: Tag[], categoryId: string): Tag[] =>
+  tags.filter((t) => t.parentId === categoryId);
 
 /** The icons a tag can wear. Drawn in `TagGlyph`. */
 export const TAG_ICONS = [
@@ -573,6 +769,83 @@ export type Trip = {
   to?: string;
 };
 
+/**
+ * What the two rings show when the microphone is held down.
+ *
+ * The dial had both rings decided in code: three fixed shortcuts inside, and
+ * outside whatever four things the day was still waiting on. Both were
+ * reasonable defaults and neither was anyone's in particular — the shortcuts
+ * are the two entries *most people* reach for, and the questions are whichever
+ * ones happened to come due first.
+ *
+ * `basics` is the inner ring, in the order it is drawn: nearest the thumb is
+ * filed most. `custom` is a seat like any other rather than a fixed last one —
+ * someone who never uses the sheet should not be made to keep its seat.
+ */
+export type DialSettings = {
+  /** Entry types, or `custom` for the sheet. Drawn in this order. */
+  basics: string[];
+  /** How many questions the outer ring will hold. */
+  seats: number;
+  /**
+   * Which questions may take one of those seats.
+   *
+   * `all` is anything outstanding; `mine` leaves the app's own off; `picked`
+   * narrows it to `questionIds`. All three still fill from what is actually
+   * due — the ring is a queue rather than a list, and choosing *which*
+   * questions may appear is not the same as choosing what appears today.
+   */
+  fill: 'all' | 'mine' | 'picked';
+  /**
+   * Prompt ids eligible for the ring under `picked`.
+   *
+   * Prompt ids, not question ids: one of the user's own is raised as
+   * `ask:<uuid>` and one of the app's under its own name, and storing the form
+   * the queue actually carries keeps the filter a set lookup rather than a
+   * translation at every read.
+   *
+   * An id whose question has since been deleted simply never matches. There is
+   * nothing to clean up, and nothing to go wrong if it is not.
+   */
+  questionIds: string[];
+};
+
+/**
+ * Idea and Mood, because they are the two things people file mid-day without
+ * being asked; Custom for everything that can afford the sheet. Four seats
+ * outside, which is what the arc holds before two cards meet edge to edge.
+ */
+export const DEFAULT_DIAL: DialSettings = {
+  basics: ['idea', 'emotion', 'custom'],
+  seats: 4,
+  fill: 'all',
+  questionIds: [],
+};
+
+/** What the inner ring may be filled from. Sleep is left out — see `BASICS`. */
+export const DIAL_BASICS: { key: string; label: string; type?: EntryType }[] = [
+  { key: 'idea', label: 'Idea', type: 'idea' },
+  { key: 'emotion', label: 'Mood', type: 'emotion' },
+  { key: 'task', label: 'Task', type: 'task' },
+  { key: 'meal', label: 'Meal', type: 'meal' },
+  { key: 'person', label: 'Person', type: 'person' },
+  { key: 'meeting', label: 'Meeting', type: 'meeting' },
+  { key: 'custom', label: 'Custom', type: undefined },
+];
+
+/**
+ * How many seats the inner ring has.
+ *
+ * Three, and the limit is the arc rather than a preference: the seats are laid
+ * between 184° and 92° at a fixed radius, and a fourth would either overlap its
+ * neighbours or push the ring out past the thumb that is still holding the
+ * button down.
+ */
+export const MAX_DIAL_BASICS = 3;
+
+/** What the outer ring can be asked to hold. Four is what the arc fits. */
+export const DIAL_SEATS = [1, 2, 3, 4];
+
 export type State = {
   nights: Night[];
   /** date -> what the watch measured that day. Read-only, from Health Connect. */
@@ -601,10 +874,16 @@ export type State = {
   breaks: BreakSchedule;
   /** Questions the user set up, in the order they run through the day. */
   asks: Ask[];
+  /** built-in question id -> what the user attached to it. */
+  builtIns: Record<string, BuiltInSettings>;
+  /** What the two rings hold when the microphone is held — see `DialSettings`. */
+  dial: DialSettings;
   /** Places the phone should recognise, for location triggers. */
   places: Place[];
   /** What raises a set of questions: a clock time, or arriving somewhere. */
   triggers: Trigger[];
+  /** Named groups of triggers, switched together — see `Routine`. */
+  routines: Routine[];
   /** The user's own labels, laid across the records the app already keeps. */
   tags: Tag[];
   /** Where you have been, from the fences — see `Visit`. */

@@ -19,9 +19,12 @@ import { DAY_INITIALS, DAY_NAMES, daysLabel } from '../types';
 export function DayPicker({
   days,
   onChange,
+  label = 'Ask on',
 }: {
   days: number[] | undefined;
   onChange: (next: number[] | undefined) => void;
+  /** What the row is choosing days for. Not everything using this is a question. */
+  label?: string;
 }) {
   const every = !days || days.length === 0 || days.length === 7;
 
@@ -40,7 +43,7 @@ export function DayPicker({
   return (
     <View style={styles.root}>
       <View style={styles.head}>
-        <Text style={styles.label}>Ask on</Text>
+        <Text style={styles.label}>{label}</Text>
         <Text style={styles.summary}>{daysLabel(days)}</Text>
       </View>
 

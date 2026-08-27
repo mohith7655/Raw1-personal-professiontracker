@@ -12,7 +12,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Prompt } from '../lib/prompts';
 import { accentOf, color, hairline, radius, type } from '../theme';
-import { PERSONAL_TYPES, TYPE_LABEL, type Domain, type EntryType } from '../types';
+import { useStore } from '../store';
+import { DIAL_BASICS, PERSONAL_TYPES, TYPE_LABEL, type Domain, type EntryType } from '../types';
 
 /**
  * Two arcs around the microphone: what you want to say, and what you were asked.
@@ -52,20 +53,24 @@ import { PERSONAL_TYPES, TYPE_LABEL, type Domain, type EntryType } from '../type
 type Basic = { key: string; label: string; type?: EntryType };
 
 /**
- * The inner ring, in the order asked for: nearest the thumb is filed most.
+ * The inner ring, in the order the user put it in: nearest the thumb is filed
+ * most.
  *
- * Sleep is not here, and was not before. It is the one entry the app mostly
+ * This was three fixed seats — Idea, Mood, Custom — which are the two things
+ * *most* people file mid-day and a door to the rest. Reasonable, and nobody's
+ * in particular: someone who logs every meal had the same two shortcuts as
+ * someone who never opens the sheet. The seats are chosen in Speak dial now,
+ * and the count is still three because that is what the arc holds.
+ *
+ * Sleep is not offered, and was not before. It is the one entry the app mostly
  * fills in for itself, from Health Connect, and the one nobody reaches for a
  * dial to record — you are asked about last night in the morning check-in.
  */
-const BASICS: Basic[] = [
-  { key: 'idea', label: 'Idea', type: 'idea' },
-  { key: 'emotion', label: 'Mood', type: 'emotion' },
-  // No type, so the sheet opens with the choice still open — a meal, a person,
-  // a meeting, a task. The two above are shortcuts past that choice; this is
-  // the door to the rest, kept to one seat rather than five.
-  { key: 'custom', label: 'Custom', type: undefined },
-];
+function basicsOf(keys: string[]): Basic[] {
+  return keys
+    .map((key) => DIAL_BASICS.find((b) => b.key === key))
+    .filter((b): b is Basic => !!b);
+}
 
 /** The arc, in degrees: 180° is due left of the microphone, 90° straight up. */
 const FROM = 184;
@@ -100,7 +105,14 @@ const SEAT_H = 40;
 const ASK_W = 100;
 const ASK_H = 48;
 
-/** How many questions the outer ring will show. */
+/**
+ * The most the outer ring can hold, whatever the setting says.
+ *
+ * The arc is fixed and so are the cards on it: at four the spacing between
+ * centres is about 121 points against a 100-point card, so a fifth would put
+ * two of them edge to edge and the ring would read as one shape. The user
+ * chooses how many seats up to this; they cannot choose past the geometry.
+ */
 const MAX_ASKS = 4;
 
 export function CaptureDial({
@@ -120,6 +132,8 @@ export function CaptureDial({
   onAsk: (prompt: Prompt) => void;
   onClose: () => void;
 }) {
+  const { dial } = useStore();
+  const basics = React.useMemo(() => basicsOf(dial.basics), [dial.basics]);
   const insets = useSafeAreaInsets();
   const anim = React.useRef(new Animated.Value(0)).current;
   /**
@@ -141,7 +155,7 @@ export function CaptureDial({
 
   if (!shown) return null;
 
-  const asks = (pending ?? []).slice(0, MAX_ASKS);
+  const asks = (pending ?? []).slice(0, Math.min(dial.seats, MAX_ASKS));
   // Which of the inner three the day has also asked for, so a shortcut can say
   // that it is owed rather than merely available.
   const due = new Set((pending ?? []).map((prompt) => prompt.type));
@@ -204,7 +218,7 @@ export function CaptureDial({
       ))}
 
       {/* ── inner ring: the basics ── */}
-      {BASICS.map((basic, index) => {
+      {basics.map((basic, index) => {
         const domain: Domain =
           basic.type && !PERSONAL_TYPES.includes(basic.type) ? 'professional' : 'personal';
         const owed = basic.type !== undefined && due.has(basic.type);
@@ -225,7 +239,7 @@ export function CaptureDial({
           <Seat
             key={basic.key}
             anim={anim}
-            position={seatAt(index, BASICS.length, INNER_RADIUS, SEAT_W, SEAT_H)}
+            position={seatAt(index, basics.length, INNER_RADIUS, SEAT_W, SEAT_H)}
             width={SEAT_W}
             height={SEAT_H}
             onPress={() =>

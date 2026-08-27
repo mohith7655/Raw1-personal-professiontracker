@@ -4,7 +4,15 @@ import Svg, { Path } from 'react-native-svg';
 import { color, hairline, type } from '../theme';
 
 /** Everywhere the four tabs do not go. */
-export type Destination = 'timeline' | 'questions' | 'triggers' | 'tags' | 'calendar' | 'sleep' | 'account';
+export type Destination =
+  | 'timeline'
+  | 'questions'
+  | 'triggers'
+  | 'tags'
+  | 'dial'
+  | 'calendar'
+  | 'sleep'
+  | 'account';
 
 /**
  * What the menu offers: the two places you decide what the app asks, and the
@@ -22,8 +30,8 @@ export type Destination = 'timeline' | 'questions' | 'triggers' | 'tags' | 'cale
 export const DESTINATIONS: { key: Destination; label: string; hint: string }[] = [
   {
     key: 'triggers',
-    label: 'Triggers',
-    hint: 'Questions raised by a moment you named — a time, or a place',
+    label: 'Triggers and routines',
+    hint: 'A time or a place that raises your questions, and the parts of the day they run in',
   },
   {
     key: 'questions',
@@ -31,9 +39,14 @@ export const DESTINATIONS: { key: Destination; label: string; hint: string }[] =
     hint: 'Every question, every nudge, and when each one happens',
   },
   {
+    key: 'dial',
+    label: 'Speak dial',
+    hint: 'The two rings you get for holding the microphone down',
+  },
+  {
     key: 'tags',
-    label: 'Tags',
-    hint: 'Your own labels for what you record — a word, an icon, a colour',
+    label: 'Categories and tags',
+    hint: 'Your own labels — categories at the top, the tags that live under them',
   },
 ];
 

@@ -2,15 +2,23 @@ import { answeredOn, answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFo
 import {
   PERSONAL_TYPES,
   runsOn,
-  type Ask,
   type Domain,
   type EntryType,
   type MealKind,
   type State,
 } from '../types';
+import {
+  ALWAYS_ASKED,
+  SLOTS,
+  builtInById,
+  SLOT_QUESTIONS,
+  builtInBySlot as builtInSlots,
+  type Slot,
+  type SlotQuestion,
+} from './builtIns';
 import { askTimes } from './asks';
 import { buildTimeline, type TimelineEvent } from './timeline';
-import { describe } from './triggers';
+import { describe, triggerLive } from './triggers';
 import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
 
 /**
@@ -32,7 +40,11 @@ import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
  * being asked twice in one sitting costs the feature its welcome.
  */
 
-export type Slot = 'morning' | 'midday' | 'afternoon' | 'evening' | 'night';
+
+// Moved to `builtIns.ts` so `triggers.ts` can read the catalogue too — see the
+// note there. Re-exported so nothing that already imports them has to care.
+export { ALWAYS_ASKED, SLOTS, builtInById } from './builtIns';
+export type { BuiltIn, Slot, SlotQuestion } from './builtIns';
 
 export type Prompt = {
   /** Stable within a day, so a skip can be remembered. */
@@ -48,7 +60,20 @@ export type Prompt = {
   mealKind?: MealKind;
   /** The answer carries the emotion grid under its own input. */
   withEmotion?: boolean;
+  /** Labels copied to the answer when it is saved. */
+  tagIds?: string[];
 };
+
+/** The labels that are still valid, deduplicated before an answer is saved. */
+function answerTags(state: State, ...sets: (string[] | undefined)[]): string[] {
+  const known = new Set(state.tags.map((tag) => tag.id));
+  return [...new Set(sets.flatMap((ids) => ids ?? []).filter((id) => known.has(id)))];
+}
+
+/** A question's category files its answer alongside its finer labels. */
+function askTags(state: State, ask: { categoryId?: string; tagIds?: string[] }): string[] {
+  return answerTags(state, ask.categoryId ? [ask.categoryId] : undefined, ask.tagIds);
+}
 
 /**
  * How many questions one check-in may ask before `ALWAYS` — a budget a due
@@ -134,8 +159,6 @@ export const DISMISSED_ID = 'check-in:dismissed';
 /** Prompt id for one of the user's own timed questions. */
 export const askId = (id: string) => `ask:${id}`;
 
-/** The five the app keeps, in clock order. Exported for anything counting them. */
-export const SLOTS: Slot[] = ['morning', 'midday', 'afternoon', 'evening', 'night'];
 
 /**
  * Every marker that keeps the check-in down today — what turning it back on
@@ -154,24 +177,7 @@ export const silencingIds = (): string[] => [DISMISSED_ID, ...SLOTS.map(slotSeen
  * which is why "already answered" is not a reason to stop asking — unlike a
  * meal or a night's sleep, a second one is a second record, not a correction.
  */
-const ALWAYS: Prompt[] = [
-  {
-    id: 'met',
-    // "today", because this one is asked in every slot including the small
-    // hours, where which day is being asked about is a real question.
-    question: 'Did you meet someone today?',
-    hint: 'A name and where. The app takes it from there and asks about the follow-up.',
-    domain: 'personal',
-    type: 'person',
-  },
-  {
-    id: 'idea',
-    question: 'Any idea worth keeping?',
-    hint: 'A half-formed thought counts.',
-    domain: 'professional',
-    type: 'idea',
-  },
-];
+const ALWAYS: Prompt[] = ALWAYS_ASKED;
 
 // ── asked by the clock ──────────────────────────────────────────────────
 // Ordered within each slot: the thing most likely to be forgotten first.
@@ -181,94 +187,29 @@ type Candidate = Prompt & { slots: Slot[]; missing: (s: State, date: string) => 
 const hasMeal = (s: State, date: string, kind: MealKind) =>
   mealsFor(s, date).some((m) => m.kind === kind);
 
-const CANDIDATES: Candidate[] = [
-  {
-    id: 'sleep',
-    slots: ['morning'],
-    // Names the night on purpose. A night is filed under the day it ended, so
-    // this is asked in the morning about the sleep that just finished — and
-    // "How did you sleep?" left that to be guessed at.
-    question: 'How did you sleep last night?',
-    hint: 'Hours, how much of it was deep — and how rested it left you.',
-    domain: 'personal',
-    type: 'sleep',
-    withEmotion: true,
-    missing: (s, date) => !nightFor(s, date),
-  },
-  {
-    id: 'meal:breakfast',
-    slots: ['morning'],
-    question: 'What did you have for breakfast?',
-    domain: 'personal',
-    type: 'meal',
-    mealKind: 'breakfast',
-    withEmotion: true,
-    missing: (s, date) => !hasMeal(s, date, 'breakfast'),
-  },
-  {
-    id: 'intent',
-    slots: ['morning'],
-    question: 'What has to happen today?',
-    hint: 'One task, not the whole list.',
-    domain: 'professional',
-    type: 'task',
-    missing: (s, date) => tasksFor(s, date).length === 0,
-  },
-  {
-    id: 'meal:lunch',
-    slots: ['midday'],
-    question: 'What did you have for lunch?',
-    domain: 'personal',
-    type: 'meal',
-    mealKind: 'lunch',
-    withEmotion: true,
-    missing: (s, date) => !hasMeal(s, date, 'lunch'),
-  },
-  {
-    id: 'meal:snack',
-    slots: ['afternoon'],
-    question: 'Anything to snack on?',
-    domain: 'personal',
-    type: 'meal',
-    mealKind: 'snack',
-    withEmotion: true,
-    missing: (s, date) => !hasMeal(s, date, 'snack'),
-  },
-  {
-    id: 'mood-day',
-    slots: ['midday', 'afternoon'],
-    question: 'How is the day sitting?',
-    domain: 'personal',
-    type: 'emotion',
-    missing: (s, date) => emotionsFor(s, date).length === 0,
-  },
-  {
-    id: 'meal:dinner',
-    slots: ['evening', 'night'],
-    question: 'What did you have for dinner?',
-    domain: 'personal',
-    type: 'meal',
-    mealKind: 'dinner',
-    withEmotion: true,
-    missing: (s, date) => !hasMeal(s, date, 'dinner'),
-  },
-  {
-    id: 'mood-night',
-    slots: ['evening', 'night'],
-    question: 'How did today land?',
-    domain: 'personal',
-    type: 'emotion',
-    missing: (s, date) => emotionsFor(s, date).length === 0,
-  },
-  {
-    id: 'carry',
-    slots: ['night'],
-    question: 'Anything to carry into tomorrow?',
-    domain: 'professional',
-    type: 'task',
-    missing: (s, date) => tasksFor(s, date).length === 0,
-  },
-];
+const MISSING: Record<string, (s: State, date: string) => boolean> = {
+  'sleep': (s, date) => !nightFor(s, date),
+  'meal:breakfast': (s, date) => !hasMeal(s, date, 'breakfast'),
+  'intent': (s, date) => tasksFor(s, date).length === 0,
+  'meal:lunch': (s, date) => !hasMeal(s, date, 'lunch'),
+  'meal:snack': (s, date) => !hasMeal(s, date, 'snack'),
+  'mood-day': (s, date) => emotionsFor(s, date).length === 0,
+  'meal:dinner': (s, date) => !hasMeal(s, date, 'dinner'),
+  'mood-night': (s, date) => emotionsFor(s, date).length === 0,
+  'carry': (s, date) => tasksFor(s, date).length === 0,
+};
+
+/**
+ * The catalogue, with each question's "still worth asking" test attached.
+ *
+ * The two halves are kept apart because they have different dependencies:
+ * the questions are plain data that anything may read, and the tests need
+ * the journal. See `lib/builtIns.ts`.
+ */
+const CANDIDATES: Candidate[] = SLOT_QUESTIONS.map((q) => ({
+  ...q,
+  missing: MISSING[q.id] ?? (() => true),
+}));
 
 /**
  * The questions worth asking right now.
@@ -308,6 +249,7 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       domain: PERSONAL_TYPES.includes(ask.type) ? ('personal' as Domain) : ('professional' as Domain),
       type: ask.type,
       withEmotion: ask.type === 'meal',
+      tagIds: askTags(state, ask),
     }))
     .filter((p) => !skipped.has(p.id));
 
@@ -335,6 +277,24 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
 
   return [...budgeted, ...ALWAYS];
 }
+
+// ── the catalogue ───────────────────────────────────────────────────────
+
+/**
+ * Every built-in by slot, with the hour that slot opens.
+ *
+ * The questions come from `builtIns.ts`; the time comes from `SLOT_START`,
+ * which is this file's business — so the two are joined here rather than one
+ * of them being duplicated into the other.
+ */
+export function builtInBySlot(): { slot: Slot; at: string; questions: SlotQuestion[] }[] {
+  return builtInSlots().map(({ slot, questions }) => ({
+    slot,
+    at: fromMinutes(SLOT_START.find(([s]) => s === slot)?.[1] ?? 0),
+    questions,
+  }));
+}
+
 
 // ── the day as a line ───────────────────────────────────────────────────
 
@@ -503,7 +463,9 @@ export function checkPoints(
   const dayOf = new Date(`${date}T12:00:00`);
 
   const triggers: CheckPoint[] = state.triggers
-    .filter((trigger) => trigger.enabled && runsOn(trigger.days, dayOf))
+    // Its routine counts too — a rail drawing points for a switched-off
+    // routine would be promising check-ins that are never going to arrive.
+    .filter((trigger) => triggerLive(state, trigger) && runsOn(trigger.days, dayOf))
     .map((trigger) => ({ trigger, line: describe(state, trigger) }))
     .filter(({ line }) => line.at !== null)
     .map(({ trigger, line }) => {
@@ -576,19 +538,38 @@ export function triggerPrompts(
 
   const skipped = new Set(answeredOn(state, dayKey(now)));
 
+  const raised = trigger.label ? `Raised by ${trigger.label}.` : 'You asked to be asked here.';
+
   return trigger.askIds
-    .map((id) => state.asks.find((ask) => ask.id === id))
-    .filter((ask): ask is Ask => !!ask && ask.enabled)
-    .map((ask) => ({
-      id: askId(ask.id),
-      question: ask.question,
-      hint: trigger.label ? `Raised by ${trigger.label}.` : 'You asked to be asked here.',
-      domain: PERSONAL_TYPES.includes(ask.type)
-        ? ('personal' as Domain)
-        : ('professional' as Domain),
-      type: ask.type,
-      withEmotion: ask.type === 'meal',
-    }))
+    .map((id): Prompt | null => {
+      const ask = state.asks.find((a) => a.id === id);
+      if (ask) {
+        if (!ask.enabled) return null;
+        return {
+          id: askId(ask.id),
+          question: ask.question,
+          hint: raised,
+          domain: PERSONAL_TYPES.includes(ask.type)
+            ? ('personal' as Domain)
+            : ('professional' as Domain),
+          type: ask.type,
+          withEmotion: ask.type === 'meal',
+          tagIds: answerTags(state, askTags(state, ask), trigger.tagIds),
+        };
+      }
+
+      // One of the app's own, attached to this trigger from the Questions
+      // screen. It keeps its own id, so answering it here marks the same
+      // question answered as the check-in would have.
+      const builtIn = builtInById(id);
+      if (!builtIn) return null;
+      return {
+        ...builtIn,
+        hint: builtIn.hint ?? raised,
+        tagIds: answerTags(state, trigger.tagIds),
+      };
+    })
+    .filter((prompt): prompt is Prompt => !!prompt)
     .filter((prompt) => !skipped.has(prompt.id));
 }
 

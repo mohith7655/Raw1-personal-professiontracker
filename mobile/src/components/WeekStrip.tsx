@@ -31,8 +31,19 @@ export function WeekStrip({
   onStep,
   canGoForward = true,
 }: {
-  /** Each day's counts, optionally carrying that day's score. */
-  days: (DayCheckIns & { score?: number | null })[];
+  /**
+   * Each day's counts, optionally carrying that day's score and its questions.
+   *
+   * `unanswered` and `answered` are per day rather than for the week, because
+   * the question they answer is per day: a week with eleven outstanding is not
+   * the same shape as one day with eleven, and the strip is the only thing on
+   * the page that can tell you which.
+   */
+  days: (DayCheckIns & {
+    score?: number | null;
+    unanswered?: number;
+    answered?: number;
+  })[];
   /** The day the rest of the screen is showing, outlined here. */
   selected?: string;
   /** Omitted where the strip is only a summary — then nothing is tappable. */
@@ -103,7 +114,11 @@ export function WeekStrip({
                 day.score === null || day.score === undefined
                   ? 'no score'
                   : `scored ${day.score} out of 100`
-              }. ${day.done} of ${day.total} check-ins.`}
+              }. ${day.done} of ${day.total} check-ins.${
+                day.unanswered === undefined
+                  ? ''
+                  : ` ${day.unanswered} unanswered, ${day.answered ?? 0} answered.`
+              }`}
               style={({ pressed }) => [
                 styles.day,
                 on && styles.dayOn,
@@ -133,6 +148,25 @@ export function WeekStrip({
               <Text style={[styles.initial, day.isToday && styles.initialToday]}>
                 {day.initial}
               </Text>
+
+              {/* The day's questions, in the smallest thing that can carry two
+                  numbers. This began as a card of its own above the strip —
+                  two figures at 26pt with a rule between them, taking a third
+                  of the screen to say what the column they belong to had room
+                  for. Outstanding on the left, answered on the right; a dot
+                  between them rather than a word, because at this size a word
+                  is what stops it fitting under a column. */}
+              {day.unanswered !== undefined && (
+                <Text style={styles.counts}>
+                  <Text style={day.unanswered > 0 ? styles.countOwed : styles.countNone}>
+                    {day.unanswered}
+                  </Text>
+                  <Text style={styles.countNone}>·</Text>
+                  <Text style={(day.answered ?? 0) > 0 ? styles.countDone : styles.countNone}>
+                    {day.answered ?? 0}
+                  </Text>
+                </Text>
+              )}
             </Pressable>
           );
         })}
@@ -197,5 +231,9 @@ const styles = StyleSheet.create({
   },
   scoreToday: { color: color.primaryInk },
   initial: { ...type.small, fontSize: 10.5, color: color.inkFaint },
+  counts: { ...type.small, fontSize: 9, letterSpacing: 0.2 },
+  countOwed: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
+  countDone: { color: color.good, fontFamily: 'InterSemiBold' },
+  countNone: { color: color.inkFaint },
   initialToday: { color: color.primary, fontFamily: 'InterSemiBold' },
 });

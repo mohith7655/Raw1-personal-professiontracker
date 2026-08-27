@@ -1,28 +1,37 @@
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fromMinutes, minutesOfDay } from '../lib/date';
 import { color, hairline, radius, type } from '../theme';
 
 /**
- * Any minute of the day, rather than the seven the app used to allow.
+ * The platform's own time picker — the wheel of numbers you scroll.
  *
- * The reminder times were picked by tapping through a fixed list — seven
- * morning options ending at 10:00, seven evening ones starting at 18:00. That
- * is fine until your day does not look like that, and then it is a wall: a
- * shift worker cannot ask to be reminded at 04:15, and nobody could set 08:45
- * because it simply was not on the list.
+ * This used to be two columns of tappable numbers, built in-app. It worked, and
+ * it was still the wrong control: setting a time is the one interaction every
+ * phone has already settled, and a hand-made version of it is a thing the user
+ * has to read before they can use it. The spinner they already know takes no
+ * reading at all.
  *
- * Hours and minutes are two columns rather than a wheel because a wheel needs
- * momentum scrolling to feel right and gets fiddly on a small target; a column
- * you tap is unambiguous, and the current value stays visible while you choose.
+ * Two shapes behind one contract, because the two platforms disagree about what
+ * a picker *is*:
  *
- * Hosted in a Modal, which is load-bearing rather than tidiness. This is opened
- * from a row inside a card inside a scroll view, and an absolutely placed sheet
- * is still that card's child: Android draws a child outside its parent's bounds
- * but will not dispatch touches to it there, so the sheet appeared in full and
- * every column below the card's edge was dead to the touch. A modal gets its
- * own window, and the whole sheet is live wherever it lands.
+ * - **Android** hands over a whole dialog. There is nothing to render and no
+ *   sheet to put it in — the component draws nothing and opens the dialog on
+ *   mount, which is why it must only ever be mounted when the picker is wanted.
+ *   `display: 'spinner'` asks for the scrolling numbers rather than the clock
+ *   face; the dial is fewer taps for an hour and much worse for a minute.
+ * - **iOS** hands over an inline view, so it needs the sheet, the scrim and a
+ *   confirm button — and it needs them because the iOS wheel reports every
+ *   value it passes on the way. Without a Set button, scrolling from 08:00 to
+ *   20:00 would file six times on the way past.
+ *
+ * `value` and `onConfirm` speak HH:MM; the picker speaks `Date`. The conversion
+ * is here rather than at the two call sites, so nothing else in the app has to
+ * hold a Date it does not want.
+ *
+ * Web resolves `TimePicker.web.tsx` instead — see the note there.
  */
 export function TimePicker({
   title,
@@ -36,11 +45,103 @@ export function TimePicker({
   onCancel: () => void;
   onConfirm: (time: string) => void;
 }) {
-  const insets = useSafeAreaInsets();
-  const [minutes, setMinutes] = React.useState(() => minutesOfDay(value));
+  return Platform.OS === 'android' ? (
+    <AndroidTimePicker value={value} onCancel={onCancel} onConfirm={onConfirm} />
+  ) : (
+    <IosTimePicker title={title} value={value} onCancel={onCancel} onConfirm={onConfirm} />
+  );
+}
 
-  const hour = Math.floor(minutes / 60);
-  const minute = minutes % 60;
+/** Today's date carrying the given clock time. The day part is never read. */
+function dateOf(hhmm: string): Date {
+  const minutes = minutesOfDay(hhmm);
+  const at = new Date();
+  at.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+  return at;
+}
+
+/** Back to the only part of a Date this app stores. */
+const hhmmOf = (at: Date) => fromMinutes(at.getHours() * 60 + at.getMinutes());
+
+/**
+ * The Android dialog, opened once on mount.
+ *
+ * Imperative rather than declarative: the module exposes `open`, and a second
+ * call while the dialog is up stacks a second dialog. The ref guard is what
+ * keeps a re-render — a parent's state change, a keyboard appearing — from
+ * doing that.
+ *
+ * The title is dropped, and deliberately: the platform dialog has its own
+ * header and no room for ours, and the row that opened it is still on screen
+ * behind. There is nothing here for the caller's title to say.
+ */
+function AndroidTimePicker({
+  value,
+  onCancel,
+  onConfirm,
+}: {
+  value: string;
+  onCancel: () => void;
+  onConfirm: (time: string) => void;
+}) {
+  // Read through refs so the effect can stay mount-only without going stale.
+  const settle = React.useRef({ onCancel, onConfirm });
+  settle.current = { onCancel, onConfirm };
+
+  React.useEffect(() => {
+    let answered = false;
+
+    DateTimePickerAndroid.open({
+      value: dateOf(value),
+      mode: 'time',
+      // The clock dial face, not the text columns.
+      display: 'clock',
+      // Everything this app draws is 24-hour: 20:00 on the row that opened
+      // this, 20:00 in the notification it schedules. A 12-hour picker over
+      // 24-hour text is the same time written two ways in one glance.
+      is24Hour: true,
+      onChange: (event, picked) => {
+        // 'set' is the only outcome that carries a time; a dismissal and the
+        // neutral button both mean the row keeps the value it had.
+        if (answered) return;
+        answered = true;
+        if (event.type === 'set' && picked) settle.current.onConfirm(hhmmOf(picked));
+        else settle.current.onCancel();
+      },
+    });
+
+    // Backing out of the screen with the dialog still up would otherwise leave
+    // it over whatever comes next, answering into a component that is gone.
+    return () => {
+      answered = true;
+      void DateTimePickerAndroid.dismiss('time');
+    };
+    // Mount-only: this component exists exactly as long as the dialog should.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return null;
+}
+
+/**
+ * The iOS wheel, in the app's own sheet.
+ *
+ * Same sheet the rest of the app opens choices in — scrim, grip, title, two
+ * buttons — with the platform's spinner where the hand-made columns used to be.
+ */
+function IosTimePicker({
+  title,
+  value,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  value: string;
+  onCancel: () => void;
+  onConfirm: (time: string) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [at, setAt] = React.useState(() => dateOf(value));
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
@@ -55,24 +156,16 @@ export function TimePicker({
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
           <View style={styles.grip} />
           <Text style={styles.title}>{title}</Text>
-          <Text style={styles.preview}>{fromMinutes(minutes)}</Text>
 
-          <View style={styles.columns}>
-            <Column
-              label="Hour"
-              values={HOURS}
-              selected={hour}
-              format={(h) => String(h).padStart(2, '0')}
-              onSelect={(h) => setMinutes(h * 60 + minute)}
-            />
-            <Column
-              label="Minute"
-              values={MINUTES}
-              selected={minute}
-              format={(m) => String(m).padStart(2, '0')}
-              onSelect={(m) => setMinutes(hour * 60 + m)}
-            />
-          </View>
+          <DateTimePicker
+            value={at}
+            mode="time"
+            display="spinner"
+            // See the Android note: the app writes 24-hour times everywhere.
+            locale="en-GB"
+            onChange={(_event, picked) => picked && setAt(picked)}
+            style={styles.wheel}
+          />
 
           <View style={styles.actions}>
             <Pressable
@@ -83,7 +176,7 @@ export function TimePicker({
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
             <Pressable
-              onPress={() => onConfirm(fromMinutes(minutes))}
+              onPress={() => onConfirm(hhmmOf(at))}
               accessibilityRole="button"
               style={({ pressed }) => [styles.button, styles.confirm, pressed && styles.pressed]}
             >
@@ -93,54 +186,6 @@ export function TimePicker({
         </View>
       </View>
     </Modal>
-  );
-}
-
-const HOURS = Array.from({ length: 24 }, (_, i) => i);
-/** Five-minute steps: finer than anyone schedules a reminder to, and scrollable. */
-const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
-
-function Column({
-  label,
-  values,
-  selected,
-  format,
-  onSelect,
-}: {
-  label: string;
-  values: number[];
-  selected: number;
-  format: (value: number) => string;
-  onSelect: (value: number) => void;
-}) {
-  return (
-    <View style={styles.column}>
-      <Text style={styles.columnLabel}>{label}</Text>
-      <ScrollView
-        style={styles.list}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {values.map((v) => {
-          // The nearest step, so a time already set to 08:32 still shows 30 as
-          // the live choice rather than nothing at all.
-          const on = values.reduce((best, c) =>
-            Math.abs(c - selected) < Math.abs(best - selected) ? c : best,
-          ) === v;
-          return (
-            <Pressable
-              key={v}
-              onPress={() => onSelect(v)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              style={[styles.cell, on && styles.cellOn]}
-            >
-              <Text style={[styles.cellText, on && styles.cellTextOn]}>{format(v)}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
   );
 }
 
@@ -163,26 +208,9 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   title: { ...type.body, fontFamily: 'InterSemiBold', textAlign: 'center' },
-  preview: {
-    ...type.body,
-    fontFamily: 'InterBold',
-    fontSize: 34,
-    color: color.primary,
-    textAlign: 'center',
-    marginVertical: 8,
-  },
+  wheel: { marginVertical: 4 },
 
-  columns: { flexDirection: 'row', gap: 12 },
-  column: { flex: 1 },
-  columnLabel: { ...type.small, textAlign: 'center', marginBottom: 6 },
-  list: { height: 208, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.lg },
-  listContent: { paddingVertical: 4 },
-  cell: { paddingVertical: 11, alignItems: 'center' },
-  cellOn: { backgroundColor: color.primaryFixed },
-  cellText: { ...type.body },
-  cellTextOn: { fontFamily: 'InterBold', color: color.primaryInk },
-
-  actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 6 },
   button: {
     flex: 1,
     paddingVertical: 13,

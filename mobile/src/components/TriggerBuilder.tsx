@@ -1,0 +1,437 @@
+import React from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { DayPicker } from './DayPicker';
+import { LocationAccess } from './LocationAccess';
+import { Select } from './Select';
+import { TimeField } from './TimeField';
+import { toast } from './Toast';
+import { spanLabel } from '../lib/triggers';
+import { PLACES_SUPPORTED, hereNow } from '../places';
+import { actions, useStore } from '../store';
+import { color, hairline, radius, type } from '../theme';
+import {
+  DEFAULT_PLACE_RADIUS,
+  PLACE_FALLBACK,
+  daysLabel,
+  type Place,
+  type PlaceKind,
+  type Trigger,
+  type TriggerWhen,
+} from '../types';
+
+/**
+ * Building a trigger from wherever one is wanted.
+ *
+ * A trigger is the answer to "when should this be asked?", and that question
+ * is asked in one place and answered in another: you write "How was the gym?"
+ * on the Questions screen and the only honest answer — *when I get to the
+ * gym* — used to mean leaving the half-written question behind, going to
+ * Triggers, building it, and coming back to find the form empty. So the two
+ * kinds are offered here, in the form, and the trigger is made on the spot.
+ *
+ * Both kinds, deliberately. A picker offering only the triggers that already
+ * exist is a control that says "no" on a fresh journal, and the commonest
+ * moment to want a location trigger is the moment you have just written a
+ * question about a place.
+ *
+ * The full editor is still on the Triggers screen and this does not try to be
+ * it: no anchors, no radius, no picking which other questions ride along. Those
+ * are things you tune once a trigger exists, and they are one tap away on a
+ * trigger's own row. What is here is the whole of the sentence — a moment, the
+ * days it counts on, and a name.
+ *
+ * `PlaceFields` is exported on its own because the question form asks the same
+ * thing in a shorter sentence: a question's *own* "ask me here" is this half
+ * with no name and no wrapper — see `QuestionsScreen`. One implementation, so
+ * the two cannot drift into offering different waits or a different way to
+ * save the place you are standing in.
+ */
+
+/** How long after arriving. Zero is the moment the fence reports the crossing. */
+const WAITS = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120];
+
+export const NEW_PLACE = 'new';
+
+/** The place half of a trigger, held as one value so it travels as one. */
+export type PlaceWhen = {
+  /** An id from `state.places`, or `NEW_PLACE` while none is chosen. */
+  placeId: string;
+  on: 'arrive' | 'leave';
+  /** Minutes to wait after the crossing. Zero asks on arrival. */
+  after: number;
+};
+
+export const emptyPlaceWhen = (placeId?: string): PlaceWhen => ({
+  placeId: placeId ?? NEW_PLACE,
+  on: 'arrive',
+  after: 20,
+});
+
+/** Whether a place answer is complete enough to build a fence out of. */
+export const placeReady = (places: Place[], when: PlaceWhen): boolean =>
+  places.some((p) => p.id === when.placeId);
+
+/** "20m after arriving at Gym" — the same phrasing `describe` gives a saved one. */
+export function placeLine(places: Place[], when: PlaceWhen): string | null {
+  const place = places.find((p) => p.id === when.placeId);
+  if (!place) return null;
+  const wait = when.after > 0 ? `${spanLabel(when.after)} after ` : 'On ';
+  return `${wait}${when.on === 'arrive' ? 'arriving at' : 'leaving'} ${place.name}`;
+}
+
+/**
+ * Which place, arriving or leaving, and how long after.
+ *
+ * The wait is what makes a place trigger usable rather than intrusive:
+ * arriving somewhere is rarely the moment you want to be asked, and "twenty
+ * minutes after I get to the gym" is the shape people actually describe.
+ *
+ * Saving a place is part of the control, not a prerequisite for it. A picker
+ * that can only offer what already exists is a dead end on a journal that has
+ * never saved one, and the moment someone writes a question about the gym is
+ * the moment they are most likely to be standing in it.
+ */
+export function PlaceFields({
+  value,
+  onChange,
+}: {
+  value: PlaceWhen;
+  onChange: (next: PlaceWhen) => void;
+}) {
+  const state = useStore();
+  /** The name for a place being saved from here, and whether it is being saved. */
+  const [placeName, setPlaceName] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+
+  const saving = state.places.length === 0 || value.placeId === NEW_PLACE;
+
+  /**
+   * Saves where the phone is standing, and picks it.
+   *
+   * The one moment a place's coordinates are right is while you are in it, and
+   * the radius is left at the default: a fence is a guess until you have stood
+   * at its edge and watched whether the phone noticed, and the place's own row
+   * on the Triggers screen is where that guess gets corrected.
+   */
+  const useHere = async () => {
+    const name = placeName.trim();
+    if (!name) return toast('Give the place a name first.');
+    setBusy(true);
+    const at = await hereNow();
+    setBusy(false);
+    if (!at) return toast('No location fix. Allow location, then try again outdoors.');
+    const saved = actions.addPlace(
+      name,
+      '',
+      at.latitude,
+      at.longitude,
+      DEFAULT_PLACE_RADIUS,
+      guessKind(name),
+    );
+    onChange({ ...value, placeId: saved.id });
+    setPlaceName('');
+    toast(`Saved ${saved.name}. Tune how close counts in Triggers.`);
+  };
+
+  return (
+    <>
+      {!PLACES_SUPPORTED && (
+        <Text style={styles.note}>
+          A browser cannot watch a place. Set it up here and it works once you open the phone app —
+          this syncs either way.
+        </Text>
+      )}
+
+      {/* Whether any of this can work at all. Foreground-only permission means
+          a fence that is never reported while the app is closed, which is
+          every crossing worth having — so it is said here, beside the control
+          that depends on it, rather than left to be discovered by a trigger
+          that never arrives. */}
+      <LocationAccess />
+
+      {state.places.length > 0 && (
+        <Select
+          label="Place"
+          title="Which place?"
+          value={value.placeId}
+          options={[
+            ...state.places.map((p) => ({ value: p.id, label: p.name, note: `${p.radius}m` })),
+            { value: NEW_PLACE, label: 'Save where I am now…' },
+          ]}
+          onChange={(placeId) => onChange({ ...value, placeId })}
+        />
+      )}
+
+      {saving && (
+        <View style={styles.saveRow}>
+          <TextInput
+            value={placeName}
+            onChangeText={setPlaceName}
+            placeholder="What do you call it? “Gym”"
+            placeholderTextColor={color.textMuted}
+            style={[styles.input, styles.saveInput]}
+            accessibilityLabel="Name of the place to save"
+          />
+          <Pressable
+            onPress={() => void useHere()}
+            disabled={busy || !PLACES_SUPPORTED}
+            accessibilityRole="button"
+            accessibilityLabel="Save where I am now"
+            style={[styles.small, (busy || !PLACES_SUPPORTED) && styles.smallOff]}
+          >
+            {busy ? (
+              <ActivityIndicator color={color.onAccent} />
+            ) : (
+              <Text style={styles.smallText}>Save here</Text>
+            )}
+          </Pressable>
+        </View>
+      )}
+
+      <Select
+        label="When I"
+        title="Arriving or leaving?"
+        value={value.on}
+        options={[
+          { value: 'arrive', label: 'Get there' },
+          { value: 'leave', label: 'Leave' },
+        ]}
+        onChange={(on) => onChange({ ...value, on: on as 'arrive' | 'leave' })}
+      />
+
+      <Select
+        label="Ask after"
+        title="How long after?"
+        value={String(value.after)}
+        options={WAITS.map((w) => ({ value: String(w), label: spanLabel(w) }))}
+        onChange={(after) => onChange({ ...value, after: Number(after) })}
+      />
+
+      <Text style={styles.note}>
+        The phone reports a crossing when it notices one, not the instant it happens — so every
+        place trigger is &ldquo;shortly after&rdquo;.
+      </Text>
+    </>
+  );
+}
+
+/**
+ * The two chips that decide which kind of moment is being described.
+ *
+ * Exported because the question form asks the same question in its own words —
+ * "at a time" or "at a place" — and two controls that look different would
+ * read as two different mechanisms rather than one asked twice.
+ */
+export function WhenKind({
+  value,
+  onChange,
+  labels,
+}: {
+  value: 'time' | 'place';
+  onChange: (kind: 'time' | 'place') => void;
+  /** What the two options are called here. */
+  labels: { time: string; place: string };
+}) {
+  return (
+    <View style={styles.kinds}>
+      {(['time', 'place'] as const).map((option) => {
+        const chosen = option === value;
+        return (
+          <Pressable
+            key={option}
+            onPress={() => onChange(option)}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: chosen }}
+            accessibilityLabel={labels[option]}
+            style={({ pressed }) => [
+              styles.kind,
+              chosen && styles.kindOn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.kindText, chosen && styles.kindTextOn]}>{labels[option]}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function TriggerBuilder({
+  onMade,
+  onCancel,
+}: {
+  /** The finished trigger, so the caller can attach whatever prompted it. */
+  onMade: (trigger: Trigger) => void;
+  onCancel: () => void;
+}) {
+  const state = useStore();
+
+  const [kind, setKind] = React.useState<'time' | 'place'>('time');
+  const [label, setLabel] = React.useState('');
+  const [days, setDays] = React.useState<number[] | undefined>(undefined);
+  const [time, setTime] = React.useState('18:00');
+  const [where, setWhere] = React.useState<PlaceWhen>(() =>
+    emptyPlaceWhen(state.places[0]?.id),
+  );
+
+  const ready = kind === 'time' || placeReady(state.places, where);
+
+  const save = () => {
+    if (!ready) return;
+    const when: TriggerWhen =
+      kind === 'time'
+        ? { kind: 'time', time }
+        : { kind: 'place', placeId: where.placeId, on: where.on, after: where.after };
+
+    const named =
+      label.trim() ||
+      defaultLabel(when, state.places.find((p) => p.id === where.placeId)?.name);
+    onMade(actions.addTrigger(named, when, [], { days }));
+  };
+
+  /** The sentence so far, so the choice is never made blind. */
+  const line =
+    kind === 'time'
+      ? `${daysLabel(days)} at ${time}`
+      : (placeLine(state.places, where) ?? 'Pick a place, or save the one you are standing in') +
+        (placeReady(state.places, where) ? ` · ${daysLabel(days)}` : '');
+
+  return (
+    <View style={styles.root}>
+      <Text style={styles.line} numberOfLines={2}>
+        {line}
+      </Text>
+
+      <WhenKind
+        value={kind}
+        onChange={setKind}
+        labels={{ time: 'A time of day', place: 'A place' }}
+      />
+
+      {kind === 'time' ? (
+        <TimeField label="At" title="What time?" value={time} onChange={setTime} />
+      ) : (
+        <PlaceFields value={where} onChange={setWhere} />
+      )}
+
+      <DayPicker label="On" days={days} onChange={setDays} />
+
+      <TextInput
+        value={label}
+        onChangeText={setLabel}
+        placeholder={`Call it — “${kind === 'time' ? 'After work' : 'At the gym'}”`}
+        placeholderTextColor={color.textMuted}
+        style={styles.input}
+        accessibilityLabel="Name for this trigger"
+      />
+
+      <View style={styles.actions}>
+        <Pressable onPress={onCancel} accessibilityRole="button" style={styles.ghost}>
+          <Text style={styles.ghostText}>Cancel</Text>
+        </Pressable>
+        <Pressable
+          onPress={save}
+          disabled={!ready}
+          accessibilityRole="button"
+          style={[styles.primary, !ready && styles.primaryOff]}
+        >
+          <Text style={styles.primaryText}>Add trigger</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** A name for a trigger the user did not name, read off what it does. */
+export function defaultLabel(when: TriggerWhen, placeName: string | undefined): string {
+  if (when.kind === 'time') return `At ${when.time}`;
+  return `${when.on === 'arrive' ? 'At' : 'Leaving'} ${placeName ?? 'a place'}`;
+}
+
+/**
+ * What sort of place a name suggests, for one saved in passing.
+ *
+ * Only ever a default — the kind is a heading in a list, and the place's own
+ * row is where it gets corrected. Guessing beats leaving it blank: a place
+ * saved mid-question is exactly the one nobody goes back to file, and "Gym"
+ * meaning the gym is not much of a leap.
+ */
+function guessKind(name: string): PlaceKind {
+  const word = name.toLowerCase();
+  if (/\b(home|flat|house|apartment)\b/.test(word)) return 'home';
+  if (/\b(work|office|desk|studio)\b/.test(word)) return 'work';
+  if (/\b(gym|climb|pool|court|pitch)\b/.test(word)) return 'gym';
+  if (/\b(cafe|café|coffee|restaurant|canteen|kitchen)\b/.test(word)) return 'food';
+  if (/\b(park|beach|trail|woods|garden)\b/.test(word)) return 'outdoors';
+  return PLACE_FALLBACK;
+}
+
+const styles = StyleSheet.create({
+  root: {
+    marginTop: 8,
+    padding: 12,
+    gap: 8,
+    borderRadius: radius.md,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.card,
+  },
+  line: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.ink },
+  note: { ...type.small, fontSize: 11, lineHeight: 16 },
+
+  kinds: { flexDirection: 'row', gap: 6 },
+  kind: {
+    flex: 1,
+    alignItems: 'center',
+    borderRadius: radius.sm,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    paddingVertical: 9,
+  },
+  kindOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
+  kindText: { ...type.small, fontSize: 12, color: color.inkSoft },
+  kindTextOn: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
+
+  input: {
+    ...type.body,
+    fontSize: 14,
+    backgroundColor: color.surface,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  saveRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+  saveInput: { flex: 1, minWidth: 0 },
+  small: {
+    backgroundColor: color.primary,
+    borderRadius: radius.sm,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  smallOff: { backgroundColor: color.inkFaint },
+  smallText: { ...type.button, fontSize: 13, color: color.onAccent },
+
+  actions: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  ghost: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.sm,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  ghostText: { ...type.button, fontSize: 13, color: color.ink },
+  primary: {
+    flex: 1,
+    backgroundColor: color.primary,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    paddingVertical: 11,
+  },
+  primaryOff: { backgroundColor: color.inkFaint },
+  primaryText: { ...type.button, fontSize: 13, color: color.onAccent },
+
+  pressed: { opacity: 0.7 },
+});

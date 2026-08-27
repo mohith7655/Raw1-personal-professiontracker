@@ -5,6 +5,7 @@ import { geocode } from '../ai';
 import { actions } from '../store';
 import type { Place, State, Trigger } from '../types';
 import { drainCrossings, onArrival, savePlan } from './arrive';
+import { triggerLive } from '../lib/triggers';
 
 /**
  * Watching the places you saved, through the phone's own geofencing.
@@ -176,7 +177,8 @@ function fencesFor(state: State): Location.LocationRegion[] {
   const wanted = new Map<string, Location.LocationRegion>();
   for (const trigger of state.triggers) {
     const when = trigger.when;
-    if (!trigger.enabled || when.kind !== 'place') continue;
+    // Its own switch and its routine's — see `triggerLive`.
+    if (!triggerLive(state, trigger) || when.kind !== 'place') continue;
     const place = state.places.find((p) => p.id === when.placeId);
     if (!place) continue;
     // One fence per place however many triggers watch it — the task looks up

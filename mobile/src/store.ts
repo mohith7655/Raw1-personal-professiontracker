@@ -5,7 +5,7 @@ import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { DEFAULT_BREAKS, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BreakSchedule, type Place, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type Visit, type DayFeel, type Trip } from './types';
+import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type BuiltInSettings, type Routine, type DialSettings, MAX_DIAL_BASICS, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type Visit, type DayFeel, type Trip } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -32,8 +32,11 @@ const EMPTY: State = {
   hydration: {},
   breaks: DEFAULT_BREAKS,
   asks: [],
+  builtIns: {},
+  dial: DEFAULT_DIAL,
   places: [],
   triggers: [],
+  routines: [],
   tags: [],
   visits: [],
   trips: [],
@@ -282,12 +285,33 @@ export const actions = {
     commit({ ...state, breaks: { ...state.breaks, ...patch } });
   },
 
-  addBreakSlot(time: string, minutes: number, label: string) {
-    const slot: BreakSlot = { id: id(), time, minutes, label };
+  /**
+   * A named stretch of the day, inside the routine that runs it.
+   *
+   * `routineId` is what decides when it fires — the routine's switch and the
+   * routine's days. A block made without one is governed by the old schedule
+   * switch instead, which no screen shows; see `BreakSlot.routineId`.
+   */
+  addBreakSlot(
+    time: string,
+    minutes: number,
+    label: string,
+    routineId?: string,
+    kind?: BlockKind,
+  ): BreakSlot {
+    const slot: BreakSlot = {
+      id: id(),
+      time,
+      minutes,
+      label,
+      ...(routineId ? { routineId } : {}),
+      ...(kind ? { kind } : {}),
+    };
     const slots = [...state.breaks.slots, slot].sort(
       (a, b) => minutesOfDay(a.time) - minutesOfDay(b.time),
     );
     commit({ ...state, breaks: { ...state.breaks, slots } });
+    return slot;
   },
 
   updateBreakSlot(slotId: string, patch: Partial<Omit<BreakSlot, 'id'>>) {
@@ -302,14 +326,6 @@ export const actions = {
       ...state,
       breaks: { ...state.breaks, slots: state.breaks.slots.filter((s) => s.id !== slotId) },
     });
-  },
-
-  /** Adds or removes one weekday from the schedule. */
-  toggleBreakDay(day: number) {
-    const days = state.breaks.days.includes(day)
-      ? state.breaks.days.filter((d) => d !== day)
-      : [...state.breaks.days, day].sort((a, b) => a - b);
-    commit({ ...state, breaks: { ...state.breaks, days } });
   },
 
   setSleepSync(patch: Partial<SleepSync>) {
@@ -434,7 +450,7 @@ export const actions = {
     });
   },
 
-  addMeeting(text: string, on?: string) {
+  addMeeting(text: string, on?: string, tagIds?: string[]) {
     // "sync with design at 4" / "14:00 Sync" — pull a time out if one is there,
     // otherwise drop it at the next round hour.
     const match = text.match(/\b(\d{1,2})[:.](\d{2})\b/);
@@ -451,7 +467,17 @@ export const actions = {
       })();
     }
     const title = text.replace(/\b\d{1,2}[:.]\d{2}\b/, '').trim() || 'Untitled';
-    const meetings = [...state.meetings, { id: id(), date: dayOf(on), time, title, attended: false }];
+    const meetings = [
+      ...state.meetings,
+      {
+        id: id(),
+        date: dayOf(on),
+        time,
+        title,
+        attended: false,
+        ...(tagIds?.length ? { tagIds } : {}),
+      },
+    ];
     meetings.sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
     commit({ ...state, meetings });
   },
@@ -635,10 +661,85 @@ export const actions = {
     commit({ ...next, asks: settleAsks(next) });
   },
 
+  /**
+   * Files or labels one of the app's own questions — see `BuiltInSettings`.
+   *
+   * Changing the category drops the tags, the same rule the user's own
+   * questions follow: they belonged to the old heading, and nothing would be
+   * drawing them any more to take them off.
+   */
+  setBuiltIn(builtInId: string, patch: BuiltInSettings) {
+    const current = state.builtIns[builtInId] ?? {};
+    // Spread order matters: the cleared tags have to come after `current`,
+    // or the old ones spread straight back over the top of them.
+    const next: BuiltInSettings =
+      'categoryId' in patch && patch.categoryId !== current.categoryId
+        ? { ...current, ...patch, tagIds: [] }
+        : { ...current, ...patch };
+
+    commit({ ...state, builtIns: { ...state.builtIns, [builtInId]: next } });
+  },
+
+  /** Puts one of the app's own tags on or off a built-in. */
+  toggleBuiltInTag(builtInId: string, tagId: string) {
+    const current = state.builtIns[builtInId] ?? {};
+    const tagIds = (current.tagIds ?? []).includes(tagId)
+      ? (current.tagIds ?? []).filter((id) => id !== tagId)
+      : [...(current.tagIds ?? []), tagId];
+    commit({ ...state, builtIns: { ...state.builtIns, [builtInId]: { ...current, tagIds } } });
+  },
+
+  // ── the capture dial ──────────────────────────────────────────────────
+
+  setDial(patch: Partial<DialSettings>) {
+    commit({ ...state, dial: { ...state.dial, ...patch } });
+  },
+
+  /**
+   * Adds or removes one seat from the inner ring.
+   *
+   * Full, the new one displaces the oldest rather than being refused: the ring
+   * holds three because that is what the arc fits, and a tap that silently does
+   * nothing reads as a broken control. Removing the last one is allowed — an
+   * empty inner ring is a dial that is only questions, which is a coherent
+   * thing to want.
+   */
+  toggleDialBasic(key: string) {
+    const current = state.dial.basics;
+    const basics = current.includes(key)
+      ? current.filter((k) => k !== key)
+      : [...current, key].slice(-MAX_DIAL_BASICS);
+    commit({ ...state, dial: { ...state.dial, basics } });
+  },
+
+  /** Lets one question onto the outer ring, or takes it off. */
+  toggleDialQuestion(promptId: string) {
+    const current = state.dial.questionIds ?? [];
+    const questionIds = current.includes(promptId)
+      ? current.filter((id) => id !== promptId)
+      : [...current, promptId];
+    commit({ ...state, dial: { ...state.dial, questionIds } });
+  },
+
   // ── places and triggers ───────────────────────────────────────────────
 
-  addPlace(name: string, address: string, latitude: number, longitude: number, radius: number): Place {
-    const place: Place = { id: id(), name: name.trim(), address, latitude, longitude, radius };
+  addPlace(
+    name: string,
+    address: string,
+    latitude: number,
+    longitude: number,
+    radius: number,
+    kind?: PlaceKind,
+  ): Place {
+    const place: Place = {
+      id: id(),
+      name: name.trim(),
+      address,
+      latitude,
+      longitude,
+      radius,
+      ...(kind ? { kind } : {}),
+    };
     commit({ ...state, places: [...state.places, place] });
     return place;
   },
@@ -672,7 +773,7 @@ export const actions = {
     label: string,
     when: TriggerWhen,
     askIds: string[],
-    look?: { days?: number[] },
+    look?: { days?: number[]; tagIds?: string[] },
   ): Trigger {
     const trigger: Trigger = {
       id: id(),
@@ -680,7 +781,8 @@ export const actions = {
       when,
       askIds,
       enabled: true,
-      ...(look ?? {}),
+      ...(look?.days ? { days: look.days } : {}),
+      ...(look?.tagIds?.length ? { tagIds: look.tagIds } : {}),
     };
     commit({ ...state, triggers: [...state.triggers, trigger] });
     return trigger;
@@ -817,6 +919,105 @@ export const actions = {
     });
   },
 
+  // ── routines ──────────────────────────────────────────────────────────
+
+  addRoutine(label: string, days?: number[]): Routine | null {
+    const name = label.trim();
+    if (!name) return null;
+    const routine: Routine = { id: id(), label: name, enabled: true, ...(days ? { days } : {}) };
+    commit({ ...state, routines: [...state.routines, routine] });
+    return routine;
+  },
+
+  updateRoutine(routineId: string, patch: Partial<Omit<Routine, 'id'>>) {
+    commit({
+      ...state,
+      routines: state.routines.map((r) => (r.id === routineId ? { ...r, ...patch } : r)),
+    });
+  },
+
+  /**
+   * Drops a routine and lets its triggers go free.
+   *
+   * Not delete: a routine is a grouping over triggers that exist in their own
+   * right, and losing "Workday" should cost you the switch, not the six things
+   * it was switching. They come back as ungrouped, still carrying their own
+   * enabled state — which is the state they had before anyone grouped them.
+   */
+  removeRoutine(routineId: string) {
+    commit({
+      ...state,
+      routines: state.routines.filter((r) => r.id !== routineId),
+      triggers: state.triggers.map((t) =>
+        t.routineId === routineId ? { ...t, routineId: undefined } : t,
+      ),
+      // The blocks go with it. Unlike a trigger, a block has no life outside
+      // its routine — it was made on that card, it took that card's days and
+      // switch, and left behind it would be a pair of notifications governed
+      // by nothing the screen still draws.
+      breaks: {
+        ...state.breaks,
+        slots: state.breaks.slots.filter((s) => s.routineId !== routineId),
+      },
+    });
+  },
+
+  /** Moves a block into a routine, or out of the one it is in. */
+  setBlockRoutine(slotId: string, routineId: string | undefined) {
+    commit({
+      ...state,
+      breaks: {
+        ...state.breaks,
+        slots: state.breaks.slots.map((s) => (s.id === slotId ? { ...s, routineId } : s)),
+      },
+    });
+  },
+
+  /**
+   * Gives the blocks of the old schedule a routine to live in.
+   *
+   * Blocks were once a single schedule with one switch and one set of days,
+   * and that switch is no longer anywhere on screen. Rather than leave those
+   * blocks governed by something invisible, they are adopted into a routine
+   * carrying exactly what governed them before: the schedule's own enabled
+   * state and its own days. Nothing starts or stops firing because of this.
+   *
+   * Runs once — the second call finds nothing without a routine and returns
+   * null — so it is safe to call on every mount of the screen.
+   */
+  adoptBlocks(label: string): Routine | null {
+    const orphans = state.breaks.slots.filter((s) => !s.routineId);
+    if (orphans.length === 0) return null;
+
+    const every = state.breaks.days.length === 0 || state.breaks.days.length === 7;
+    const routine: Routine = {
+      id: id(),
+      label,
+      enabled: state.breaks.enabled,
+      ...(every ? {} : { days: [...state.breaks.days] }),
+    };
+    const taken = new Set(orphans.map((s) => s.id));
+    commit({
+      ...state,
+      routines: [...state.routines, routine],
+      breaks: {
+        ...state.breaks,
+        slots: state.breaks.slots.map((s) =>
+          taken.has(s.id) ? { ...s, routineId: routine.id } : s,
+        ),
+      },
+    });
+    return routine;
+  },
+
+  /** Moves a trigger into a routine, or out of the one it is in. */
+  setTriggerRoutine(triggerId: string, routineId: string | undefined) {
+    commit({
+      ...state,
+      triggers: state.triggers.map((t) => (t.id === triggerId ? { ...t, routineId } : t)),
+    });
+  },
+
   // ── tags ──────────────────────────────────────────────────────────────
 
   /**
@@ -867,12 +1068,10 @@ export const actions = {
    * to know which direction the link was made from.
    */
   /**
-   * A tag on a question, or on one of the two daily reminders.
-   *
-   * Triggers are not here: see `Trigger`. They say when, not what about.
+   * A tag on a question, trigger, or one of the two daily reminders.
    */
   toggleTagOn(
-    target: { kind: 'ask' | 'reminder'; id: string },
+    target: { kind: 'ask' | 'trigger' | 'reminder'; id: string },
     tagId: string,
   ) {
     const put = (ids: string[] | undefined) =>
@@ -888,10 +1087,101 @@ export const actions = {
       return;
     }
 
+    if (target.kind === 'trigger') {
+      commit({
+        ...state,
+        triggers: state.triggers.map((trigger) =>
+          trigger.id === target.id ? { ...trigger, tagIds: put(trigger.tagIds) } : trigger,
+        ),
+      });
+      return;
+    }
+
     commit({
       ...state,
       asks: state.asks.map((a) => (a.id === target.id ? { ...a, tagIds: put(a.tagIds) } : a)),
     });
+  },
+
+  /** Puts a tag on a saved journal record or place, or removes it. */
+  toggleTagOnEntry(
+    target: { kind: 'meal' | 'person' | 'idea' | 'task' | 'meeting' | 'place'; id: string },
+    tagId: string,
+  ) {
+    const toggle = (ids: string[] | undefined) => {
+      const next = (ids ?? []).includes(tagId)
+        ? (ids ?? []).filter((existing) => existing !== tagId)
+        : [...(ids ?? []), tagId];
+      return next.length ? next : undefined;
+    };
+
+    switch (target.kind) {
+      case 'meal':
+        commit({ ...state, meals: state.meals.map((item) => item.id === target.id ? { ...item, tagIds: toggle(item.tagIds) } : item) });
+        break;
+      case 'person':
+        commit({ ...state, people: state.people.map((item) => item.id === target.id ? { ...item, tagIds: toggle(item.tagIds) } : item) });
+        break;
+      case 'idea':
+        commit({ ...state, ideas: state.ideas.map((item) => item.id === target.id ? { ...item, tagIds: toggle(item.tagIds) } : item) });
+        break;
+      case 'task':
+        commit({ ...state, tasks: state.tasks.map((item) => item.id === target.id ? { ...item, tagIds: toggle(item.tagIds) } : item) });
+        break;
+      case 'meeting':
+        commit({ ...state, meetings: state.meetings.map((item) => item.id === target.id ? { ...item, tagIds: toggle(item.tagIds) } : item) });
+        break;
+      case 'place':
+        commit({ ...state, places: state.places.map((item) => item.id === target.id ? { ...item, tagIds: toggle(item.tagIds) } : item) });
+        break;
+    }
+  },
+
+  /**
+   * Puts a label on a question, or takes it off — from the label's side.
+   *
+   * The Tags screen assigns one label to many questions; the Questions screen
+   * gives one question many labels. Same link, opposite directions, and the
+   * rule that keeps them agreeing lives here rather than in either screen.
+   *
+   * A label is a category or a tag depending only on where it sits, so this
+   * has to decide which is being assigned:
+   *
+   * - A **category** is the heading the question files under, and a question
+   *   has one. Assigning replaces whatever it had; the tags go with it, since
+   *   they belonged to the old heading and the Questions screen would no
+   *   longer be drawing them to take them off.
+   * - A **tag** is one of many, and it only means anything inside its own
+   *   category — so putting one on a question files that question under its
+   *   category too. Without that, a tag from Learn could land on a question
+   *   filed under Health, where nothing would ever draw it again: the
+   *   Questions screen offers a category's own tags, and that is the whole
+   *   point of the two levels.
+   */
+  toggleAskLabel(askId: string, tagId: string) {
+    const ask = state.asks.find((a) => a.id === askId);
+    const tag = state.tags.find((t) => t.id === tagId);
+    if (!ask || !tag) return;
+
+    const parent = tag.parentId && state.tags.some((t) => t.id === tag.parentId)
+      ? tag.parentId
+      : undefined;
+
+    const patch: Partial<Ask> = parent
+      ? (ask.tagIds ?? []).includes(tagId)
+        ? { tagIds: (ask.tagIds ?? []).filter((id) => id !== tagId) }
+        : ask.categoryId === parent
+          ? { tagIds: [...(ask.tagIds ?? []), tagId] }
+          : { categoryId: parent, tagIds: [tagId] }
+      : ask.categoryId === tagId
+        ? { categoryId: undefined, tagIds: [] }
+        : { categoryId: tagId, tagIds: [] };
+
+    const next = {
+      ...state,
+      asks: state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a)),
+    };
+    commit({ ...next, asks: settleAsks(next) });
   },
 
   /**
@@ -906,6 +1196,33 @@ export const actions = {
       tags: state.tags
         .filter((t) => t.id !== tagId)
         .map((t) => (t.parentId === tagId ? { ...t, parentId: undefined } : t)),
+      // A question filed under a category that no longer exists is
+      // uncategorised, said here rather than left for every reader to work out
+      // from a dangling id. Its own tags are untouched: `tagIds` is cleaned by
+      // the same rule wherever it is read.
+      asks: state.asks.map((a) => (a.categoryId === tagId ? { ...a, categoryId: undefined } : a)),
+      // The app's own questions carry the same two fields and need the same
+      // sweep — a built-in still pointing at a deleted category would go on
+      // putting a label on every answer that nothing draws.
+      builtIns: Object.fromEntries(
+        Object.entries(state.builtIns).map(([id, settings]) => [
+          id,
+          {
+            categoryId: settings.categoryId === tagId ? undefined : settings.categoryId,
+            tagIds: (settings.tagIds ?? []).filter((t) => t !== tagId),
+          },
+        ]),
+      ),
+      // Trigger context is copied to future answers, so remove the deleted
+      // label here as well as filtering it at prompt-build time. This keeps
+      // the editor honest when a tag is removed and recreated later.
+      triggers: state.triggers.map((trigger) => {
+        if (!trigger.tagIds?.includes(tagId)) return trigger;
+        const tagIds = trigger.tagIds.filter((t) => t !== tagId);
+        if (tagIds.length > 0) return { ...trigger, tagIds };
+        const { tagIds: _removed, ...withoutTags } = trigger;
+        return withoutTags;
+      }),
     });
   },
 

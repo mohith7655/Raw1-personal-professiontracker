@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { runsOn, type State } from '../types';
+import { triggerLive } from '../lib/triggers';
 
 /**
  * What happens when a fence is crossed.
@@ -41,7 +42,8 @@ export function planOf(state: State): FencePlan {
     // Bound before the test: narrowing a union through `||` does not carry to
     // the property reads below it.
     const when = trigger.when;
-    if (!trigger.enabled || when.kind !== 'place') continue;
+    // Its own switch and its routine's — see `triggerLive`.
+    if (!triggerLive(state, trigger) || when.kind !== 'place') continue;
     const place = state.places.find((p) => p.id === when.placeId);
     if (!place) continue;
     plan[place.id] ??= { placeName: place.name, triggers: [] };

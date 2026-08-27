@@ -43,7 +43,7 @@ import {
   slotSeenId,
   triggerPrompts,
 } from './src/lib/prompts';
-import { payloadOf, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
+import { payloadOf, payloadOfNotification, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
 import { applyCrossings } from './src/places';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
@@ -56,6 +56,7 @@ import { ProfessionalDashboard } from './src/screens/ProfessionalDashboard';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
 import { QuestionsScreen } from './src/screens/QuestionsScreen';
+import { SpeakDialScreen } from './src/screens/SpeakDialScreen';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
 import { TagsScreen } from './src/screens/TagsScreen';
@@ -78,7 +79,8 @@ type Screen =
   | 'timeline'
   | 'questions'
   | 'triggers'
-  | 'tags';
+  | 'tags'
+  | 'dial';
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -187,10 +189,24 @@ export default function App() {
    * computed while the dial is open: it walks the day, and nothing looks at it
    * the rest of the time.
    */
-  const pendingAsks = React.useMemo(
-    () => (dialOpen ? pendingPrompts(getState()) : undefined),
-    [dialOpen],
-  );
+  const pendingAsks = React.useMemo(() => {
+    if (!dialOpen) return undefined;
+    const state = getState();
+    const due = pendingPrompts(state);
+    // Which of what is due may take a seat. The ids give the source away: a
+    // question the user wrote is raised as `ask:<uuid>`, and everything else in
+    // the queue is the app's — a slot question, a follow-up, one of the two
+    // that close every check-in.
+    if (state.dial.fill === 'mine') return due.filter((p) => p.id.startsWith('ask:'));
+    if (state.dial.fill === 'picked') {
+      const picked = new Set(state.dial.questionIds ?? []);
+      // Nothing picked yet is not "show nothing" — it is a setting mid-way
+      // through being made, and an empty ring gives no clue why.
+      if (picked.size === 0) return due;
+      return due.filter((p) => picked.has(p.id));
+    }
+    return due;
+  }, [dialOpen]);
   // The check-in's queue, frozen for the duration of the check-in; null closed.
   /**
    * The check-in on screen: its questions, and which point on the day it is
@@ -528,6 +544,32 @@ export default function App() {
     return () => sub.remove();
   }, [hydrated, intent, openCheckIn, speaking]);
 
+  /**
+   * A trigger that fires while the app is open raises its questions here.
+   *
+   * Tapping the notification already did this; nothing did it when the app was
+   * the thing you were already looking at. So the one moment the user is
+   * demonstrably holding the phone was the one where a trigger only laid a
+   * banner over the screen — and the banner is gone in four seconds, taking
+   * the question with it until the notification drawer is opened.
+   *
+   * Only the two kinds that carry questions. A break nudge is a nudge, and a
+   * follow-up resolves in its own row; neither should take the screen. The
+   * same two guards the app's own check-in uses apply — nothing interrupts a
+   * capture that is being typed or a recording that is still running.
+   */
+  React.useEffect(() => {
+    if (!REMINDERS_SUPPORTED || !hydrated) return;
+    const sub = Notifications.addNotificationReceivedListener((notification) => {
+      const payload = payloadOfNotification(notification);
+      if (!payload) return;
+      if (payload.kind !== 'trigger' && payload.kind !== 'ask') return;
+      if (intent || speaking) return;
+      openCheckIn(true, payload.kind === 'trigger' ? payload.triggerId : undefined);
+    });
+    return () => sub.remove();
+  }, [hydrated, intent, openCheckIn, speaking]);
+
   // A tapped reminder lands on the question it was about.
   React.useEffect(() => {
     if (!REMINDERS_SUPPORTED || !hydrated) return;
@@ -766,6 +808,7 @@ export default function App() {
                 onOpenQuestions={() => go('questions')}
               />
             )}
+            {screen === 'dial' && <SpeakDialScreen onBack={() => go('dashboard')} />}
             {screen === 'tags' && <TagsScreen onBack={() => go('dashboard')} />}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />
