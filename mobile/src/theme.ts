@@ -197,4 +197,77 @@ export const type = StyleSheet.create({
 /** 4px base, matching the Tailwind spacing scale the design was drawn on. */
 export const space = (n: number) => n * 4;
 
+/**
+ * The floating tab bar, as geometry rather than as one component's private
+ * numbers.
+ *
+ * Two bars sit in this slot: the app's four destinations at the root, and a
+ * screen's own sub-views on the pages below it. They are the same object in
+ * two places — same dark capsule, same pill, same corner — and the only way to
+ * keep them that way is for neither of them to own the measurements. A screen
+ * that invents its own bottom bar is a screen the user has to re-learn.
+ */
+export const nav = {
+  /** The pill around the active tab, and so the height of every tab. */
+  pillHeight: 44,
+  /** Sized to the widest label rather than to each one, so tabs align. */
+  pillMinWidth: 64,
+  /** The capsule's inset around the pills. */
+  barPadding: 5,
+  /** Between tabs — near-touching, so the row reads as one control. */
+  gap: 2,
+  /** The capsule's float above the safe-area edge. */
+  dockGap: 14,
+  /** What a scroll view must clear so its last row is never under the bar. */
+  scrollClearance: 96,
+} as const;
+
+/**
+ * The capsule itself. Solid and dark against a page of white cards on
+ * near-white: this is the system's one inversion, and it is what makes the bar
+ * read as floating rather than as a strip welded to the bottom of the screen.
+ *
+ * No border. On a dark capsule a hairline reads as a seam, not a boundary —
+ * the fill is the edge.
+ */
+export const navBar = {
+  flexDirection: 'row',
+  alignItems: 'center',
+  alignSelf: 'center',
+  gap: nav.gap,
+  backgroundColor: color.navSurface,
+  borderRadius: radius.full,
+  paddingHorizontal: nav.barPadding,
+  paddingVertical: nav.barPadding,
+  shadowColor: '#0f172a',
+  shadowOpacity: 0.26,
+  shadowRadius: 18,
+  shadowOffset: { width: 0, height: 8 },
+  elevation: 12,
+} as const;
+
+/**
+ * One tab's footprint, and the active pill's paint.
+ *
+ * The radius is half the height rather than `radius.full`. A radius of 999 on
+ * a box this size is dropped rather than clamped on the Android release build,
+ * and the active tab came out as a rectangle.
+ */
+export const navPill = {
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 2,
+  height: nav.pillHeight,
+  minWidth: nav.pillMinWidth,
+  paddingHorizontal: 6,
+  borderRadius: nav.pillHeight / 2,
+} as const;
+
+/** Ink on the bar: white when selected, quiet-but-legible when not. */
+export const navTint = (on: boolean) => (on ? color.onAccent : color.navSurfaceIdle);
+
+/** How far the capsule floats above the gesture bar on a given device. */
+export const navDockPadding = (insetBottom: number) =>
+  Math.max(insetBottom, 8) + nav.dockGap;
+
 export const TRANSITION_MS = 220;

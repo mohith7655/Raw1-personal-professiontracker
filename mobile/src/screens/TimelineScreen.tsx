@@ -2,7 +2,10 @@ import React from 'react';
 import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CategoryPicker } from '../components/CategoryPicker';
+import { TagManager } from '../components/TagManager';
 import { CheckInTimeline } from '../components/CheckInTimeline';
+import { SpeedDialFAB } from '../components/SpeedDialFAB';
+import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { ResponsesSheet } from '../components/ResponsesSheet';
 import { CalendarIcon, MonthPicker } from '../components/MonthPicker';
 import { Card, EmptyState } from '../components/primitives';
@@ -15,6 +18,7 @@ import { dayFeeling } from '../lib/feeling';
 import { readiness } from '../lib/health';
 import {
   checkPoints,
+  isAnswerMark,
   pendingPrompts,
   slotSeenId,
   unansweredOn,
@@ -23,9 +27,9 @@ import {
   type Slot,
 } from '../lib/prompts';
 import { buildTimeline, KIND_DOMAIN, type TimelineEvent, type TimelineKind } from '../lib/timeline';
-import { actions, hydrationFor, useStore } from '../store';
+import { actions, answeredOn, hydrationFor, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
-import { categoriesOf, GLASS_ML, TAG_COLORS, type Night, type Tag } from '../types';
+import { categoriesOf, GLASS_ML, TAG_COLORS, type Night, type Routine, type Tag } from '../types';
 
 type QuickKind = 'sleep' | 'emotion' | 'meal' | 'task' | 'idea' | 'meeting';
 
@@ -51,12 +55,6 @@ const QUICK_KIND: Record<QuickKind, TimelineKind> = {
   meeting: 'Meeting',
 };
 
-const QUICK_TYPES: { key: QuickKind; label: string }[] = [
-  { key: 'sleep', label: 'Sleep' }, { key: 'emotion', label: 'Mood' },
-  { key: 'meal', label: 'Meal' }, { key: 'task', label: 'Task' },
-  { key: 'idea', label: 'Idea' }, { key: 'meeting', label: 'Meeting' },
-];
-
 /**
  * Nothing on this page is text to be selected, and a selection drag is the one
  * gesture that competes with swiping the day: the browser hands the responder
@@ -77,6 +75,7 @@ export function TimelineScreen({
   onBack,
   onCheckIn,
   onSpeak,
+  onManageRoutines,
 }: {
   onBack?: () => void;
   /** Opens the check-in sheet. Absent where nothing can answer, e.g. a preview. */
@@ -84,20 +83,15 @@ export function TimelineScreen({
   onCheckIn?: (target?: { at: number; date: string }) => void;
   /** Answers one question out loud, on the day and hour it was asked. */
   onSpeak?: (question: CheckQuestion, at: { date: string; time: string }) => void;
+  /** Opens the Triggers and Places management screen. */
+  onManageRoutines?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
   const [selectedDate, setSelectedDate] = React.useState(dayKey());
   const [zoomed, setZoomed] = React.useState(false);
   const [monthOpen, setMonthOpen] = React.useState(false);
-  const [quickKind, setQuickKind] = React.useState<QuickKind>('emotion');
-  /**
-   * The kind the day's feed is narrowed to, or null for all of it.
-   *
-   * Held apart from `quickKind` rather than read off it: the chip has to keep
-   * saying what the box below will file, so clearing the filter cannot mean
-   * clearing the chip. Tapping a chip sets both; "Show all" releases only this.
-   */
+  /** The kind the day's feed is narrowed to, or null for all of it. */
   const [feedFilter, setFeedFilter] = React.useState<QuickKind | null>(null);
   /**
    * A tag the two lists below are narrowed to, or null for all of them.
@@ -118,7 +112,18 @@ export function TimelineScreen({
    * own, which is what makes a list of thirty labels usable.
    */
   const [categoryFilter, setCategoryFilter] = React.useState<string | null>(null);
-  const [draft, setDraft] = React.useState('');
+  /**
+   * A routine the lists below are narrowed to, or null for all of them.
+   *
+   * Its own filter rather than a tag, even though a routine's labels already
+   * reach its answers: those say what an answer was about, and this says which
+   * part of the day produced it. "Everything my morning routine got out of me"
+   * is a question about the routine, and no combination of tags asks it — two
+   * routines can carry the same labels, and an answer can wear a routine's tag
+   * without having come from it.
+   */
+  const [routineFilter, setRoutineFilter] = React.useState<string | null>(null);
+  const [tagManagerOpen, setTagManagerOpen] = React.useState(false);
 
   const today = dayKey();
   const timeline = React.useMemo(() => buildTimeline(state), [state]);
@@ -187,6 +192,27 @@ export function TimelineScreen({
   const filterLabel = filterTag?.label ?? filterCategory?.label ?? null;
 
   /**
+   * The routines that have actually produced something, plus whichever one is
+   * selected.
+   *
+   * A routine that has never raised an answer is a row of chips that filter to
+   * nothing, and this strip is for reading a day back rather than for browsing
+   * the settings. The selected one is kept regardless so the chip you tapped
+   * does not vanish out from under the filter it is applying.
+   */
+  const filterRoutine = state.routines.find((r) => r.id === routineFilter) ?? null;
+  const offeredRoutines = React.useMemo(() => {
+    const produced = new Set(timeline.map((event) => event.routineId).filter(Boolean));
+    return state.routines.filter((r) => produced.has(r.id) || r.id === routineFilter);
+  }, [state.routines, timeline, routineFilter]);
+
+  /** Whether an entry came out of the routine being filtered by. */
+  const inRoutine = React.useCallback(
+    (id: string | undefined) => !routineFilter || id === routineFilter,
+    [routineFilter],
+  );
+
+  /**
    * Chooses a heading, and drops a tag that no longer lives under it.
    *
    * Leaving the tag would keep filtering by a label the row below no longer
@@ -213,14 +239,71 @@ export function TimelineScreen({
   const createCategory = (label: string) =>
     actions.addTag(label, 'box', TAG_COLORS[categories.length % TAG_COLORS.length]);
 
+  const headerMenuItems = React.useMemo(
+    () => [
+      {
+        key: 'tags',
+        label: 'Manage Tags & Categories',
+        emoji: '🏷️',
+        onPress: () => setTagManagerOpen(true),
+      },
+      {
+        key: 'routines',
+        label: 'Manage Triggers & Places',
+        emoji: '🎯',
+        onPress: () => onManageRoutines?.(),
+      },
+      {
+        key: 'month',
+        label: 'Open Calendar Month',
+        emoji: '📅',
+        onPress: () => setMonthOpen(true),
+      },
+    ],
+    [onManageRoutines],
+  );
+
+  const speedDialActions = React.useMemo(
+    () => [
+      {
+        key: 'entry',
+        label: 'Add Manual Entry',
+        emoji: '📝',
+        onPress: () => setFeedFilter(null),
+      },
+      {
+        key: 'tags',
+        label: 'Manage Tags & Categories',
+        emoji: '🏷️',
+        onPress: () => setTagManagerOpen(true),
+      },
+      {
+        key: 'routines',
+        label: 'Manage Triggers & Places',
+        emoji: '🎯',
+        onPress: () => onManageRoutines?.(),
+      },
+      {
+        key: 'calendar',
+        label: 'Select Month',
+        emoji: '📅',
+        onPress: () => setMonthOpen(true),
+      },
+    ],
+    [onManageRoutines],
+  );
+
   // The rail and the day's score still read the whole day: a filter is a way
   // of looking at the entries, not a claim about what the day contained.
   const shown = React.useMemo(
     () =>
       events.filter(
-        (event) => (!feedFilter || event.kind === QUICK_KIND[feedFilter]) && inFilter(event.tagIds),
+        (event) =>
+          (!feedFilter || event.kind === QUICK_KIND[feedFilter]) &&
+          inFilter(event.tagIds) &&
+          inRoutine(event.routineId),
       ),
-    [events, feedFilter, inFilter],
+    [events, feedFilter, inFilter, inRoutine],
   );
 
   const isToday = selectedDate === today;
@@ -250,9 +333,14 @@ export function TimelineScreen({
         // counted is what that day actually asked and never got — not every
         // question in the app, which was the same number under every column.
         unanswered: day.future ? 0 : unansweredOn(state, day.date, now),
-        answered: timeline.filter((event) => event.date === day.date).length,
+        // Questions answered, not rows filed. These two numbers sit either
+        // side of a dot and are read as a pair, so they have to be counting
+        // the same thing. Rows are the wrong half of it twice over: a day
+        // answered entirely "Nothing" files none and is not unanswered, and
+        // `buildTimeline` now leaves those out on purpose — see `isNilAnswer`.
+        answered: answeredOn(state, day.date).filter(isAnswerMark).length,
       })),
-    [state, timeline, weekEnd], // eslint-disable-line react-hooks/exhaustive-deps
+    [state, weekEnd], // eslint-disable-line react-hooks/exhaustive-deps
   );
   /**
    * What has been recorded under the selected chip, across the week on screen.
@@ -263,18 +351,6 @@ export function TimelineScreen({
    * strip, so the list and the strip never describe different weeks.
    */
   const weekDates = React.useMemo(() => new Set(week.map((day) => day.date)), [week]);
-  const kindHistory = React.useMemo(
-    () =>
-      timeline
-        .filter(
-          (event) =>
-            event.kind === QUICK_KIND[quickKind] &&
-            weekDates.has(event.date) &&
-            inFilter(event.tagIds),
-        )
-        .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)),
-    [timeline, quickKind, weekDates, inFilter],
-  );
   // A day that is over has no "waiting": nothing on it is still going to be
   // asked, whatever it left unanswered.
   /**
@@ -378,30 +454,6 @@ export function TimelineScreen({
    * A day's sleep and a day's mood are not entries and carry no labels; see
    * below.
    */
-  const entryTags = [activeCategory, activeTag].filter((id): id is string => !!id);
-  /** Whether this kind of record can wear a label at all. */
-  const tagsApply = quickKind !== 'sleep' && quickKind !== 'emotion';
-
-  const saveQuickEntry = () => {
-    const text = draft.trim();
-    if (quickKind === 'sleep') {
-      const total = Number(text);
-      if (!Number.isFinite(total) || total <= 0) return;
-      actions.logSleep(total, 0, filedOn);
-    } else if (!text) return;
-    // Sleep and mood are the day's, not one moment's — a night is one record
-    // per day and a mood is a set of words on it, so neither has anywhere to
-    // put a tag. Both are stored that way; this is not a gap being left.
-    else if (quickKind === 'emotion') actions.addEmotions([text.toUpperCase()], filedOn);
-    else if (quickKind === 'meal') actions.addMeal(text, undefined, filedOn, entryTags);
-    else if (quickKind === 'task') actions.addTask(text, filedOn, entryTags);
-    else if (quickKind === 'idea') actions.addIdea(text, filedOn, entryTags);
-    else actions.addMeeting(text, filedOn, entryTags);
-    setDraft('');
-  };
-
-  const canSave = quickKind === 'sleep' ? Number(draft) > 0 : !!draft.trim();
-
   return (
     <View style={styles.root}>
       {/* Only when this screen was pushed onto something. As a tab it is a
@@ -410,7 +462,7 @@ export function TimelineScreen({
           itself — three statements of the same word before any content. The
           chevron is the part worth keeping, and it only exists here. */}
       {onBack ? <ScreenHeader title="Timeline" onBack={onBack} /> : null}
-      <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 120 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 160 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View {...swipe.panHandlers} style={NO_SELECT}>
           <View style={styles.dateHead}>
             <View style={styles.dateHeadText}>
@@ -425,6 +477,7 @@ export function TimelineScreen({
               {/* The month, for a day too far back to be worth swiping to. */}
               <Pressable onPress={() => setMonthOpen(true)} accessibilityRole="button" accessibilityLabel="Open the calendar" hitSlop={10} style={styles.iconButton}><CalendarIcon /></Pressable>
               <Pressable onPress={() => setSelectedDate(today)} accessibilityRole="button" style={styles.todayButton}><Text style={styles.todayButtonText}>Today</Text></Pressable>
+              <ThreeDotsMenu items={headerMenuItems} />
             </View>
           </View>
 
@@ -486,25 +539,25 @@ export function TimelineScreen({
             </Pressable>
           </View>
 
-          {/* The day's check-ins, for whichever day is selected. Sleep is
-              washed across it, so the empty end of the rail is accounted for. */}
+          {/* The unified day timeline & check-ins card. */}
           <CheckInTimeline
             points={points}
+            state={state}
+            date={selectedDate}
             nowAt={isToday ? now.getHours() * 60 + now.getMinutes() : 24 * 60}
             waiting={waiting}
             night={night}
-            title={isToday ? "Today's check-ins" : `Check-ins · ${shortDate(selectedDate)}`}
+            title={isToday ? "Today's timeline & check-ins" : `Timeline · ${shortDate(selectedDate)}`}
             onOpen={(point) =>
               // Only a slot carries a target: a trigger or a standing question
               // is not a check-in that can be marked done for an hour.
               onCheckIn?.(point.kind === 'slot' ? { at: point.at, date: selectedDate } : undefined)
             }
-            /* Every day, not only today. The recording carries the point it
-               was started from, so an answer given tonight to Tuesday
-               afternoon is filed on Tuesday afternoon. */
             onSpeak={
               onSpeak && ((question, time) => onSpeak(question, { date: selectedDate, time }))
             }
+            onManageRoutines={onManageRoutines}
+            onSelectRoutine={(id) => setRoutineFilter(id ?? null)}
           />
 
           <View style={styles.topGrid}>
@@ -559,29 +612,29 @@ export function TimelineScreen({
           </Card>
 
           <Card style={styles.captureCard}>
-            <Text style={type.eyebrow}>Manual entry · {selectedDate === today ? 'today' : shortDate(selectedDate)}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              {QUICK_TYPES.map((item) => <Pressable key={item.key} onPress={() => { setQuickKind(item.key); setFeedFilter(item.key); }} accessibilityRole="button" accessibilityState={{ selected: item.key === quickKind }} accessibilityLabel={`Record a ${item.label.toLowerCase()}`} style={[styles.chip, item.key === quickKind && styles.chipOn]}><Text style={[styles.chipText, item.key === quickKind && styles.chipTextOn]}>{item.label}</Text></Pressable>)}
-            </ScrollView>
-            {/* Categories, then the tags that live under them.
-                A second axis on the same card: the chips above choose what
-                shape of thing to look at, these two rows choose what it was
-                about. Both narrow this week's list and the day's entries below
-                and both are written onto the next entry, so a heading picked
-                here is answered in three places at once.
+            {/* Categories, then the tags that live under them, then what
+                raised the entry. Three rows that narrow the list below, and
+                nothing else — the card used to open with a row of kind chips
+                and a box to type into, which was a second way to record on a
+                page whose whole job is reading back what was recorded. One
+                capture, in the corner, like everywhere else.
 
                 The heading comes first because it is the coarser question and
-                because it decides what the row beneath it offers. `+ New`
-                makes one on the spot: an app whose only way to start filing is
-                a trip to another tab is an app whose filing never starts. */}
+                because it decides what the row beneath it offers. */}
             <CategoryPicker
               categories={categories}
               value={activeCategory ?? undefined}
               onChange={pickCategory}
               onCreate={createCategory}
+              onEdit={() => setTagManagerOpen(true)}
             />
 
-            <Text style={styles.rowLabel}>{activeCategory ? `${filterCategory?.label} tags` : 'Tags'}</Text>
+            {/* No menu of its own. Renaming a tag and renaming the heading it
+                sits under are the same errand, and they open the same sheet —
+                two buttons for it read as two places to go. */}
+            <Text style={styles.rowLabel}>
+              {activeCategory ? `${filterCategory?.label} tags` : 'Tags'}
+            </Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -632,49 +685,49 @@ export function TimelineScreen({
               )}
             </ScrollView>
 
-            <View style={styles.entryRow}>
-              <TextInput value={draft} onChangeText={setDraft} placeholder={quickKind === 'sleep' ? 'Hours slept, e.g. 7.5' : entryPlaceholder(quickKind)} placeholderTextColor={color.inkFaint} keyboardType={quickKind === 'sleep' ? 'decimal-pad' : 'default'} style={styles.entryInput} />
-              <Pressable onPress={saveQuickEntry} disabled={!canSave} accessibilityRole="button" accessibilityLabel="Add this entry" style={[styles.saveButton, !canSave && styles.saveButtonOff]}><Text style={styles.saveButtonText}>Add</Text></Pressable>
-            </View>
-
-            {/* What the Add button is about to write, in the words on the
-                chips. Only when something is chosen: with nothing selected
-                there is no filing to explain, and a line saying so on every
-                visit would be noise on the card's quietest state. */}
-            {entryTags.length > 0 && (
-              <Text style={styles.filedHint}>
-                {tagsApply
-                  ? `Filed under ${[filterCategory?.label, filterTag?.label].filter(Boolean).join(' · ')}`
-                  : `${QUICK_TYPES.find((item) => item.key === quickKind)?.label} is recorded for the whole day, so it carries no label.`}
-              </Text>
+            {/* Which part of the day an answer came out of, when any of them
+                has produced one. Below the tags because it is a different
+                question from what an entry is about — and drawn only when
+                there is something to ask it of, so a journal with no routines
+                never sees a row explaining routines. */}
+            {offeredRoutines.length > 0 && (
+              <>
+                <Text style={styles.rowLabel}>Routines</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chips}
+                >
+                  {offeredRoutines.map((routine) => {
+                    const on = routineFilter === routine.id;
+                    return (
+                      <Pressable
+                        key={routine.id}
+                        // Tapping the chosen one again clears it, as the tags
+                        // above do — one gesture back to everything.
+                        onPress={() => setRoutineFilter(on ? null : routine.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: on }}
+                        accessibilityLabel={
+                          on
+                            ? `Stop filtering by ${routine.label}`
+                            : `Only what ${routine.label} raised`
+                        }
+                        style={[styles.chip, on && styles.chipOn]}
+                      >
+                        <Text
+                          style={[styles.chipText, on && styles.chipTextOn]}
+                          numberOfLines={1}
+                        >
+                          {routine.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </>
             )}
 
-            {/* What the selected chip already holds, for the week on screen.
-                Under the box rather than over it: the card is still somewhere
-                you record, and the history is what that recording joins. */}
-            <View style={styles.historyHead}>
-              <Text style={styles.historyTitle}>
-                {QUICK_TYPES.find((item) => item.key === quickKind)?.label} · this week
-              </Text>
-              <Text style={styles.sectionCount}>{kindHistory.length}</Text>
-            </View>
-            {kindHistory.length === 0 ? (
-              <Text style={styles.historyEmpty}>
-                {filterLabel
-                  ? `Nothing tagged ${filterLabel} this week.`
-                  : 'Nothing recorded this week.'}
-              </Text>
-            ) : (
-              kindHistory.map((event) => (
-                <View key={event.id} style={styles.historyRow}>
-                  <Text style={styles.historyDay}>{shortDate(event.date)}</Text>
-                  <Text style={styles.historyText} numberOfLines={1}>
-                    {event.title}
-                  </Text>
-                  {event.time ? <Text style={styles.historyTime}>{event.time}</Text> : null}
-                </View>
-              ))
-            )}
           </Card>
 
           <View style={styles.feedHead}>
@@ -682,17 +735,18 @@ export function TimelineScreen({
                 and a header that mentioned only one would be describing half
                 the reason something is missing. */}
             <Text style={type.eyebrow}>
-              {['Entries', feedFilter && QUICK_KIND[feedFilter], filterLabel]
+              {['Entries', feedFilter && QUICK_KIND[feedFilter], filterLabel, filterRoutine?.label]
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
             <View style={styles.feedHeadRight}>
-              {(feedFilter || activeTag || activeCategory) && (
+              {(feedFilter || activeTag || activeCategory || routineFilter) && (
                 <Pressable
                   onPress={() => {
                     setFeedFilter(null);
                     setTagFilter(null);
                     setCategoryFilter(null);
+                    setRoutineFilter(null);
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Show every entry"
@@ -707,15 +761,17 @@ export function TimelineScreen({
           {shown.length === 0 ? (
             <Card style={styles.emptyCard}>
               <EmptyState>
-                {feedFilter || filterLabel
+                {feedFilter || filterLabel || filterRoutine
                   ? `No ${[filterLabel, feedFilter && QUICK_KIND[feedFilter].toLowerCase()]
                       .filter(Boolean)
-                      .join(' ')} entries on this day.`
+                      .join(' ')} entries${
+                      filterRoutine ? ` from ${filterRoutine.label}` : ''
+                    } on this day.`
                   : 'Nothing recorded for this day yet.'}
               </EmptyState>
             </Card>
           ) : (
-            <Card style={styles.feedCard}>{shown.map((event, index) => <EventRow key={event.id} event={event} last={index === shown.length - 1} tags={state.tags} />)}</Card>
+            <Card style={styles.feedCard}>{shown.map((event, index) => <EventRow key={event.id} event={event} last={index === shown.length - 1} tags={state.tags} routine={state.routines.find((r) => r.id === event.routineId)} />)}</Card>
           )}
         </View>
       </ScrollView>
@@ -737,6 +793,10 @@ export function TimelineScreen({
           }}
           onClose={() => setMonthOpen(false)}
         />
+      )}
+
+      {tagManagerOpen && (
+        <TagManager onClose={() => setTagManagerOpen(false)} />
       )}
     </View>
   );
@@ -795,10 +855,13 @@ function EventRow({
   event,
   last,
   tags,
+  routine,
 }: {
   event: TimelineEvent;
   last: boolean;
   tags: Tag[];
+  /** The routine that raised it, already resolved — undefined for most rows. */
+  routine?: Routine;
 }) {
   // Resolved here rather than stored on the event: a tag renamed or recoloured
   // has to change everywhere it appears, and a deleted one has to disappear
@@ -813,7 +876,7 @@ function EventRow({
     : event.domain === 'personal'
       ? color.primary
       : color.secondary;
-  return <View style={styles.event}><Text style={styles.eventTime}>{event.time || '—'}</Text><View style={styles.spine}>{!last && <View style={styles.spineLine} />}<View style={[styles.node, { backgroundColor: accent }]} /></View><View style={styles.eventBody}><Text style={[styles.eventKind, open && styles.kindDue]}>{open ? 'Task · due' : event.kind}</Text><Text style={[type.body, open && styles.due, event.closed && styles.closed]}>{event.title}</Text>{event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}{worn.length > 0 && <View style={styles.eventTags}>{worn.map((tag) => <View key={tag.id} style={styles.eventTag}><TagGlyph name={tag.icon} color={tag.color} size={11} /><Text style={[styles.eventTagText, { color: tag.color }]}>{tag.label}</Text></View>)}</View>}</View></View>;
+  return <View style={styles.event}><Text style={styles.eventTime}>{event.time || '—'}</Text><View style={styles.spine}>{!last && <View style={styles.spineLine} />}<View style={[styles.node, { backgroundColor: accent }]} /></View><View style={styles.eventBody}><Text style={[styles.eventKind, open && styles.kindDue]}>{open ? 'Task · due' : event.kind}</Text><Text style={[type.body, open && styles.due, event.closed && styles.closed]}>{event.title}</Text>{event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}{(worn.length > 0 || routine) && <View style={styles.eventTags}>{routine && <View style={styles.eventRoutine}><Text style={styles.eventRoutineText} numberOfLines={1}>⟳ {routine.label}</Text></View>}{worn.map((tag) => <View key={tag.id} style={styles.eventTag}><TagGlyph name={tag.icon} color={tag.color} size={11} /><Text style={[styles.eventTagText, { color: tag.color }]}>{tag.label}</Text></View>)}</View>}</View></View>;
 }
 
 function Metric({ label, value, accent }: { label: string; value: string; accent: string }) {
@@ -821,7 +884,6 @@ function Metric({ label, value, accent }: { label: string; value: string; accent
 }
 
 function shiftDate(date: string, days: number): string { const at = new Date(`${date}T12:00:00`); at.setDate(at.getDate() + days); return dayKey(at); }
-function entryPlaceholder(kind: QuickKind) { return ({ emotion: 'How are you feeling?', meal: 'What did you eat?', task: 'What needs doing?', idea: 'Capture an idea', meeting: 'Meeting title, optional time' } as Record<Exclude<QuickKind, 'sleep'>, string>)[kind as Exclude<QuickKind, 'sleep'>]; }
 
 /**
  * One half of the day score: a word, a bar, a figure.
@@ -871,38 +933,20 @@ const styles = StyleSheet.create({
   halfValue: { ...type.small, fontSize: 10, fontFamily: 'InterSemiBold', width: 20, textAlign: 'right' },
   metricsCard: { padding: 14, gap: 12 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 12, gap: 3 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 11, color: color.water },
   railCard: { padding: 14, gap: 10 }, railHint: { ...type.small, fontSize: 11, marginTop: 2 }, sleepSummary: { ...type.small, fontFamily: 'InterSemiBold', color: color.sleep }, rail: { marginLeft: 44, position: 'relative', marginTop: 2 }, railLine: { position: 'absolute', top: 0, bottom: 0, left: 12, width: 2, backgroundColor: color.line }, hourTick: { position: 'absolute', left: -44, right: 0, flexDirection: 'row', alignItems: 'center', marginTop: -7 }, hourLabel: { ...type.small, width: 36, fontSize: 10, color: color.inkFaint }, hourRule: { flex: 1, height: hairline.borderWidth, backgroundColor: color.line }, hidden: { opacity: 0 }, sleepBand: { position: 'absolute', left: 5, width: 14, backgroundColor: color.sleep, opacity: 0.22, borderRadius: radius.full }, sleepLabel: { position: 'absolute', left: 26, top: 4, ...type.small, color: color.sleep, fontFamily: 'InterSemiBold', fontSize: 11 }, checkMark: { position: 'absolute', left: 8, width: 10, height: 10, borderRadius: radius.full, marginTop: -5, borderWidth: 2, borderColor: color.card }, railEvent: { position: 'absolute', left: 27, right: 0, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -8 }, railEventDot: { width: 8, height: 8, borderRadius: radius.full }, railEventText: { ...type.small, fontFamily: 'InterMedium', fontSize: 11, flex: 1 }, railLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' }, legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, legendDot: { width: 8, height: 8, borderRadius: radius.full }, legendText: { ...type.small, fontSize: 11 },
+  eventRoutine: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.full, borderWidth: hairline.borderWidth, borderColor: color.line, paddingVertical: 1, paddingHorizontal: 7 },
+  eventRoutineText: { ...type.small, fontSize: 11, color: color.textMuted },
   captureCard: { padding: 14, gap: 12 }, chips: { gap: 8 }, chip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12 }, chipTextOn: { color: color.onAccent },
   /* Outlined, never filled — a tag's colour belongs to its word everywhere in
      the app, and a solid chip here would be the one place that breaks. That
      also keeps it visibly a different axis from the filled kind chips above. */
   tagChip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 6, paddingHorizontal: 10 },
   tagChipText: { ...type.small, fontSize: 12 },
-  tagChipTextOn: { fontFamily: 'InterSemiBold' }, entryRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.md, overflow: 'hidden' }, entryInput: { ...type.body, flex: 1, paddingHorizontal: 12, paddingVertical: 10, minWidth: 0 }, saveButton: { backgroundColor: color.primary, justifyContent: 'center', paddingHorizontal: 16 }, saveButtonOff: { backgroundColor: color.inkFaint }, saveButtonText: { ...type.button, color: color.onAccent },
+  tagChipTextOn: { fontFamily: 'InterSemiBold' },
   /* Names the row under it, in the same voice as the category picker's own
      label — two unlabelled rows of chips would be two controls with no way to
      tell which axis either one is. */
   rowLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, marginBottom: -6 },
-  filedHint: { ...type.small, fontSize: 11, color: color.inkSoft },
-  historyHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 16,
-    marginBottom: 6,
-  },
-  historyTitle: { ...type.eyebrow, color: color.inkFaint },
   historyEmpty: { ...type.small, color: color.inkFaint, paddingVertical: 6 },
-  historyRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 10,
-    paddingVertical: 6,
-    borderTopWidth: hairline.borderWidth,
-    borderTopColor: color.line,
-  },
-  historyDay: { ...type.small, fontSize: 11, color: color.inkFaint, width: 48 },
-  historyText: { ...type.small, color: color.ink, flex: 1 },
-  historyTime: { ...type.small, fontSize: 11, color: color.inkFaint },
   feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold', color: color.primaryInk }, emptyCard: { padding: 16 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 14 }, eventTime: { ...type.small, width: 48, paddingTop: 14, fontSize: 12 }, spine: { width: 16, alignItems: 'center' }, spineLine: { position: 'absolute', top: 18, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 16 }, eventBody: { flex: 1, paddingVertical: 11, paddingLeft: 10, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 3, fontSize: 12 }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
   eventTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 5 },
   eventTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },

@@ -30,8 +30,8 @@ export type Destination =
 export const DESTINATIONS: { key: Destination; label: string; hint: string }[] = [
   {
     key: 'triggers',
-    label: 'Triggers and routines',
-    hint: 'A time or a place that raises your questions, and the parts of the day they run in',
+    label: 'Triggers and places',
+    hint: 'The parts of your day, and the places a question can be raised at',
   },
   {
     key: 'questions',
@@ -42,11 +42,6 @@ export const DESTINATIONS: { key: Destination; label: string; hint: string }[] =
     key: 'dial',
     label: 'Speak dial',
     hint: 'The two rings you get for holding the microphone down',
-  },
-  {
-    key: 'tags',
-    label: 'Categories and tags',
-    hint: 'Your own labels — categories at the top, the tags that live under them',
   },
 ];
 

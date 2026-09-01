@@ -19,10 +19,16 @@ import { color, hairline, radius, type } from '../theme';
  *
  * Every row is a way back in rather than a report: a check-in reopens at the
  * hour it belongs to, so the answers land on the day they are about, and a
- * task can be closed where it stands. Nothing here is dismissable, and there
- * is no "mark all read" — an item that has not been answered has not been
- * answered, and a bell that can be silenced by tapping it is a bell that means
- * nothing the second time.
+ * task can be closed where it stands.
+ *
+ * Every row can also be set aside. This used to refuse that on principle — a
+ * bell you can silence by tapping it means nothing the second time — and the
+ * principle survived right up until a week away from the phone put forty
+ * unanswerable check-ins on the list. A backlog that can only shrink by being
+ * worked through is one that grows until it is ignored, which silences the
+ * bell just as thoroughly and without asking. Skipping is not answering, and
+ * says so: the day rail still shows the hour as missed, the check-in can still
+ * be reopened from the timeline, and Undo puts the whole lot back.
  */
 export function NotificationsSheet({
   onClose,
@@ -47,6 +53,28 @@ export function NotificationsSheet({
     if (last && last.date === item.date) last.rows.push(item);
     else days.push({ date: item.date, rows: [item] });
   }
+
+  /**
+   * Guards the Clear: one tap arms it, the next does it.
+   *
+   * The same shape as every other irreversible-looking button in the app. It
+   * is not actually irreversible — Undo is right there afterwards — but a
+   * single tap that empties a list of forty is a tap nobody meant.
+   */
+  const [clearing, setClearing] = React.useState(false);
+
+  const skipped = Object.keys(state.skipped ?? {}).length;
+
+  const clearAll = () => {
+    if (!clearing) {
+      setClearing(true);
+      return;
+    }
+    // Everything outstanding, not just the thirty on screen: the ones cut off
+    // the end are what "clear" is mostly about.
+    actions.skipInbox(...all.map((item) => item.id));
+    setClearing(false);
+  };
 
   const open = (item: InboxItem) => {
     if (item.kind === 'task') {
@@ -73,9 +101,46 @@ export function NotificationsSheet({
 
         <View style={styles.head}>
           <Text style={type.h3}>Not answered</Text>
-          <Text style={styles.count}>
-            {all.length === 0 ? 'All clear' : `${all.length} waiting`}
-          </Text>
+          <View style={styles.headRight}>
+            <Text style={styles.count}>
+              {all.length === 0 ? 'All clear' : `${all.length} waiting`}
+            </Text>
+
+            {all.length > 0 ? (
+              <Pressable
+                onPress={clearAll}
+                onBlur={() => setClearing(false)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  clearing
+                    ? `Confirm setting aside all ${all.length}`
+                    : 'Set every outstanding item aside'
+                }
+                style={({ pressed }) => [
+                  styles.clear,
+                  clearing && styles.clearArmed,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={[styles.clearText, clearing && styles.clearTextArmed]}>
+                  {clearing ? 'Sure?' : 'Clear'}
+                </Text>
+              </Pressable>
+            ) : skipped > 0 ? (
+              // Only where the list is empty, which is the one moment an undo
+              // is about something you can see the result of.
+              <Pressable
+                onPress={() => actions.unskipInbox()}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Put back everything that was set aside"
+                style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
+              >
+                <Text style={styles.clearText}>Undo</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
 
         {items.length === 0 ? (
@@ -88,7 +153,12 @@ export function NotificationsSheet({
               <View key={day.date} style={styles.day}>
                 <Text style={styles.dayLabel}>{dayLabel(day.date)}</Text>
                 {day.rows.map((item) => (
-                  <Row key={item.id} item={item} onPress={() => open(item)} />
+                  <Row
+                    key={item.id}
+                    item={item}
+                    onPress={() => open(item)}
+                    onSkip={() => actions.skipInbox(item.id)}
+                  />
                 ))}
               </View>
             ))}
@@ -114,7 +184,16 @@ export function NotificationsSheet({
  * than a fill, so a screenful of these reads as a list rather than as an
  * alarm — the same restraint the day rail uses for the same two states.
  */
-function Row({ item, onPress }: { item: InboxItem; onPress: () => void }) {
+function Row({
+  item,
+  onPress,
+  onSkip,
+}: {
+  item: InboxItem;
+  onPress: () => void;
+  /** Takes it off the list without answering it. */
+  onSkip: () => void;
+}) {
   const tone = item.status === 'overdue' ? color.overdue : color.late;
 
   return (
@@ -141,6 +220,20 @@ function Row({ item, onPress }: { item: InboxItem; onPress: () => void }) {
           {item.status === 'overdue' ? ' · overdue' : ''}
         </Text>
       </View>
+
+      {/* Set aside, without answering. Its own target rather than a swipe:
+          the sheet scrolls vertically and the rows are short, so a horizontal
+          gesture here is one nobody would find and half of them would fire by
+          accident. */}
+      <Pressable
+        onPress={onSkip}
+        hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+        accessibilityRole="button"
+        accessibilityLabel={`Skip ${item.title}`}
+        style={({ pressed }) => [styles.skip, pressed && styles.pressed]}
+      >
+        <Text style={styles.skipText}>Skip</Text>
+      </Pressable>
 
       {item.kind === 'task' ? (
         // A task is the one row that finishes here rather than opening
@@ -190,6 +283,19 @@ function dayLabel(date: string): string {
 }
 
 const styles = StyleSheet.create({
+  headRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  clear: {
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  clearArmed: { borderColor: color.overdue, backgroundColor: color.overdueFixed },
+  clearText: { ...type.label, fontSize: 11, color: color.inkSoft },
+  clearTextArmed: { color: color.overdue },
+  skip: { paddingHorizontal: 8, paddingVertical: 4 },
+  skipText: { ...type.label, fontSize: 11, color: color.inkFaint },
   root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 80 },
   scrim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.35)' },
   sheet: {

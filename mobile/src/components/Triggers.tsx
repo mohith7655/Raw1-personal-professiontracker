@@ -4,6 +4,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { triggerLines } from '../lib/triggers';
 import { useStore } from '../store';
 import { color, hairline, type } from '../theme';
+import { ThreeDotsMenu } from './ThreeDotsMenu';
 import { Card } from './ui';
 
 /**
@@ -22,9 +23,18 @@ export function Triggers({ onManage }: { onManage: () => void }) {
     <>
       <View style={styles.head}>
         <Text style={type.eyebrow}>Triggers</Text>
-        <Pressable onPress={onManage} hitSlop={8} accessibilityRole="button">
-          <Text style={styles.manage}>{lines.length === 0 ? 'Set one up' : 'Manage'}</Text>
-        </Pressable>
+        <ThreeDotsMenu
+          size="sm"
+          label="Trigger options"
+          items={[
+            {
+              key: 'manage',
+              label: lines.length === 0 ? 'Set a trigger up' : 'Manage triggers',
+              emoji: '⚡',
+              onPress: onManage,
+            },
+          ]}
+        />
       </View>
 
       {lines.length === 0 ? (
@@ -94,7 +104,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: 8,
   },
-  manage: { ...type.small, fontSize: 13, fontFamily: 'InterSemiBold', color: color.primary },
   empty: { padding: 14 },
   card: { paddingHorizontal: 14, paddingVertical: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 13 },

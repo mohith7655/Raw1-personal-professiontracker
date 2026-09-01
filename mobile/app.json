@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "us.raw1.personaltracker",
-      "versionCode": 4,
+      "versionCode": 5,
       "permissions": [
         "android.permission.health.READ_SLEEP",
         "android.permission.health.READ_STEPS",
@@ -94,7 +94,10 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/3a922ed4-aa4e-4261-969c-9b8af2f86461"
+      "url": "https://u.expo.dev/3a922ed4-aa4e-4261-969c-9b8af2f86461",
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
     }
   }
 }

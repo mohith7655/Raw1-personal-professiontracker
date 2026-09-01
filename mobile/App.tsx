@@ -42,6 +42,7 @@ import {
   shouldAutoOpen,
   slotOf,
   slotSeenId,
+  blockPrompts,
   triggerPrompts,
 } from './src/lib/prompts';
 import { payloadOf, payloadOfNotification, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
@@ -56,7 +57,7 @@ import { PersonalDashboard } from './src/screens/PersonalDashboard';
 import { ProfessionalDashboard } from './src/screens/ProfessionalDashboard';
 import { PersonalHorizon } from './src/screens/PersonalHorizon';
 import { ProfessionalHorizon } from './src/screens/ProfessionalHorizon';
-import { QuestionsScreen } from './src/screens/QuestionsScreen';
+import { QuestionsScreen, clearComposer } from './src/screens/QuestionsScreen';
 import { SpeakDialScreen } from './src/screens/SpeakDialScreen';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
@@ -250,6 +251,10 @@ export default function App() {
       cancelPush();
       resetSync();
       unloadStore();
+      // The half-written question goes with the journal it was being written
+      // into: it is unsynced scratch, and it must not be waiting in the form
+      // when the next account signs in.
+      clearComposer();
       setMayPush(false);
       setHydrated(false);
       setScreen('dashboard');
@@ -329,7 +334,8 @@ export default function App() {
    * close would re-arm that effect's timer, reopening the check-in that had
    * just been dismissed, on a loop.
    */
-  const openCheckIn = React.useCallback((force = false, triggerId?: string, target?: CheckInAt) => {
+  const openCheckIn = React.useCallback(
+    (force = false, triggerId?: string, target?: CheckInAt, slotId?: string) => {
     // Which check-in is on screen, so closing it marks that one rather than
     // whichever slot the clock happens to be in by the time Done is tapped.
     // Answering the afternoon's questions at nine in the evening used to write
@@ -344,7 +350,14 @@ export default function App() {
       // A trigger's own questions lead, and are asked whatever the clock says:
       // the reason they are being asked is that the trigger went off, not that
       // some hour arrived. Everything else due follows, minus any duplicate.
-      const raised = triggerId ? triggerPrompts(state, triggerId) : [];
+      // A block of a routine raises questions the same way a trigger does —
+      // "Dinner" at seven asking what you ate — so the two arrive here as one
+      // list and the rest of the queue is built the same either way.
+      const raised = triggerId
+        ? triggerPrompts(state, triggerId)
+        : slotId
+          ? blockPrompts(state, slotId)
+          : [];
       // A target reads the day at the hour that check-in belongs to, so a slot
       // reopened from the rail asks its own questions rather than now's.
       const at = target ? new Date(`${target.date}T${fromMinutes(target.at)}:00`) : new Date();
@@ -353,8 +366,10 @@ export default function App() {
         ...pendingPrompts(state, at).filter((p) => !raised.some((r) => r.id === p.id)),
       ];
       return queue.length ? { prompts: queue, at: target ?? null } : null;
-    });
-  }, []);
+      });
+    },
+    [],
+  );
 
   /**
    * Closes the check-in and records how far the refusal reaches.
@@ -557,9 +572,20 @@ export default function App() {
     const sub = Notifications.addNotificationReceivedListener((notification) => {
       const payload = payloadOfNotification(notification);
       if (!payload) return;
-      if (payload.kind !== 'trigger' && payload.kind !== 'ask') return;
+      // A block only interrupts when it has something to ask. One that is
+      // just a nudge stays a nudge — that is what a block was before it could
+      // carry questions, and a routine of them should not start opening pages.
+      const fromBlock =
+        payload.kind === 'break' && payload.phase === 'start' ? payload.slotId : undefined;
+      if (fromBlock && blockPrompts(getState(), fromBlock).length === 0) return;
+      if (payload.kind !== 'trigger' && payload.kind !== 'ask' && !fromBlock) return;
       if (intent || speaking) return;
-      openCheckIn(true, payload.kind === 'trigger' ? payload.triggerId : undefined);
+      openCheckIn(
+        true,
+        payload.kind === 'trigger' ? payload.triggerId : undefined,
+        undefined,
+        fromBlock,
+      );
     });
     return () => sub.remove();
   }, [hydrated, intent, openCheckIn, speaking]);
@@ -570,10 +596,17 @@ export default function App() {
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       const payload = payloadOf(response);
       if (!payload) return;
-      // A break nudge is the one reminder with nothing to answer. Tapping it
-      // should land on the journal, not open a page of questions.
+      // A block with no questions on it is still just a nudge, and tapping it
+      // should land on the journal rather than open a page of questions. One
+      // that does carry questions is a moment like any other, and asks them.
       if (payload.kind === 'break') {
+        const asks = payload.phase === 'start' ? blockPrompts(getState(), payload.slotId) : [];
         go('dashboard');
+        if (asks.length > 0) {
+          setIntent(null);
+          setSpeaking(null);
+          openCheckIn(true, undefined, undefined, payload.slotId);
+        }
         return;
       }
       setIntent(null);
@@ -642,6 +675,7 @@ export default function App() {
                   somewhere you were sent. */}
               <TimelineScreen
                 onCheckIn={(target) => openCheckIn(true, undefined, target)}
+                onManageRoutines={() => go('triggers')}
                 onSpeak={(question, at) =>
                   setSpeaking({
                     type: question.type,
@@ -790,6 +824,7 @@ export default function App() {
               <TimelineScreen
                 onBack={() => go('dashboard')}
                 onCheckIn={(target) => openCheckIn(true, undefined, target)}
+                onManageRoutines={() => go('triggers')}
                 onSpeak={(question, at) =>
                   setSpeaking({
                     type: question.type,
@@ -808,13 +843,9 @@ export default function App() {
               />
             )}
             {screen === 'triggers' && (
-              <TriggersScreen
-                onBack={() => go('dashboard')}
-                onOpenQuestions={() => go('questions')}
-              />
+              <TriggersScreen onBack={() => go('dashboard')} />
             )}
             {screen === 'dial' && <SpeakDialScreen onBack={() => go('dashboard')} />}
-            {screen === 'tags' && <TagsScreen onBack={() => go('dashboard')} />}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />
             )}

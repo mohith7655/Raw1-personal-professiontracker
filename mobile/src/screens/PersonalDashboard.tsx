@@ -209,8 +209,12 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
       )}
 
       {/* What raises questions, and when. Above "everything else" because it
-          is the day's own machinery rather than another screen to visit. */}
-      <Triggers onManage={() => onOpen('triggers')} />
+          is the day's own machinery rather than another screen to visit.
+
+          It leads to Questions rather than to Triggers & Places: a trigger is
+          made and attached where the question is written, and this list would
+          otherwise offer "Set one up" and open a screen that cannot. */}
+      <Triggers onManage={() => onOpen('questions')} />
 
       {/* The rest of the app, in the open. These used to live behind the
           hamburger only, which meant the month grid and the sleep charts were

@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { color, hairline, radius, type } from '../theme';
+import { color, navBar, navDockPadding, navPill, navTint, type } from '../theme';
 
 /** The app's four places. Timeline and Health read across both horizons. */
 export type Tab = 'timeline' | 'personal' | 'professional' | 'health';
@@ -56,13 +56,13 @@ export function BottomNav({
     // actually painted, so the bar floats clear of the gesture bar rather than
     // padding itself into a taller rectangle.
     <View
-      style={[styles.dock, { paddingBottom: Math.max(insets.bottom, 8) + 14 }, style]}
+      style={[styles.dock, { paddingBottom: navDockPadding(insets.bottom) }, style]}
       pointerEvents="box-none"
     >
       <View style={styles.bar}>
         {TABS.map(({ key, label }) => {
           const on = key === active;
-          const tint = on ? '#ffffff' : color.navSurfaceIdle;
+          const tint = navTint(on);
 
           return (
             <Pressable
@@ -159,30 +159,14 @@ function TabIcon({ tab, tint }: { tab: Tab; tint: string }) {
   );
 }
 
-/** The active tab's indicator. Kept here because its radius derives from it. */
-const PILL_H = 44;
-
 const styles = StyleSheet.create({
   // Transparent, and box-none: this spans the width only to centre the capsule,
   // and must not swallow taps either side of it.
   dock: { alignItems: 'center', paddingHorizontal: 12 },
-  bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'center',
-    gap: 2,
-    backgroundColor: color.navSurface,
-    borderRadius: radius.full,
-    paddingHorizontal: 5,
-    paddingVertical: 5,
-    // No hairline: the fill is the edge. A border on a dark capsule reads as a
-    // seam rather than a boundary.
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.26,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 12,
-  },
+  // The capsule, its pill, and the gap they float at are all shared with the
+  // per-screen bar in SegmentedTabs. See the `nav*` tokens in the theme: two
+  // bars land in this slot and they have to be the same object.
+  bar: navBar,
   tab: { alignItems: 'center', justifyContent: 'center' },
   /**
    * Icon over label, and every tab keeps its name.
@@ -191,23 +175,10 @@ const styles = StyleSheet.create({
    * four unlabelled glyphs are a puzzle, and the reference this is modelled on
    * labels all of them. The pill is sized to the widest word instead.
    */
-  pill: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-    height: PILL_H,
-    minWidth: 64,
-    paddingHorizontal: 6,
-    // Half the height, not radius.full. A radius of 999 on a box this size
-    // renders with square corners on the Android release build — the value is
-    // dropped rather than clamped to the stadium it asks for — so the active
-    // tab came out as a mint rectangle. Half the height is in range and means
-    // the same thing.
-    borderRadius: PILL_H / 2,
-  },
-  // The radius is repeated here so the paint and the shape always arrive
-  // together, the way Card and the capture button already declare theirs.
-  pillOn: { backgroundColor: color.navSurfacePill, borderRadius: PILL_H / 2 },
+  pill: navPill,
+  // The radius is repeated with the paint so the shape and the fill always
+  // arrive together, the way Card and the capture button already declare theirs.
+  pillOn: { backgroundColor: color.navSurfacePill, borderRadius: navPill.borderRadius },
   label: { ...type.tab, fontSize: 10 },
   labelOn: { fontFamily: 'InterSemiBold' },
 });

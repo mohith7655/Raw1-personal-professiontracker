@@ -1,6 +1,5 @@
 import type { Place, State, Trigger } from '../types';
 import { askTimes } from './asks';
-import { builtInById } from './builtIns';
 import { fromMinutes, minutesOfDay } from './date';
 
 /**
@@ -66,13 +65,9 @@ export function triggerLive(state: State, trigger: Trigger): boolean {
 }
 
 export function describe(state: State, trigger: Trigger): TriggerLine {
-  // A trigger may carry either kind: one of the user's own questions, or one
-  // of the app's. Counting only the first left a trigger built entirely out of
-  // built-ins reading "Its questions are gone".
-  const live = trigger.askIds.filter(
-    (id) => state.asks.some((a) => a.id === id) || !!builtInById(id),
-  );
-  const count = live.length;
+  // An id that no longer names one of the user's questions names nothing: the
+  // app has no questions of its own for it to be.
+  const count = trigger.askIds.filter((id) => state.asks.some((a) => a.id === id)).length;
 
   if (trigger.when.kind === 'time') {
     const { time, anchor } = trigger.when;

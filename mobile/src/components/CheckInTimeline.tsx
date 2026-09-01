@@ -1,10 +1,12 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { hoursLabel, minutesOfDay } from '../lib/date';
+import { hoursLabel, minutesOfDay, dayKey } from '../lib/date';
 import { type CheckPoint, type CheckPointStatus, type CheckQuestion } from '../lib/prompts';
-import { color, radius, type } from '../theme';
-import type { Night } from '../types';
+import { ThreeDotsMenu } from './ThreeDotsMenu';
+import { color, font, hairline, radius, type } from '../theme';
+import type { BlockKind, Night, State } from '../types';
+import { getRoutineBlocksForDate } from './RoutineTimeline';
 import { Card } from './ui';
 
 /**
@@ -18,7 +20,15 @@ import { Card } from './ui';
  *
  * Colour carries state and only state — see `TONE`.
  *
- * Tapping anywhere on it opens the check-in, which is where the questions live.
+ * Above the line, and never on it, is the bar: sleep, work, a meal, a walk —
+ * the stretches the day was actually made of, on the same scale as the line so
+ * a block and the check-in inside it share a column. The two answer different
+ * questions and used to be drawn on top of each other, which made both of them
+ * hard to read: one says what the day held, the other says when you were asked
+ * something.
+ *
+ * Tapping anywhere on the line opens the check-in, which is where the
+ * questions live.
  */
 
 /** The microphone on a question chip. Small enough to read as an option. */
@@ -50,6 +60,12 @@ const PAD = LABEL_W / 2;
 const TICK_W = 3;
 const TICK_H = 16;
 const DOT = 13;
+
+/** The rail, the rows of the bar above it, and the glyphs above those. */
+const RAIL_H = 26;
+const LANE_H = 10;
+const LANE_GAP = 3;
+const PIN = 20;
 
 /**
  * What each state looks like.
@@ -114,33 +130,118 @@ function positioner(anchors: CheckPoint[]): (at: number) => number {
 /** Short forms shown inline; the rest are behind the full view. */
 const MAX_SHORT = 3;
 
+const KIND_ACCENTS: Record<string, { accent: string; bg: string; text: string }> = {
+  focus: { accent: '#3b82f6', bg: '#eff6ff', text: '#1d4ed8' },
+  meal: { accent: '#f59e0b', bg: '#fffbeb', text: '#b45309' },
+  break: { accent: '#10b981', bg: '#ecfdf5', text: '#047857' },
+  personal: { accent: '#8b5cf6', bg: '#f5f3ff', text: '#6d28d9' },
+  meeting: { accent: '#f43f5e', bg: '#fff1f2', text: '#be123c' },
+};
+
+/** One stretch of the day on the bar above the line. */
+type DaySpan = {
+  key: string;
+  /** Percentages along the same scale the rail uses. */
+  from: number;
+  to: number;
+  fill: string;
+  /** What the stretch is, in one glyph — a moon, a fork, a pair of legs. */
+  icon: string;
+  label: string;
+  past: boolean;
+};
+
+
+/**
+ * The day's stretches packed into as few rows as they fit in.
+ *
+ * Blocks overlap — a walk inside a work stretch, a meal inside an afternoon —
+ * and drawn on one row the later one simply hides the earlier. Each row here
+ * holds only stretches that do not touch, so an overlap becomes a second row
+ * rather than a block that silently disappeared.
+ */
+function laneUp(spans: DaySpan[]): DaySpan[][] {
+  const MAX = 3;
+  const rows: DaySpan[][] = [];
+
+  for (const span of [...spans].sort((a, b) => a.from - b.from)) {
+    const room = rows.find((row) => row[row.length - 1].to <= span.from + 0.5);
+    if (room) room.push(span);
+    else if (rows.length < MAX) rows.push([span]);
+    // Past three rows the bar is taller than the line it describes. The rest
+    // land on the last row and overlap, which the list below spells out.
+    else rows[MAX - 1].push(span);
+  }
+
+  return rows;
+}
+
+/**
+ * The glyphs above the bar, spaced so no two of them touch.
+ *
+ * Each starts over the middle of its own block. Two blocks half an hour apart
+ * put their glyphs in the same few pixels, so anything too close to the one
+ * before it is nudged right until it clears — a glyph a little off its block
+ * still reads as that block's, where two glyphs on top of each other read as
+ * neither. The whole row slides back left if the nudging ran it off the end.
+ */
+function pinRow(lanes: DaySpan[][]): { key: string; icon: string; fill: string; past: boolean; at: number }[] {
+  /** Percent between two glyph centres, a shade wider than a glyph. */
+  const GAP = 7;
+
+  const pins = lanes
+    .flat()
+    .map((span) => ({
+      key: span.key,
+      icon: span.icon,
+      fill: span.fill,
+      past: span.past,
+      at: (span.from + span.to) / 2,
+    }))
+    .sort((a, b) => a.at - b.at);
+
+  let last = -Infinity;
+  for (const pin of pins) {
+    pin.at = Math.max(pin.at, last + GAP);
+    last = pin.at;
+  }
+
+  const over = pins.length > 0 ? pins[pins.length - 1].at - 100 : 0;
+  if (over > 0) for (const pin of pins) pin.at = Math.max(0, pin.at - over);
+
+  return pins;
+}
+
 export function CheckInTimeline({
   points,
   nowAt,
   waiting,
   night,
-  title = "Today's check-ins",
+  title = "Today's timeline & check-ins",
   onOpen,
   onSpeak,
+  state,
+  date,
+  onManageRoutines,
+  onSelectRoutine,
 }: {
   points: CheckPoint[];
   /** Minutes past midnight, for the rail's filled portion. */
   nowAt: number;
   /** How many questions are open right now. */
   waiting: number;
-  /** The night this day slept, if one was recorded — washed onto the rail. */
+  /** The night this day slept, if one was recorded — a stretch on the bar. */
   night?: Night;
   /** Named, because the same rail draws days that are not today. */
   title?: string;
   /** The point tapped, so the host can raise that check-in rather than now's. */
   onOpen: (point: CheckPoint) => void;
-  /**
-   * One question, answered out loud instead of typed.
-   *
-   * The rail already shows what is being asked; without this, reading it and
-   * answering it were two different places, and the second one was a keyboard.
-   */
+  /** One question, answered out loud instead of typed. */
   onSpeak?: (question: CheckQuestion, time: string) => void;
+  state?: State;
+  date?: string;
+  onManageRoutines?: () => void;
+  onSelectRoutine?: (routineId: string | undefined) => void;
 }) {
   const slots = points.filter((p) => p.kind === 'slot');
   // Both of the user's kinds draw as circles; only the bubble tells them apart.
@@ -149,19 +250,16 @@ export function CheckInTimeline({
   const behind = points.filter((p) => p.status === 'overdue').length;
   const positionOf = React.useMemo(() => positioner(slots), [slots]);
 
-  /**
-   * Whether this slot's check-in is still standing open.
-   *
-   * `checkPoints` marks an answered slot `done` even when the clock is inside
-   * it, so a `now` point existing at all means the current one has not been
-   * through yet. A plain count of questions would never fall silent: the two
-   * always-asked questions are exempt from "already answered".
-   */
+  const routineBlocks = React.useMemo(() => {
+    if (!state || !date) return [];
+    return getRoutineBlocksForDate(state, date, nowAt, date === dayKey());
+  }, [state, date, nowAt]);
+
   const openNow = slots.some((p) => p.status === 'now');
 
   const summary =
     behind > 0
-      ? `${behind} well past due`
+      ? `${behind} past due`
       : openNow
         ? `${waiting} waiting`
         : `${done} of ${slots.length} done`;
@@ -178,65 +276,135 @@ export function CheckInTimeline({
     setOpenKey((current) => (current === point.key ? null : point.key));
 
   const sleep = React.useMemo(() => sleepBands(night, positionOf), [night, positionOf]);
-  /** The stretches the rail is drawn across — the day, minus the sleep. */
-  const awake = React.useMemo(() => wakingRuns(sleep), [sleep]);
+
+  /**
+   * What the day was spent doing, for the bar above the line.
+   *
+   * Sleep is one of these rather than a wash under the rail: a night is a
+   * stretch of the day like a work block is, and reading it off the same bar
+   * is one less thing to learn.
+   */
+  const dayLanes = React.useMemo(() => {
+    const elapsed = positionOf(nowAt);
+    const spans: DaySpan[] = [
+      ...sleep.map((band, i) => ({
+        key: `sleep:${i}`,
+        from: band.from,
+        to: band.to,
+        fill: color.sleep,
+        icon: '🌙',
+        label: night ? `Asleep ${night.bed} to ${night.wake}` : 'Asleep',
+        past: band.to <= elapsed,
+      })),
+      ...routineBlocks.map((block) => ({
+        key: `block:${block.id}`,
+        from: positionOf(block.startMin),
+        to: positionOf(block.endMin),
+        fill: (KIND_ACCENTS[block.kind] ?? KIND_ACCENTS.break).accent,
+        icon: block.emoji,
+        label: `${block.label}, ${block.startTime} to ${block.endTime}`,
+        past: block.status === 'done',
+      })),
+    ];
+    return laneUp(spans);
+  }, [sleep, routineBlocks, positionOf, nowAt, night]);
+
+  const dayPins = React.useMemo(() => pinRow(dayLanes), [dayLanes]);
 
   return (
     <View>
       <Card style={styles.card}>
         <View style={styles.head}>
-          <Text style={type.eyebrow}>{title}</Text>
-          <Text
-            style={[styles.count, openNow && styles.countOpen, behind > 0 && styles.countBehind]}
-          >
-            {summary}
-          </Text>
+          <View>
+            <Text style={type.eyebrow}>{title}</Text>
+            <Text style={styles.subInfoText}>
+              {summary} {routineBlocks.length > 0 ? `· ${routineBlocks.length} blocks` : ''}
+            </Text>
+          </View>
+
+          {onManageRoutines && (
+            <ThreeDotsMenu
+              size="sm"
+              label="Timeline options"
+              items={[
+                {
+                  key: 'triggers',
+                  label: 'Manage Triggers & Places',
+                  emoji: '🎯',
+                  onPress: onManageRoutines,
+                },
+              ]}
+            />
+          )}
         </View>
 
+        {/* The day as a bar: sleep, work, meals, a walk — the stretches the
+            day was made of, above the line rather than on it. Laid out on the
+            same scale as the rail below, so a block and the check-in that
+            falls inside it sit in the same column. */}
+        {dayLanes.length > 0 && (
+          <View style={styles.dayBar}>
+            {/* The glyphs ride above the bar rather than inside it. A fifteen
+                minute break is a sliver of a day however it is drawn, and an
+                icon big enough to read would be wider than the block it sits
+                in — so they are pinned over their blocks instead, and nudged
+                apart where two blocks fall too close to leave room. */}
+            <View style={styles.dayIcons} testID="day-icons" accessibilityElementsHidden>
+              {dayPins.map((pin) => (
+                <View
+                  key={pin.key}
+                  style={[
+                    styles.dayIcon,
+                    { left: `${pin.at}%`, borderColor: pin.fill },
+                    pin.past && styles.dayIconPast,
+                  ]}
+                >
+                  <Text style={styles.dayIconGlyph}>{pin.icon}</Text>
+                </View>
+              ))}
+            </View>
+
+            <View style={styles.dayTrack}>
+              {dayLanes.map((lane, row) => (
+                <View key={`lane:${row}`} style={styles.dayLane}>
+                  {lane.map((seg) => (
+                    <View
+                      key={seg.key}
+                      accessibilityLabel={seg.label}
+                      style={[
+                        styles.daySpan,
+                        {
+                          left: `${seg.from}%`,
+                          width: `${Math.max(1.5, seg.to - seg.from)}%`,
+                          backgroundColor: seg.fill,
+                          opacity: seg.past ? 0.35 : 1,
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+              ))}
+
+              {/* How far the day has got, across every lane at once. */}
+              <View style={[styles.dayNow, { left: `${positionOf(nowAt)}%` }]} />
+            </View>
+          </View>
+        )}
+
+        {/* The line, and the marks on it. A dash is a check-in the app opens
+            at a fixed hour; a circle is a question or trigger of the user's
+            own. Nothing else is drawn here — what the day was spent doing is
+            the bar above. */}
         <View style={styles.rail}>
-          {/* Sleep, washed under the line rather than marked on it. The hours
-              you were asleep are the reason a whole end of the rail is empty,
-              and without them a night of nine hours reads the same as a
-              morning of ignoring the app. Drawn first so every mark sits on
-              top of it. */}
-          {sleep.map((band, i) => (
-            <View
-              key={i}
-              style={[styles.sleepBand, { left: `${band.from}%`, width: `${band.to - band.from}%` }]}
-            />
-          ))}
+          <View style={styles.line} />
+          <View style={[styles.lineElapsed, { width: `${positionOf(nowAt)}%` }]} />
 
-          {/* Drawn in the gaps between the sleep bands rather than straight
-              across, so the rail stops where the day did. A continuous line
-              under the hours you were asleep says those hours were part of the
-              day you could have answered anything in, and they were not. */}
-          {awake.map((run) => (
-            <View
-              key={`line:${run.from}`}
-              style={[styles.line, { left: `${run.from}%`, right: `${100 - run.to}%` }]}
-            />
-          ))}
-          {/* How far the day has got. Only ever grows to the right, and stops
-              at the same places for the same reason. */}
-          {awake.map((run) => {
-            const to = Math.min(run.to, positionOf(nowAt));
-            if (to <= run.from) return null;
-            return (
-              <View
-                key={`elapsed:${run.from}`}
-                style={[styles.lineElapsed, { left: `${run.from}%`, width: `${to - run.from}%` }]}
-              />
-            );
-          })}
-
-          {/* The app's own slots: ticks on the ruler, drawn first so a
-              checkpoint sharing a minute sits on top of one. */}
           {slots.map((point) => (
             <Pressable
               key={point.key}
               onPress={() => toggle(point)}
-              // The tick is 3px wide; the target around it is not.
-              hitSlop={{ top: 10, bottom: 10, left: 14, right: 14 }}
+              // The dash is 3px wide; the target around it is not.
+              hitSlop={{ top: 12, bottom: 12, left: 14, right: 14 }}
               accessibilityRole="button"
               accessibilityState={{ expanded: point.key === openKey }}
               accessibilityLabel={`${point.time}, ${point.label}. ${point.questions.length} questions.`}
@@ -252,13 +420,11 @@ export function CheckInTimeline({
             </Pressable>
           ))}
 
-          {/* The user's own checkpoints: circles, and the only marks that stand
-              for something someone chose to be asked. */}
           {marks.map((point) => (
             <Pressable
               key={point.key}
               onPress={() => toggle(point)}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }}
               accessibilityRole="button"
               accessibilityState={{ expanded: point.key === openKey }}
               accessibilityLabel={`${point.time}. ${point.label}`}
@@ -278,9 +444,7 @@ export function CheckInTimeline({
           ))}
         </View>
 
-        {/* Clock times, not slot names: the label says when you would be putting
-            the day's entries in, which is the thing being planned around. The
-            names live on in the check-in's own greeting. */}
+        {/* Labels under rail */}
         <View style={styles.labels}>
           {slots.map((point) => (
             <Text
@@ -300,8 +464,7 @@ export function CheckInTimeline({
           ))}
         </View>
 
-        {/* What the wash on the rail is, in words — a tint alone would be
-            decoration, and the times are the point of recording it. */}
+        {/* Sleep Note if recorded */}
         {night && (
           <View style={styles.sleepNote}>
             <View style={styles.sleepSwatch} />
@@ -311,10 +474,7 @@ export function CheckInTimeline({
           </View>
         )}
 
-        {/* The bubble. Inline under the line rather than floating over it: a
-            popover would have to be positioned against a mark that moves with
-            the day, and this has to hold a list of questions rather than a
-            word. Tapping the same point again closes it. */}
+        {/* Opened Check-in Bubble */}
         {opened && (
           <View style={[styles.bubble, { borderColor: TONE[opened.status] }]}>
             <View style={styles.bubbleHead}>
@@ -331,11 +491,6 @@ export function CheckInTimeline({
               </Text>
             </View>
 
-            {/* What is already down, before what is still being asked: the
-                point of opening an answered check-in is to see the answers,
-                and a list of questions above them reads as though nothing had
-                been recorded. Short forms only — one line each, and the full
-                text is a tap away. */}
             {opened.entries.length > 0 && (
               <Pressable
                 onPress={() => setFull(opened)}
@@ -366,10 +521,6 @@ export function CheckInTimeline({
                   : 'Nothing left to ask here today.'}
               </Text>
             ) : (
-              /* One bubble per question, wrapping. A stacked list of sentences
-                 read as prose about the point; as bubbles they read as the
-                 things they are — separate asks, countable at a glance, and
-                 each one its own way in to answering. */
               <View style={styles.questions}>
                 {opened.questions.map((question) => (
                   <View
@@ -391,19 +542,8 @@ export function CheckInTimeline({
                       <Text style={styles.questionText}>{question.text}</Text>
                     </Pressable>
 
-                    {/* Two targets, one chip.
-                        The words open the check-in, which is where an answer
-                        gets typed, corrected and filed with everything else it
-                        needs. The microphone is the short way: it answers this
-                        one question out loud and files it as this one kind, so
-                        the thing you just read is the thing you just did.
-                        Divided by a hairline rather than spaced apart, because
-                        they are two doors into the same question. */}
                     {onSpeak && (
                       <Pressable
-                        // The point's own clock time travels with it: an
-                        // answer to the Afternoon check-in belongs to the
-                        // afternoon, whatever hour it is given at.
                         onPress={() => onSpeak(question, opened.time)}
                         hitSlop={8}
                         accessibilityRole="button"
@@ -421,6 +561,44 @@ export function CheckInTimeline({
                 ))}
               </View>
             )}
+          </View>
+        )}
+
+        {/* Combined Routine & Check-in Schedule List Cards */}
+        {routineBlocks.length > 0 && (
+          <View style={styles.combinedListSection}>
+            <Text style={styles.combinedListHeader}>DAY BLOCKS</Text>
+            {routineBlocks.map((block) => {
+              const colors = KIND_ACCENTS[block.kind] ?? KIND_ACCENTS.break;
+              return (
+                <Pressable
+                  key={`block-card:${block.id}`}
+                  onPress={() => onSelectRoutine?.(block.routineId)}
+                  style={({ pressed }) => [styles.blockCardRow, pressed && styles.pressed]}
+                >
+                  <View style={[styles.blockCardAvatar, { backgroundColor: colors.bg }]}>
+                    <Text style={styles.blockCardEmoji}>{block.emoji}</Text>
+                  </View>
+
+                  <View style={styles.blockCardBody}>
+                    <Text style={styles.blockCardTitle}>{block.label}</Text>
+                    <Text style={styles.blockCardSub}>
+                      {block.routineName} · {block.startTime} – {block.endTime} ({block.durationMin}m)
+                    </Text>
+                  </View>
+
+                  {block.status === 'now' ? (
+                    <View style={styles.statusBadgeNow}>
+                      <Text style={styles.statusBadgeNowText}>NOW</Text>
+                    </View>
+                  ) : (
+                    <View style={styles.statusBadgeTime}>
+                      <Text style={styles.statusBadgeTimeText}>{block.startTime}</Text>
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
           </View>
         )}
       </Card>
@@ -518,29 +696,6 @@ function sleepBands(night: Night | undefined, positionOf: (at: number) => number
   ];
 }
 
-/**
- * The gaps between the sleep bands, as a list of runs to draw.
- *
- * The complement of the bands rather than the bands themselves. Returns the
- * whole rail when nothing was recorded, so a day with no night on it looks
- * exactly as it did before any of this existed.
- */
-function wakingRuns(bands: { from: number; to: number }[]): { from: number; to: number }[] {
-  if (bands.length === 0) return [{ from: 0, to: 100 }];
-
-  const sorted = [...bands].sort((a, b) => a.from - b.from);
-  const runs: { from: number; to: number }[] = [];
-  let at = 0;
-  for (const band of sorted) {
-    if (band.from > at) runs.push({ from: at, to: band.from });
-    at = Math.max(at, band.to);
-  }
-  if (at < 100) runs.push({ from: at, to: 100 });
-  // A run narrower than a hairline is a rounding artefact, not a stretch of
-  // the day worth drawing a line for.
-  return runs.filter((run) => run.to - run.from > 0.5);
-}
-
 /** One word for the state, so the bubble says what the colour means. */
 const STATE_WORD: Record<CheckPointStatus, string> = {
   done: 'Done',
@@ -551,153 +706,302 @@ const STATE_WORD: Record<CheckPointStatus, string> = {
 };
 
 const styles = StyleSheet.create({
-  card: { padding: 16, paddingBottom: 12, gap: 10 },
-  pressed: { opacity: 0.7 },
-
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  count: { ...type.small, fontSize: 12 },
-  countOpen: { color: color.primary, fontFamily: 'InterSemiBold' },
-  countBehind: { color: color.overdue, fontFamily: 'InterSemiBold' },
-
-  // The rail is inset by half a label so the first and last times stay on the
-  // card. Every position below is a percentage of what is left.
-  rail: { height: DOT + 8, marginHorizontal: PAD, justifyContent: 'center' },
+  card: { padding: 16 },
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  subInfoText: {
+    ...type.small,
+    fontSize: 12,
+    color: color.inkSoft,
+    marginTop: 2,
+  },
+  count: { ...type.small, color: color.inkSoft },
+  countOpen: { fontFamily: font.semibold, color: color.primaryInk },
+  countBehind: { fontFamily: font.semibold, color: color.overdue },
+  // The day above the line: one row per set of stretches that do not overlap.
+  dayBar: {
+    marginHorizontal: PAD,
+    marginBottom: 14,
+    gap: 5,
+  },
+  dayIcons: {
+    height: PIN,
+    position: 'relative',
+  },
+  dayIcon: {
+    position: 'absolute',
+    top: 0,
+    width: PIN,
+    height: PIN,
+    marginLeft: -PIN / 2,
+    borderRadius: radius.full,
+    borderWidth: 1.5,
+    backgroundColor: color.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // A block already behind you is still worth naming, just not worth looking at.
+  dayIconPast: { opacity: 0.45 },
+  dayIconGlyph: {
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  dayTrack: {
+    position: 'relative',
+    gap: LANE_GAP,
+  },
+  dayLane: {
+    height: LANE_H,
+    position: 'relative',
+    borderRadius: radius.full,
+    backgroundColor: '#eef2f7',
+  },
+  daySpan: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    borderRadius: radius.full,
+  },
+  dayNow: {
+    position: 'absolute',
+    top: -2,
+    bottom: -2,
+    width: 2,
+    marginLeft: -1,
+    borderRadius: radius.full,
+    backgroundColor: color.ink,
+    opacity: 0.55,
+  },
+  rail: { height: RAIL_H, position: 'relative', marginHorizontal: PAD },
   line: {
     position: 'absolute',
+    left: 0,
+    right: 0,
+    top: (RAIL_H - 2) / 2,
     height: 2,
     borderRadius: radius.full,
     backgroundColor: color.line,
   },
-  // The day so far. Deliberately an ink tone rather than a state colour: this
-  // says how far the clock has got, and a coloured bar would read as a verdict
-  // on everything behind it.
   lineElapsed: {
     position: 'absolute',
     left: 0,
+    top: (RAIL_H - 2) / 2,
     height: 2,
     borderRadius: radius.full,
-    backgroundColor: color.inkFaint,
+    backgroundColor: color.inkSoft,
   },
-
-  // The hit target is positioned; the mark inside it is just drawn.
-  tickHit: { position: 'absolute', marginLeft: -TICK_W / 2, padding: 2 },
-  tick: { width: TICK_W, height: TICK_H, borderRadius: TICK_W / 2 },
-  tickOpen: { height: TICK_H + 6, width: TICK_W + 1 },
-  dotHit: { position: 'absolute', marginLeft: -DOT / 2 },
-  dot: { width: DOT, height: DOT, borderRadius: DOT / 2, borderWidth: 2.5 },
-  dotOpen: { borderWidth: 3.5 },
-
-  sleepBand: {
+  combinedListSection: {
+    marginTop: 18,
+    paddingTop: 14,
+    borderTopWidth: hairline.borderWidth,
+    borderTopColor: color.line,
+    gap: 8,
+  },
+  combinedListHeader: {
+    ...type.eyebrow,
+    fontSize: 10,
+    color: color.inkFaint,
+    marginBottom: 4,
+  },
+  blockCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 10,
+    borderRadius: radius.md,
+    backgroundColor: color.surface,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  blockCardAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  blockCardEmoji: {
+    fontSize: 18,
+  },
+  blockCardBody: {
+    flex: 1,
+  },
+  blockCardTitle: {
+    ...type.body,
+    fontSize: 14,
+    fontFamily: font.semibold,
+    color: color.ink,
+  },
+  blockCardSub: {
+    ...type.small,
+    fontSize: 11,
+    color: color.inkSoft,
+    marginTop: 2,
+  },
+  statusBadgeNow: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+    backgroundColor: '#3b82f6',
+  },
+  statusBadgeNowText: {
+    ...type.eyebrow,
+    fontSize: 9,
+    color: '#ffffff',
+    fontFamily: font.bold,
+  },
+  statusBadgeTime: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+    backgroundColor: color.surface,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  statusBadgeTimeText: {
+    ...type.small,
+    fontSize: 11,
+    fontFamily: font.semibold,
+    color: color.inkSoft,
+  },
+  tickHit: {
     position: 'absolute',
     top: 0,
     bottom: 0,
-    borderRadius: radius.sm,
-    backgroundColor: color.sleep,
-    opacity: 0.18,
+    width: TICK_W,
+    marginLeft: -TICK_W / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
   },
-  sleepNote: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -2 },
-  sleepSwatch: { width: 10, height: 10, borderRadius: 3, backgroundColor: color.sleep, opacity: 0.5 },
-  sleepText: { ...type.small, fontSize: 11, color: color.inkSoft },
-
-  bubble: {
-    marginTop: 4,
-    padding: 12,
+  tick: { width: TICK_W, height: TICK_H, borderRadius: radius.full },
+  tickOpen: { transform: [{ scaleY: 1.25 }] },
+  dotHit: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: DOT,
+    marginLeft: -DOT / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 3,
+  },
+  dot: { width: DOT, height: DOT, borderRadius: radius.full, borderWidth: 2 },
+  dotOpen: { transform: [{ scale: 1.25 }] },
+  labels: { height: 18, position: 'relative', marginHorizontal: PAD, marginTop: 8 },
+  label: {
+    position: 'absolute',
+    width: LABEL_W,
+    marginLeft: -PAD,
+    textAlign: 'center',
+    ...type.small,
+    fontSize: 11,
+    color: color.inkFaint,
+  },
+  labelDone: { color: color.inkSoft },
+  labelNow: { fontFamily: font.semibold, color: color.primaryInk },
+  labelLate: { color: color.late },
+  labelOverdue: { color: color.overdue },
+  sleepNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: hairline.borderWidth,
+    borderTopColor: color.line,
+  },
+  sleepSwatch: {
+    width: 10,
+    height: 10,
+    borderRadius: radius.full,
+    backgroundColor: color.sleep,
+  },
+  sleepText: { ...type.small, fontSize: 11, color: color.inkSoft },
+  bubble: {
+    marginTop: 12,
+    padding: 12,
     borderRadius: radius.lg,
-    borderWidth: 1,
-    backgroundColor: color.surface,
+    borderWidth: hairline.borderWidth,
+    backgroundColor: color.card,
+    gap: 10,
   },
-  bubbleHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  bubbleTime: { ...type.body, fontFamily: 'InterBold', fontSize: 16 },
-  bubbleLabel: { ...type.small, fontSize: 12, flex: 1 },
-  bubbleState: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold' },
-  bubbleEmpty: { ...type.small, color: color.inkFaint },
-
-  // ── what is already down ──────────────────────────────────────────────
+  bubbleHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+  },
+  bubbleTime: { ...type.small, fontFamily: font.semibold, color: color.inkSoft },
+  bubbleLabel: { ...type.body, fontFamily: font.bold, flex: 1, minWidth: 0 },
+  bubbleState: { ...type.eyebrow, fontSize: 10 },
   filed: {
-    borderRadius: radius.sm,
-    backgroundColor: color.surface,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    marginBottom: 10,
     gap: 4,
+    padding: 8,
+    borderRadius: radius.md,
+    backgroundColor: color.surface,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
   },
-  filedRow: { flexDirection: 'row', gap: 8, alignItems: 'baseline' },
-  filedTime: { ...type.small, fontSize: 11, color: color.inkFaint, width: 38 },
+  filedRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  filedTime: { ...type.small, fontSize: 11, color: color.inkFaint, width: 36 },
   filedText: { ...type.small, color: color.ink, flex: 1 },
-  filedMore: { ...type.small, fontSize: 11, color: color.inkFaint, marginTop: 2 },
-
-  // ── the full record ───────────────────────────────────────────────────
+  filedMore: { ...type.small, fontSize: 11, color: color.primaryInk, fontFamily: font.semibold, marginTop: 2 },
+  bubbleEmpty: { ...type.small, color: color.inkFaint },
+  questions: { gap: 6 },
+  questionBubble: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    borderRadius: radius.md,
+    borderWidth: hairline.borderWidth,
+    overflow: 'hidden',
+  },
+  questionHit: { flex: 1, paddingVertical: 10, paddingHorizontal: 12 },
+  questionText: { ...type.body, fontSize: 13, color: color.ink },
+  questionMic: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    borderLeftWidth: hairline.borderWidth,
+  },
+  pressed: { opacity: 0.7 },
   scrim: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
     justifyContent: 'flex-end',
   },
   sheet: {
     backgroundColor: color.card,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingTop: 16,
-    paddingBottom: 24,
-    paddingHorizontal: 18,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    padding: 20,
     maxHeight: '80%',
+    gap: 14,
   },
-  sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-  sheetBody: { flexGrow: 0 },
-  sheetInner: { gap: 12, paddingBottom: 8 },
-  sheetEyebrow: { ...type.eyebrow, color: color.inkFaint, marginTop: 4 },
+  sheetHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    borderBottomWidth: hairline.borderWidth,
+    borderBottomColor: color.line,
+    paddingBottom: 12,
+  },
+  sheetBody: { flexShrink: 1 },
+  sheetInner: { gap: 12 },
   record: { gap: 2 },
   recordTime: { ...type.small, fontSize: 11, color: color.inkFaint },
-  recordTitle: { ...type.body, color: color.ink },
+  recordTitle: { ...type.body, fontFamily: font.semibold },
   recordDetail: { ...type.small, color: color.inkSoft },
-  recordAsk: { ...type.small, color: color.inkSoft },
+  sheetEyebrow: { ...type.eyebrow, color: color.inkFaint, marginTop: 8 },
+  recordAsk: { ...type.body, fontSize: 13, color: color.inkSoft },
   sheetAction: {
-    marginTop: 16,
-    borderRadius: radius.sm,
     backgroundColor: color.primary,
+    borderRadius: radius.lg,
     paddingVertical: 12,
     alignItems: 'center',
   },
-  sheetActionText: { ...type.label, color: color.card },
-
-  questions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 2 },
-  questionBubble: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    borderRadius: radius.full,
-    borderWidth: 1,
-    // Room for the longest question the app asks without it becoming a
-    // paragraph with rounded ends.
-    maxWidth: '100%',
-    // The padding moved onto the two halves: the chip is now a container for
-    // them, and padding here would put a dead strip outside both targets.
-    overflow: 'hidden',
-  },
-  questionHit: { flexShrink: 1, paddingVertical: 7, paddingLeft: 12, paddingRight: 10 },
-  questionText: { ...type.body, fontSize: 13, lineHeight: 17 },
-  questionMic: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 9,
-    borderLeftWidth: 1,
-    // Inherited from the chip's own state colour at the call site, so the
-    // divider never disagrees with the border it meets.
-    opacity: 0.9,
-  },
-
-  labels: { height: 16, marginHorizontal: PAD },
-  label: {
-    position: 'absolute',
-    width: LABEL_W,
-    marginLeft: -LABEL_W / 2,
-    textAlign: 'center',
-    fontFamily: 'Inter',
-    fontSize: 10,
-    lineHeight: 14,
-    color: color.inkFaint,
-  },
-  labelDone: { color: color.inkSoft },
-  labelNow: { color: color.primary, fontFamily: 'InterSemiBold' },
-  labelLate: { color: color.late, fontFamily: 'InterSemiBold' },
-  labelOverdue: { color: color.overdue, fontFamily: 'InterSemiBold' },
+  sheetActionText: { ...type.button, color: color.onAccent },
 });

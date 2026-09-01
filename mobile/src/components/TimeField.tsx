@@ -28,17 +28,30 @@ export function TimeField({
   value,
   onChange,
   title,
+  placeholder,
   compact = false,
 }: {
   label: string;
-  /** HH:MM */
+  /** HH:MM, or empty for a time nobody has named yet. */
   value: string;
   onChange: (time: string) => void;
+  /**
+   * Shown in place of the time while `value` is empty.
+   *
+   * A form that opens with a time already in it is a form that will be saved
+   * with that time, by someone who read it as a value they had chosen. The
+   * placeholder says the field is waiting rather than answered.
+   */
+  placeholder?: string;
   /** Sheet heading. Falls back to the label. */
   title?: string;
   compact?: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
+  const unset = value === '';
+  const shown = unset ? (placeholder ?? 'Pick a time') : value;
+  /** The picker itself still has to start somewhere; evening is the common case. */
+  const from = unset ? '20:00' : value;
 
   return (
     <>
@@ -46,21 +59,21 @@ export function TimeField({
         <Pressable
           onPress={() => setOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel={`${label}. ${value}.`}
+          accessibilityLabel={`${label}. ${shown}.`}
           style={({ pressed }) => [styles.button, pressed && styles.pressed]}
         >
-          <Text style={styles.buttonText}>{value}</Text>
+          <Text style={[styles.buttonText, unset && styles.unset]}>{shown}</Text>
         </Pressable>
       ) : (
         <Pressable
           onPress={() => setOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel={`${label}. ${value}. Opens a time picker.`}
+          accessibilityLabel={`${label}. ${shown}. Opens a time picker.`}
           style={({ pressed }) => [styles.row, pressed && styles.pressed]}
         >
           <Text style={styles.rowLabel}>{label}</Text>
           <View style={styles.rowValue}>
-            <Text style={styles.rowValueText}>{value}</Text>
+            <Text style={[styles.rowValueText, unset && styles.unset]}>{shown}</Text>
             <Chevron />
           </View>
         </Pressable>
@@ -69,7 +82,7 @@ export function TimeField({
       {open && (
         <TimePicker
           title={title ?? label}
-          value={value}
+          value={from}
           onCancel={() => setOpen(false)}
           onConfirm={(time) => {
             setOpen(false);
@@ -96,6 +109,9 @@ const Chevron = () => (
 );
 
 const styles = StyleSheet.create({
+  // Waiting, not answered — the same weight the placeholder in a text
+  // field carries, so the difference is legible without reading it.
+  unset: { color: color.inkFaint },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

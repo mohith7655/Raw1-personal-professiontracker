@@ -1,0 +1,85 @@
+import React from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { radius } from '../theme';
+
+/**
+ * One row of chips, drawn as a single control rather than a line of loose
+ * buttons.
+ *
+ * The chips slide inside a recessed track instead of floating over the card,
+ * so a row that scrolls looks like a row that scrolls: the ground stays put
+ * and only the selection moves along it. The hairline along the bottom says
+ * how much of the row is still off-screen, and appears only when some of it
+ * is — a scrollbar under a row that fits is a promise of more that isn't
+ * there.
+ *
+ * Shared by the Questions filter strips and by the picker a question is filed
+ * with, so choosing a category feels the same wherever you are doing it.
+ */
+export function FilterRail({ children }: { children: React.ReactNode }) {
+  const [track, setTrack] = React.useState(0);
+  const [content, setContent] = React.useState(0);
+  const [offset, setOffset] = React.useState(0);
+
+  const overflow = content - track;
+  // A pixel or two of slack: sub-pixel measurements should not draw a bar.
+  const scrolls = track > 0 && overflow > 2;
+  const shown = scrolls ? Math.max(0.15, track / content) : 1;
+  const along = scrolls ? Math.min(1, Math.max(0, offset / overflow)) : 0;
+
+  return (
+    <View style={styles.rail}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.strip}
+        keyboardShouldPersistTaps="handled"
+        scrollEventThrottle={16}
+        onLayout={(e) => setTrack(e.nativeEvent.layout.width)}
+        onContentSizeChange={(w) => setContent(w)}
+        onScroll={(e) => setOffset(e.nativeEvent.contentOffset.x)}
+      >
+        {children}
+      </ScrollView>
+
+      {scrolls && (
+        <View style={styles.bar}>
+          <View
+            style={[
+              styles.thumb,
+              { width: `${shown * 100}%`, left: `${along * (1 - shown) * 100}%` },
+            ]}
+          />
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  rail: {
+    borderRadius: radius.full,
+    backgroundColor: '#eef2f7',
+    overflow: 'hidden',
+  },
+  strip: {
+    gap: 2,
+    paddingHorizontal: 3,
+    paddingVertical: 3,
+    alignItems: 'center',
+  },
+  bar: {
+    height: 2,
+    marginHorizontal: 14,
+    marginBottom: 4,
+    borderRadius: radius.full,
+    backgroundColor: '#dde5ee',
+  },
+  thumb: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    borderRadius: radius.full,
+    backgroundColor: '#cbd5e1',
+  },
+});

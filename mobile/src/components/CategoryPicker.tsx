@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { color, hairline, radius, type } from '../theme';
 import type { Tag } from '../types';
 import { TagGlyph } from './TagGlyph';
+import { ThreeDotsMenu } from './ThreeDotsMenu';
 
 /**
  * Which category a question is filed under, and the place new ones get made.
@@ -28,6 +29,7 @@ export function CategoryPicker({
   value,
   onChange,
   onCreate,
+  onEdit,
 }: {
   /** Top-level tags only — the caller decides what counts; see `categoriesOf`. */
   categories: Tag[];
@@ -42,6 +44,8 @@ export function CategoryPicker({
    * keep the field open so the name can be changed.
    */
   onCreate: (label: string) => Tag | null;
+  /** Optional callback to open category/tag manager */
+  onEdit?: () => void;
 }) {
   const [naming, setNaming] = React.useState(false);
   const [draft, setDraft] = React.useState('');
@@ -57,7 +61,23 @@ export function CategoryPicker({
 
   return (
     <View style={styles.root}>
-      <Text style={styles.label}>Category</Text>
+      <View style={styles.headerRow}>
+        <Text style={styles.label}>Category</Text>
+        {onEdit && (
+          <ThreeDotsMenu
+            size="sm"
+            label="Category options"
+            items={[
+              {
+                key: 'edit',
+                label: 'Edit categories & tags',
+                emoji: '🏷️',
+                onPress: onEdit,
+              },
+            ]}
+          />
+        )}
+      </View>
 
       <ScrollView
         horizontal
@@ -137,7 +157,13 @@ export function CategoryPicker({
 
 const styles = StyleSheet.create({
   root: { marginTop: 14, gap: 6 },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   label: { ...type.eyebrow, fontSize: 10, color: color.inkFaint },
+  pressed: { opacity: 0.7 },
   row: { gap: 6, paddingRight: 4 },
 
   // Square shoulders, on purpose: the tags under this are pills.
@@ -155,7 +181,7 @@ const styles = StyleSheet.create({
   chipText: { ...type.small, fontSize: 12 },
   chipTextOn: { fontFamily: 'InterSemiBold' },
 
-  newChip: { borderStyle: 'dashed' },
+  newChip: { borderColor: color.primary },
   newChipText: { ...type.small, fontSize: 12, color: color.primaryInk, fontFamily: 'InterSemiBold' },
 
   namingRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 4 },
@@ -181,5 +207,4 @@ const styles = StyleSheet.create({
   addOff: { backgroundColor: color.inkFaint },
   addText: { ...type.button, fontSize: 13, color: color.onAccent },
 
-  pressed: { opacity: 0.7 },
 });

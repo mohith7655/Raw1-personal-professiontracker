@@ -2,6 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { DayPicker } from './DayPicker';
 import { LocationAccess } from './LocationAccess';
+import { clampRadius } from './NewPlace';
 import { Select } from './Select';
 import { TimeField } from './TimeField';
 import { toast } from './Toast';
@@ -59,12 +60,24 @@ export type PlaceWhen = {
   on: 'arrive' | 'leave';
   /** Minutes to wait after the crossing. Zero asks on arrival. */
   after: number;
+  /**
+   * How close counts, in metres — `null` until someone has said.
+   *
+   * Null rather than 150, because those are different statements. A number
+   * that was there when the form opened gets saved as though it were chosen,
+   * and a fence is the one setting where a wrong guess is invisible: too tight
+   * and the crossing is never reported, and nothing on screen ever says so.
+   * Picking a saved place fills this in from that place, which is not a
+   * default but the fence it already has.
+   */
+  radius: number | null;
 };
 
 export const emptyPlaceWhen = (placeId?: string): PlaceWhen => ({
   placeId: placeId ?? NEW_PLACE,
   on: 'arrive',
   after: 20,
+  radius: null,
 });
 
 /** Whether a place answer is complete enough to build a fence out of. */
@@ -108,10 +121,9 @@ export function PlaceFields({
   /**
    * Saves where the phone is standing, and picks it.
    *
-   * The one moment a place's coordinates are right is while you are in it, and
-   * the radius is left at the default: a fence is a guess until you have stood
-   * at its edge and watched whether the phone noticed, and the place's own row
-   * on the Triggers screen is where that guess gets corrected.
+   * The one moment a place's coordinates are right is while you are in it. The
+   * radius comes from the field below rather than from a default — it is the
+   * one number about a place that cannot be sensed, only decided.
    */
   const useHere = async () => {
     const name = placeName.trim();
@@ -120,17 +132,11 @@ export function PlaceFields({
     const at = await hereNow();
     setBusy(false);
     if (!at) return toast('No location fix. Allow location, then try again outdoors.');
-    const saved = actions.addPlace(
-      name,
-      '',
-      at.latitude,
-      at.longitude,
-      DEFAULT_PLACE_RADIUS,
-      guessKind(name),
-    );
-    onChange({ ...value, placeId: saved.id });
+    const metres = value.radius ?? DEFAULT_PLACE_RADIUS;
+    const saved = actions.addPlace(name, '', at.latitude, at.longitude, metres, guessKind(name));
+    onChange({ ...value, placeId: saved.id, radius: metres });
     setPlaceName('');
-    toast(`Saved ${saved.name}. Tune how close counts in Triggers.`);
+    toast(`Saved ${saved.name}, counting within ${metres}m.`);
   };
 
   return (
@@ -149,18 +155,26 @@ export function PlaceFields({
           that never arrives. */}
       <LocationAccess />
 
-      {state.places.length > 0 && (
-        <Select
-          label="Place"
-          title="Which place?"
-          value={value.placeId}
-          options={[
-            ...state.places.map((p) => ({ value: p.id, label: p.name, note: `${p.radius}m` })),
-            { value: NEW_PLACE, label: 'Save where I am now…' },
-          ]}
-          onChange={(placeId) => onChange({ ...value, placeId })}
-        />
-      )}
+      {/* Always rendered, including with nothing saved yet. Hidden until the
+          first place existed, the screen gave no sign that picking one was
+          even how this works — it opened straight onto a name field, which
+          reads as "type a new place" being the only route. */}
+      <Select
+        label="Place"
+        title="Which place?"
+        value={value.placeId}
+        options={[
+          ...state.places.map((p) => ({ value: p.id, label: p.name, note: `${p.radius}m` })),
+          { value: NEW_PLACE, label: 'Save where I am now…' },
+        ]}
+        onChange={(placeId) => {
+          // A saved place brings its own fence with it: that is the size it
+          // actually has, not a suggestion, so it is filled in rather than
+          // left for the user to retype.
+          const picked = state.places.find((p) => p.id === placeId);
+          onChange({ ...value, placeId, radius: picked ? picked.radius : value.radius });
+        }}
+      />
 
       {saving && (
         <View style={styles.saveRow}>
@@ -187,6 +201,26 @@ export function PlaceFields({
           </Pressable>
         </View>
       )}
+
+      {/* Typed, never defaulted. The value belongs to the place — one fence per
+          place, however many questions fire at it — so this is the same number
+          the Questions place rows edit. */}
+      <View style={styles.saveRow}>
+        <Text style={styles.radiusLabel}>How close counts</Text>
+        <TextInput
+          value={value.radius === null ? '' : String(value.radius)}
+          onChangeText={(text) => {
+            const digits = text.replace(/[^0-9]/g, '');
+            onChange({ ...value, radius: digits === '' ? null : Number(digits) });
+          }}
+          keyboardType="number-pad"
+          placeholder={String(DEFAULT_PLACE_RADIUS)}
+          placeholderTextColor={color.textMuted}
+          style={[styles.input, styles.radiusInput]}
+          accessibilityLabel="How close counts, in metres"
+        />
+        <Text style={styles.radiusUnit}>m</Text>
+      </View>
 
       <Select
         label="When I"
@@ -271,9 +305,13 @@ export function TriggerBuilder({
   const [label, setLabel] = React.useState('');
   const [days, setDays] = React.useState<number[] | undefined>(undefined);
   const [time, setTime] = React.useState('18:00');
-  const [where, setWhere] = React.useState<PlaceWhen>(() =>
-    emptyPlaceWhen(state.places[0]?.id),
-  );
+  // Seeded with the first place *and its fence*: the radius shown has to be
+  // the one that place actually has, or the field reads as blank-because-unset
+  // for somewhere already set up.
+  const [where, setWhere] = React.useState<PlaceWhen>(() => {
+    const first = state.places[0];
+    return { ...emptyPlaceWhen(first?.id), radius: first ? first.radius : null };
+  });
 
   const ready = kind === 'time' || placeReady(state.places, where);
 
@@ -284,9 +322,14 @@ export function TriggerBuilder({
         ? { kind: 'time', time }
         : { kind: 'place', placeId: where.placeId, on: where.on, after: where.after };
 
-    const named =
-      label.trim() ||
-      defaultLabel(when, state.places.find((p) => p.id === where.placeId)?.name);
+    // A distance typed here belongs to the place, the same as everywhere else
+    // it is asked for — otherwise it is a field that quietly does nothing.
+    const place = state.places.find((p) => p.id === where.placeId);
+    if (kind === 'place' && place && where.radius !== null && where.radius !== place.radius) {
+      actions.updatePlace(place.id, { radius: clampRadius(where.radius) });
+    }
+
+    const named = label.trim() || defaultLabel(when, place?.name);
     onMade(actions.addTrigger(named, when, [], { days }));
   };
 
@@ -368,6 +411,9 @@ function guessKind(name: string): PlaceKind {
 }
 
 const styles = StyleSheet.create({
+  radiusLabel: { ...type.body, flex: 1, color: color.textDark },
+  radiusInput: { width: 84, textAlign: 'center' },
+  radiusUnit: { ...type.dataXs, color: color.textMuted },
   root: {
     marginTop: 8,
     padding: 12,

@@ -2,7 +2,6 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { askTimes } from './lib/asks';
 import { agoLabel, minutesOfDay } from './lib/date';
-import { builtInById } from './lib/builtIns';
 import { SLOT_GREETING } from './lib/prompts';
 import { describe, triggerLive } from './lib/triggers';
 import { stopGeofences, syncGeofences } from './places';
@@ -195,23 +194,17 @@ export async function syncAsks(state: State): Promise<void> {
     await cancelKind('ask');
 
     /**
-     * A question a trigger already raises is not scheduled twice.
+     * A question keeps the time it was given, wherever it is attached.
      *
-     * The trigger posts one notification for the whole set it carries, and
-     * the question's own daily nudge would arrive beside it saying the same
-     * thing at a different minute. `checkPoints` draws the day rail by the
-     * same rule, so the two agree on what a trigger owns.
+     * This used to drop any question a live trigger carried, on the grounds
+     * that the trigger would announce it — so hanging a question on a moment
+     * silently moved its reminder to that moment's clock, and a question
+     * written to be asked at eight arrived at whatever hour the trigger ran.
+     * The moment now speaks only for the questions with no clock of their own;
+     * see `speaksFor`. One question, one reminder, at the time it was given.
      */
-    const spoken = new Set(
-      // `triggerLive`, not `enabled`: a trigger held quiet by a switched-off
-      // routine is not speaking for its questions, so those questions have to
-      // go back to carrying their own daily nudge. Read the other way, turning
-      // a routine off would silence its questions entirely.
-      state.triggers.filter((t) => triggerLive(state, t)).flatMap((t) => t.askIds),
-    );
-
     const live = state.asks.filter(
-      (ask) => ask.enabled && ask.question.trim().length > 0 && !spoken.has(ask.id),
+      (ask) => ask.enabled && ask.question.trim().length > 0,
     );
     if (live.length === 0) return;
     if (!(await ensurePermission())) return;
@@ -264,8 +257,12 @@ export async function syncTriggers(state: State): Promise<void> {
         // a time, which is a whole reason to want a trigger. What is skipped is
         // the one in between: questions were named and every one has since been
         // deleted, so the notification would arrive promising nothing.
-        (trigger.askIds.length === 0 ||
-          trigger.askIds.some((id) => state.asks.some((ask) => ask.id === id))),
+        // Either it was built to ask nothing — a nudge at a time, which is a
+        // whole reason to want a trigger — or it carries a question that has
+        // no clock of its own to arrive on. A trigger holding only the user's
+        // own questions has nothing left to say: each of those is already
+        // arriving at the time it was given.
+        (trigger.askIds.length === 0 || speaksFor(state, trigger.askIds).length > 0),
     );
     if (live.length === 0) return;
     if (!(await ensurePermission())) return;
@@ -273,22 +270,20 @@ export async function syncTriggers(state: State): Promise<void> {
     for (const trigger of live) {
       const line = describe(state, trigger);
       if (!line.at) continue;
-      // Either kind — a trigger carrying one of the app's own questions should
-      // say which one, the same as it does for the user's.
+      // Named from what the trigger is actually announcing: one question by
+      // its own words, several by their number.
+      const mine = speaksFor(state, trigger.askIds);
       const only =
-        line.count === 1
-          ? state.asks.find((ask) => trigger.askIds.includes(ask.id)) ??
-            trigger.askIds.map(builtInById).find((q) => !!q)
-          : undefined;
+        mine.length === 1 ? state.asks.find((a) => a.id === mine[0]) : undefined;
       for (const repeat of repeatsFor(line.at, trigger.days)) {
         await schedule(
           { kind: 'trigger', triggerId: trigger.id },
           trigger.label || 'Time to answer',
           only
             ? only.question.slice(0, 80)
-            : line.count === 0
+            : mine.length === 0
               ? 'Tap to open your check-in.'
-              : `${line.count} questions waiting.`,
+              : `${mine.length} questions waiting.`,
           repeat,
         );
       }
@@ -336,6 +331,34 @@ function blockDays(state: State, slot: BreakSlot): number[] | null {
   return !days || days.length === 0 ? EVERY_DAY : days;
 }
 
+/**
+ * The questions a moment has to announce, because they cannot announce
+ * themselves.
+ *
+ * A question of the user's own always carries a clock time — `addAsk` requires
+ * one — so it schedules its own reminder and keeps it wherever it is attached.
+ * One of the app's own carries none: it is asked by slot, and the only clock it
+ * has is the moment it was hung on. So a trigger or a block speaks for the
+ * second kind and stays quiet about the first, which is what makes one question
+ * mean one notification however many places point at it.
+ */
+function speaksFor(state: State, askIds: string[]): string[] {
+  return askIds.filter((id) => !state.asks.some((ask) => ask.id === id));
+}
+
+/**
+ * The wording of one question by id, whichever half of the catalogue it is in.
+ *
+ * Returns '' for an id that no longer resolves — a question deleted after a
+ * block was pointed at it — so the caller filters it out rather than putting
+ * "undefined" in a notification.
+ */
+function questionText(state: State, id: string): string {
+  const own = state.asks.find((a) => a.id === id);
+  if (!own) return '';
+  return own.enabled ? own.question : '';
+}
+
 export async function syncBreaks(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   try {
@@ -344,22 +367,41 @@ export async function syncBreaks(state: State): Promise<void> {
 
     const due = state.breaks.slots
       .map((slot) => ({ slot, days: blockDays(state, slot) }))
-      .filter((row): row is { slot: BreakSlot; days: number[] } => row.days !== null);
+      .filter((row): row is { slot: BreakSlot; days: number[] } => row.days !== null)
+      // A block whose questions all carry their own clock has nothing to add:
+      // each of them is already arriving at the time it was given, and a
+      // fourth nudge saying "Dinner" beside them is the noise this rule
+      // exists to stop. One with no questions at all is still a plain block
+      // reminder, which is what a block was before it could ask anything.
+      .filter(
+        ({ slot }) =>
+          (slot.askIds ?? []).length === 0 || speaksFor(state, slot.askIds ?? []).length > 0,
+      );
     if (due.length === 0) return;
     if (!(await ensurePermission())) return;
 
     for (const { slot, days } of due) {
       const start = minutesOfDay(slot.time);
 
-      // The words come from the kind; absent is `break`, which is what every
-      // block saved before kinds existed actually was.
-      const verb = BLOCK_VERB[slot.kind ?? 'break'];
+      /**
+       * What the nudge says.
+       *
+       * The question on the block, when there is one — a reminder for a block
+       * that asks "What did you have for dinner?" should say so, rather than
+       * "Time to start" and leave you to open the app to find out what it
+       * wanted. A block with nothing on it is still just a nudge, and falls
+       * back to the words for its kind; absent is `break`, which is what every
+       * block saved before kinds existed actually was.
+       */
+      const mine = speaksFor(state, slot.askIds ?? []);
+      const asked = mine.map((id) => questionText(state, id)).filter(Boolean);
+      const body = asked.length ? asked.join(' · ') : BLOCK_VERB[slot.kind ?? 'break'].start;
 
       for (const day of days) {
         await schedule(
           { kind: 'break', slotId: slot.id, phase: 'start' },
           slot.label,
-          verb.start,
+          body,
           weeklyTrigger(day, start),
         );
 

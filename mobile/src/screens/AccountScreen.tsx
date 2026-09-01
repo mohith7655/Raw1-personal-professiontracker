@@ -1,10 +1,12 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Account, isSupabaseConfigured, signOut } from '../auth';
 import { pushState, useSyncStatus } from '../cloud';
 import { Card, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { TagRow } from '../components/TagRow';
+import { TimePicker } from '../components/TimePicker';
 import { toast } from '../components/Toast';
 import {
   connectSleepSync,
@@ -15,9 +17,12 @@ import {
   type SleepSyncStatus,
 } from '../health';
 import { clockNow, dayKey, shortDate } from '../lib/date';
+import { silencingIds } from '../lib/prompts';
+import { disableAll, ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '../notify';
 import { syncSleep } from '../sleepSync';
 import { actions, getState, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
+import { MAX_REMINDER_LABEL } from '../types';
 
 type Props = { account: Account; onBack: () => void };
 
@@ -52,6 +57,10 @@ export function AccountScreen({ account, onBack }: Props) {
             </>
           )}
         </Card>
+
+        <SectionLabel style={styles.gap}>Reminders & Notifications</SectionLabel>
+        <CheckInCard />
+        <RemindersCard />
 
         <SectionLabel style={styles.gap}>Sleep</SectionLabel>
         <SleepSyncCard />
@@ -290,6 +299,175 @@ function SleepSyncCard() {
         </Pressable>
       )}
     </Card>
+  );
+}
+
+/**
+ * The switch behind the check-in's "Stop asking me these" button.
+ */
+function CheckInCard() {
+  const { autoCheckIn } = useStore();
+
+  const toggle = (next: boolean) => {
+    actions.setAutoCheckIn(next);
+    if (next) actions.clearAnswered(...silencingIds());
+  };
+
+  return (
+    <Card style={styles.card}>
+      <View style={styles.switchRow}>
+        <View style={styles.switchText}>
+          <Text style={type.body}>Ask when I open the app</Text>
+        </View>
+        <Switch
+          value={autoCheckIn}
+          onValueChange={toggle}
+          trackColor={{ true: color.personal, false: color.muted }}
+          thumbColor={color.surface}
+        />
+      </View>
+    </Card>
+  );
+}
+
+const FOLLOW_UP_DAYS = [2, 3, 5, 7, 14];
+
+function RemindersCard() {
+  const state = useStore();
+  const { reminders } = state;
+  const [picking, setPicking] = React.useState<'morning' | 'evening' | null>(null);
+
+  if (!REMINDERS_SUPPORTED) return null;
+
+  const toggle = async (next: boolean) => {
+    if (!next) {
+      actions.setReminders({ enabled: false });
+      await disableAll();
+      return;
+    }
+    if (!(await ensurePermission())) {
+      toast('Notifications are turned off for this app');
+      return;
+    }
+    actions.setReminders({ enabled: true });
+    await resyncAll(getState());
+  };
+
+  const step = async <T,>(list: T[], current: T, apply: (value: T) => void) => {
+    const at = list.indexOf(current);
+    apply(list[(at + 1) % list.length]);
+    if (reminders.enabled) await resyncAll(getState());
+  };
+
+  return (
+    <Card style={[styles.card, { marginTop: 12 }]}>
+      <View style={styles.switchRow}>
+        <View style={styles.switchText}>
+          <Text style={type.body}>Daily check-in</Text>
+        </View>
+        <Switch
+          value={reminders.enabled}
+          onValueChange={(next) => void toggle(next)}
+          trackColor={{ true: color.personal, false: color.muted }}
+          thumbColor={color.surface}
+        />
+      </View>
+
+      {reminders.enabled && (
+        <>
+          <Rule style={styles.rule} />
+          <ReminderRow
+            name={reminders.morningLabel}
+            time={reminders.morning}
+            onRename={(morningLabel) => actions.setReminders({ morningLabel })}
+            onEditTime={() => setPicking('morning')}
+          />
+          <TagRow
+            tags={state.tags}
+            chosen={reminders.morningTagIds ?? []}
+            onToggle={(tagId) => actions.toggleTagOn({ kind: 'reminder', id: 'morning' }, tagId)}
+          />
+          <ReminderRow
+            name={reminders.eveningLabel}
+            time={reminders.evening}
+            onRename={(eveningLabel) => actions.setReminders({ eveningLabel })}
+            onEditTime={() => setPicking('evening')}
+          />
+          <TagRow
+            tags={state.tags}
+            chosen={reminders.eveningTagIds ?? []}
+            onToggle={(tagId) => actions.toggleTagOn({ kind: 'reminder', id: 'evening' }, tagId)}
+          />
+          <TimeRow
+            label="Follow up after"
+            value={`${reminders.followUpDays} days`}
+            onPress={() =>
+              void step(FOLLOW_UP_DAYS, reminders.followUpDays, (followUpDays) =>
+                actions.setReminders({ followUpDays }),
+              )
+            }
+          />
+        </>
+      )}
+
+      {picking && (
+        <TimePicker
+          title={picking === 'morning' ? reminders.morningLabel : reminders.eveningLabel}
+          value={picking === 'morning' ? reminders.morning : reminders.evening}
+          onCancel={() => setPicking(null)}
+          onConfirm={(time) => {
+            actions.setReminders(picking === 'morning' ? { morning: time } : { evening: time });
+            setPicking(null);
+            if (reminders.enabled) void resyncAll(getState());
+          }}
+        />
+      )}
+    </Card>
+  );
+}
+
+function ReminderRow({
+  name,
+  time,
+  onRename,
+  onEditTime,
+}: {
+  name: string;
+  time: string;
+  onRename: (name: string) => void;
+  onEditTime: () => void;
+}) {
+  const [draft, setDraft] = React.useState(name);
+
+  React.useEffect(() => setDraft(name), [name]);
+
+  const commit = () => {
+    const next = draft.trim().slice(0, MAX_REMINDER_LABEL);
+    if (!next) {
+      setDraft(name);
+      return;
+    }
+    if (next !== name) onRename(next);
+  };
+
+  return (
+    <View style={styles.timeRow}>
+      <TextInput
+        value={draft}
+        onChangeText={setDraft}
+        onBlur={commit}
+        onSubmitEditing={commit}
+        returnKeyType="done"
+        maxLength={MAX_REMINDER_LABEL}
+        placeholder="Name this reminder"
+        placeholderTextColor={color.inkFaint}
+        style={styles.renameInput}
+        accessibilityLabel={`Name of the ${name} reminder`}
+      />
+      <Pressable onPress={onEditTime} accessibilityRole="button" accessibilityLabel={`Change ${name} time`}>
+        <Text style={styles.timeValue}>{time}</Text>
+      </Pressable>
+    </View>
   );
 }
 

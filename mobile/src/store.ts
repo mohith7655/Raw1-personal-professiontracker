@@ -5,7 +5,7 @@ import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type BuiltInSettings, type Routine, type DialSettings, MAX_DIAL_BASICS, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type Visit, type DayFeel, type Trip } from './types';
+import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSettings, MAX_DIAL_BASICS, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type Trip } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -32,7 +32,6 @@ const EMPTY: State = {
   hydration: {},
   breaks: DEFAULT_BREAKS,
   asks: [],
-  builtIns: {},
   dial: DEFAULT_DIAL,
   places: [],
   triggers: [],
@@ -43,6 +42,7 @@ const EMPTY: State = {
   sleepSync: DEFAULT_SLEEP_SYNC,
   autoCheckIn: true,
   answered: {},
+  skipped: {},
 };
 
 let state: State = EMPTY;
@@ -353,7 +353,7 @@ export const actions = {
     commit({ ...state, emotions: { ...state.emotions, [date]: next } });
   },
 
-  addMeal(text: string, kind?: MealKind, on?: string, tagIds?: string[]) {
+  addMeal(text: string, kind?: MealKind, on?: string, tagIds?: string[], routineId?: string) {
     const meal: Meal = {
       id: id(),
       date: dayOf(on),
@@ -363,12 +363,19 @@ export const actions = {
       // Omitted rather than stored empty, so an untagged record looks the same
       // as every record filed before tags existed.
       ...(tagIds?.length ? { tagIds } : {}),
+      ...(routineId ? { routineId } : {}),
     };
     commit({ ...state, meals: [...state.meals, meal] });
   },
 
-  addIdea(text: string, on?: string, tagIds?: string[]) {
-    const idea: Idea = { id: id(), ts: momentOf(on), text, ...(tagIds?.length ? { tagIds } : {}) };
+  addIdea(text: string, on?: string, tagIds?: string[], routineId?: string) {
+    const idea: Idea = {
+      id: id(),
+      ts: momentOf(on),
+      text,
+      ...(tagIds?.length ? { tagIds } : {}),
+      ...(routineId ? { routineId } : {}),
+    };
     commit({ ...state, ideas: [idea, ...state.ideas] });
   },
 
@@ -379,13 +386,14 @@ export const actions = {
     });
   },
 
-  addTask(text: string, on?: string, tagIds?: string[]) {
+  addTask(text: string, on?: string, tagIds?: string[], routineId?: string) {
     const task: Task = {
       id: id(),
       ts: momentOf(on),
       text,
       done: false,
       ...(tagIds?.length ? { tagIds } : {}),
+      ...(routineId ? { routineId } : {}),
     };
     commit({ ...state, tasks: [task, ...state.tasks] });
   },
@@ -406,6 +414,7 @@ export const actions = {
     followUpDays = state.reminders.followUpDays,
     on?: string,
     tagIds?: string[],
+    routineId?: string,
   ): Person {
     const person: Person = {
       id: id(),
@@ -417,6 +426,7 @@ export const actions = {
       followedUp: false,
       reminderId: null,
       ...(tagIds?.length ? { tagIds } : {}),
+      ...(routineId ? { routineId } : {}),
     };
     commit({ ...state, people: [person, ...state.people] });
     return person;
@@ -450,7 +460,7 @@ export const actions = {
     });
   },
 
-  addMeeting(text: string, on?: string, tagIds?: string[]) {
+  addMeeting(text: string, on?: string, tagIds?: string[], routineId?: string) {
     // "sync with design at 4" / "14:00 Sync" — pull a time out if one is there,
     // otherwise drop it at the next round hour.
     const match = text.match(/\b(\d{1,2})[:.](\d{2})\b/);
@@ -476,6 +486,7 @@ export const actions = {
         title,
         attended: false,
         ...(tagIds?.length ? { tagIds } : {}),
+        ...(routineId ? { routineId } : {}),
       },
     ];
     meetings.sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
@@ -631,6 +642,37 @@ export const actions = {
     });
   },
 
+  /**
+   * Takes a row off the bell without answering it.
+   *
+   * "I am not going to do this one" is a real answer to a backlog, and a list
+   * that only shrinks by being worked through is a list that grows until it is
+   * ignored. The question itself is untouched: the day rail still shows the
+   * hour as missed, and the check-in can still be reopened from the timeline —
+   * this hides the reminder, not the record.
+   */
+  skipInbox(...ids: string[]) {
+    if (ids.length === 0) return;
+    const today = dayKey();
+    const next: Record<string, string> = { ...state.skipped };
+    for (const id of ids) next[id] = today;
+
+    // The bell looks back a week; a fortnight is already twice what any of
+    // these ids can still be describing.
+    const cutoff = daysAgo(14);
+    for (const [id, on] of Object.entries(next)) {
+      if (on < cutoff) delete next[id];
+    }
+
+    commit({ ...state, skipped: next });
+  },
+
+  /** Puts back everything that was set aside. The way out of a hasty Clear. */
+  unskipInbox() {
+    if (Object.keys(state.skipped).length === 0) return;
+    commit({ ...state, skipped: {} });
+  },
+
   /** Whether opening the app may raise the check-in unprompted. */
   setAutoCheckIn(on: boolean) {
     commit({ ...state, autoCheckIn: on });
@@ -639,7 +681,18 @@ export const actions = {
   // ── questions you set up yourself ─────────────────────────────────────
 
   /** Kept sorted by time, which is the order the day asks them in. */
-  addAsk(question: string, time: string, type: EntryType, anchor?: AskAnchor): Ask {
+  addAsk(
+    question: string,
+    time: string,
+    type: EntryType,
+    anchor?: AskAnchor,
+    aspects?: {
+      responseFormat?: Ask['responseFormat'];
+      withEmotion?: boolean;
+      withEnergy?: boolean;
+      options?: string[];
+    },
+  ): Ask {
     const ask: Ask = {
       id: id(),
       question: question.trim(),
@@ -647,6 +700,10 @@ export const actions = {
       type,
       enabled: true,
       ...(anchor ? { anchor } : {}),
+      ...(aspects?.responseFormat ? { responseFormat: aspects.responseFormat } : {}),
+      ...(aspects?.withEmotion ? { withEmotion: aspects.withEmotion } : {}),
+      ...(aspects?.withEnergy ? { withEnergy: aspects.withEnergy } : {}),
+      ...(aspects?.options?.length ? { options: aspects.options } : {}),
     };
     const next = { ...state, asks: [...state.asks, ask] };
     commit({ ...next, asks: settleAsks(next) });
@@ -659,34 +716,6 @@ export const actions = {
       asks: state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a)),
     };
     commit({ ...next, asks: settleAsks(next) });
-  },
-
-  /**
-   * Files or labels one of the app's own questions — see `BuiltInSettings`.
-   *
-   * Changing the category drops the tags, the same rule the user's own
-   * questions follow: they belonged to the old heading, and nothing would be
-   * drawing them any more to take them off.
-   */
-  setBuiltIn(builtInId: string, patch: BuiltInSettings) {
-    const current = state.builtIns[builtInId] ?? {};
-    // Spread order matters: the cleared tags have to come after `current`,
-    // or the old ones spread straight back over the top of them.
-    const next: BuiltInSettings =
-      'categoryId' in patch && patch.categoryId !== current.categoryId
-        ? { ...current, ...patch, tagIds: [] }
-        : { ...current, ...patch };
-
-    commit({ ...state, builtIns: { ...state.builtIns, [builtInId]: next } });
-  },
-
-  /** Puts one of the app's own tags on or off a built-in. */
-  toggleBuiltInTag(builtInId: string, tagId: string) {
-    const current = state.builtIns[builtInId] ?? {};
-    const tagIds = (current.tagIds ?? []).includes(tagId)
-      ? (current.tagIds ?? []).filter((id) => id !== tagId)
-      : [...(current.tagIds ?? []), tagId];
-    commit({ ...state, builtIns: { ...state.builtIns, [builtInId]: { ...current, tagIds } } });
   },
 
   // ── the capture dial ──────────────────────────────────────────────────
@@ -1025,12 +1054,20 @@ export const actions = {
    * two tags reading "knowledge" are indistinguishable in a list, and picking
    * the wrong one is a mistake with no visible symptom.
    */
-  addTag(label: string, icon: string, color: string, parentId?: string): Tag | null {
+  addTag(label: string, icon: string, color: string, parentId?: string, kind?: TagKind): Tag | null {
     const name = label.trim();
     if (!name) return null;
     if (state.tags.some((t) => t.label.toLowerCase() === name.toLowerCase())) return null;
 
-    const tag: Tag = { id: id(), label: name, icon, color, ...(parentId ? { parentId } : {}) };
+    const tagKind: TagKind = kind ?? (icon === 'box' || icon === 'folder' ? 'category' : 'tag');
+    const tag: Tag = {
+      id: id(),
+      label: name,
+      icon,
+      color,
+      kind: tagKind,
+      ...(parentId ? { parentId } : {}),
+    };
     commit({ ...state, tags: [...state.tags, tag] });
     return tag;
   },
@@ -1173,20 +1210,22 @@ export const actions = {
     const tag = state.tags.find((t) => t.id === tagId);
     if (!ask || !tag) return;
 
-    const parent = tag.parentId && state.tags.some((t) => t.id === tag.parentId)
-      ? tag.parentId
-      : undefined;
+    if (isCategory(state.tags, tag)) {
+      const patch: Partial<Ask> = { categoryId: ask.categoryId === tagId ? undefined : tagId };
+      const next = {
+        ...state,
+        asks: state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a)),
+      };
+      commit({ ...next, asks: settleAsks(next) });
+      return;
+    }
 
-    const patch: Partial<Ask> = parent
-      ? (ask.tagIds ?? []).includes(tagId)
-        ? { tagIds: (ask.tagIds ?? []).filter((id) => id !== tagId) }
-        : ask.categoryId === parent
-          ? { tagIds: [...(ask.tagIds ?? []), tagId] }
-          : { categoryId: parent, tagIds: [tagId] }
-      : ask.categoryId === tagId
-        ? { categoryId: undefined, tagIds: [] }
-        : { categoryId: tagId, tagIds: [] };
+    const existing = ask.tagIds ?? [];
+    const nextTagIds = existing.includes(tagId)
+      ? existing.filter((id) => id !== tagId)
+      : [...existing, tagId];
 
+    const patch: Partial<Ask> = { tagIds: nextTagIds };
     const next = {
       ...state,
       asks: state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a)),
@@ -1211,18 +1250,6 @@ export const actions = {
       // from a dangling id. Its own tags are untouched: `tagIds` is cleaned by
       // the same rule wherever it is read.
       asks: state.asks.map((a) => (a.categoryId === tagId ? { ...a, categoryId: undefined } : a)),
-      // The app's own questions carry the same two fields and need the same
-      // sweep — a built-in still pointing at a deleted category would go on
-      // putting a label on every answer that nothing draws.
-      builtIns: Object.fromEntries(
-        Object.entries(state.builtIns).map(([id, settings]) => [
-          id,
-          {
-            categoryId: settings.categoryId === tagId ? undefined : settings.categoryId,
-            tagIds: (settings.tagIds ?? []).filter((t) => t !== tagId),
-          },
-        ]),
-      ),
       // Trigger context is copied to future answers, so remove the deleted
       // label here as well as filtering it at prompt-build time. This keeps
       // the editor honest when a tag is removed and recreated later.
@@ -1233,6 +1260,36 @@ export const actions = {
         const { tagIds: _removed, ...withoutTags } = trigger;
         return withoutTags;
       }),
+    });
+  },
+
+  /**
+   * Puts a question on a block of a routine, or takes it off.
+   *
+   * The block equivalent of `toggleAskOnTrigger`, and deliberately the same
+   * shape: both are a moment that raises questions, and a caller should not
+   * have to know which of the two it is holding to say "ask this then".
+   */
+  toggleAskOnBlock(slotId: string, askIdToToggle: string) {
+    commit({
+      ...state,
+      breaks: {
+        ...state.breaks,
+        slots: state.breaks.slots.map((slot) => {
+          if (slot.id !== slotId) return slot;
+          const current = slot.askIds ?? [];
+          const askIds = current.includes(askIdToToggle)
+            ? current.filter((a) => a !== askIdToToggle)
+            : [...current, askIdToToggle];
+          // Dropped rather than stored empty, so a block that asks nothing
+          // looks like every block written before blocks could ask anything.
+          if (askIds.length === 0) {
+            const { askIds: _gone, ...without } = slot;
+            return without;
+          }
+          return { ...slot, askIds };
+        }),
+      },
     });
   },
 

@@ -20,8 +20,8 @@ import { color, hairline, radius, type } from '../theme';
  * - **Android** hands over a whole dialog. There is nothing to render and no
  *   sheet to put it in — the component draws nothing and opens the dialog on
  *   mount, which is why it must only ever be mounted when the picker is wanted.
- *   `display: 'spinner'` asks for the scrolling numbers rather than the clock
- *   face; the dial is fewer taps for an hour and much worse for a minute.
+ *   `display: 'clock'` asks for the dial face the platform's own clock app
+ *   uses, which is the control this interaction is named after.
  * - **iOS** hands over an inline view, so it needs the sheet, the scrim and a
  *   confirm button — and it needs them because the iOS wheel reports every
  *   value it passes on the way. Without a Set button, scrolling from 08:00 to

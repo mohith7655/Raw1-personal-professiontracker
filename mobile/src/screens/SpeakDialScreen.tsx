@@ -6,7 +6,6 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
 import { actions, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
-import { ALL_BUILT_INS } from '../lib/builtIns';
 import { askId } from '../lib/prompts';
 import { DIAL_BASICS, DIAL_SEATS, MAX_DIAL_BASICS, TYPE_LABEL } from '../types';
 
@@ -53,11 +52,6 @@ export function SpeakDialScreen({ onBack }: { onBack: () => void }) {
         id: askId(ask.id),
         question: ask.question,
         note: TYPE_LABEL[ask.type],
-      })),
-      ...ALL_BUILT_INS.map((q) => ({
-        id: q.id,
-        question: q.question,
-        note: TYPE_LABEL[q.type],
       })),
     ],
     [state.asks],

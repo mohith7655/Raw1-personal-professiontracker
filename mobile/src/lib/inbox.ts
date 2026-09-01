@@ -17,7 +17,7 @@ import { checkPoints, type CheckPointStatus, type CheckQuestion } from './prompt
  * — it records a question that is still open, which is the part that actually
  * matters and the only part that survives a reinstall, a permission that was
  * never granted, or a phone that was off all morning. An item leaves this list
- * by being answered, never by being read.
+ * by being answered or by being set aside on purpose, never by being read.
  */
 
 export type InboxKind = 'check-in' | 'question' | 'trigger' | 'follow-up' | 'task';
@@ -195,9 +195,9 @@ export function inbox(state: State, now: Date = new Date()): InboxItem[] {
 
   // Newest first. A backlog read oldest-first opens on the part you are least
   // likely to do anything about.
-  return items.sort(
-    (a, b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? ''),
-  );
+  return items
+    .filter((item) => !state.skipped?.[item.id])
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? ''));
 }
 
 const daysBetween = (from: string, to: string): number =>

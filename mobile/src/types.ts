@@ -169,6 +169,15 @@ export type Meal = {
   kind?: MealKind;
   /** Ids from `state.tags`. Absent on everything filed before tags existed. */
   tagIds?: string[];
+  /**
+   * The routine that raised the question this answers — see `Routine`.
+   *
+   * Written once, when the answer is filed, rather than looked up later from
+   * the question: a routine can be renamed, reassigned or deleted, and what
+   * this record needs to say is which part of the day it came out of at the
+   * time. Absent on anything captured outside a routine, which is most of it.
+   */
+  routineId?: string;
 };
 
 /**
@@ -189,10 +198,48 @@ export type Person = {
   reminderId?: string | null;
   /** Ids from `state.tags` — a person is labelled like anything else. */
   tagIds?: string[];
+  /**
+   * The routine that raised the question this answers — see `Routine`.
+   *
+   * Written once, when the answer is filed, rather than looked up later from
+   * the question: a routine can be renamed, reassigned or deleted, and what
+   * this record needs to say is which part of the day it came out of at the
+   * time. Absent on anything captured outside a routine, which is most of it.
+   */
+  routineId?: string;
 };
 
-export type Idea = { id: string; ts: number; text: string; tagIds?: string[] };
-export type Task = { id: string; ts: number; text: string; done: boolean; tagIds?: string[] };
+export type Idea = {
+  id: string;
+  ts: number;
+  text: string;
+  tagIds?: string[];
+  /**
+   * The routine that raised the question this answers — see `Routine`.
+   *
+   * Written once, when the answer is filed, rather than looked up later from
+   * the question: a routine can be renamed, reassigned or deleted, and what
+   * this record needs to say is which part of the day it came out of at the
+   * time. Absent on anything captured outside a routine, which is most of it.
+   */
+  routineId?: string;
+};
+export type Task = {
+  id: string;
+  ts: number;
+  text: string;
+  done: boolean;
+  tagIds?: string[];
+  /**
+   * The routine that raised the question this answers — see `Routine`.
+   *
+   * Written once, when the answer is filed, rather than looked up later from
+   * the question: a routine can be renamed, reassigned or deleted, and what
+   * this record needs to say is which part of the day it came out of at the
+   * time. Absent on anything captured outside a routine, which is most of it.
+   */
+  routineId?: string;
+};
 export type Meeting = {
   id: string;
   date: string;
@@ -201,6 +248,15 @@ export type Meeting = {
   attended: boolean;
   /** Ids from `state.tags`. */
   tagIds?: string[];
+  /**
+   * The routine that raised the question this answers — see `Routine`.
+   *
+   * Written once, when the answer is filed, rather than looked up later from
+   * the question: a routine can be renamed, reassigned or deleted, and what
+   * this record needs to say is which part of the day it came out of at the
+   * time. Absent on anything captured outside a routine, which is most of it.
+   */
+  routineId?: string;
 };
 export type Project = { id: string; name: string; progress: number };
 
@@ -277,12 +333,7 @@ export function daysLabel(days: Days): string {
  * Absent means nothing has been attached, which is every built-in until
  * someone says otherwise.
  */
-export type BuiltInSettings = {
-  /** A top-level tag — see `isCategory`. */
-  categoryId?: string;
-  /** Tags under that category, put on whatever the answer files. */
-  tagIds?: string[];
-};
+export type AskResponseFormat = 'text' | 'yesno' | 'rating' | 'choice';
 
 export type Ask = {
   id: string;
@@ -319,6 +370,18 @@ export type Ask = {
    * that guesses a heading for you is inventing your filing.
    */
   categoryId?: string;
+  /** Routine this question is assigned to. */
+  routineId?: string;
+  /** Place this question is assigned to or asked at. */
+  placeId?: string;
+  /** Format of the answer: text/voice, yesno, rating scale, or choice options. */
+  responseFormat?: AskResponseFormat;
+  /** Whether to attach a mood rating (1-5 scale) to this question. */
+  withEmotion?: boolean;
+  /** Whether to attach an energy rating (1-5 scale) to this question. */
+  withEnergy?: boolean;
+  /** Custom options / pills for single or multiple choice questions (e.g. Ate Out, Home Cooked, Healthy). */
+  options?: string[];
 };
 
 /**
@@ -568,6 +631,23 @@ export type BreakSlot = {
    * switch no screen shows any more.
    */
   routineId?: string;
+  /** Start time of the block (e.g. 09:00). Falls back to `time`. */
+  startTime?: string;
+  /** Optional end time of the block (e.g. 17:00), shown only if chosen. */
+  endTime?: string;
+  /** Whether the user chose to specify an end time for this block. */
+  hasEndTime?: boolean;
+  /**
+   * The questions this block asks when it comes round — see `Trigger.askIds`.
+   *
+   * A block used to be a nudge and nothing more: "Dinner" at seven said "time
+   * to stop" and asked nothing, so a routine of meal blocks reminded you to
+   * eat and never recorded what you ate. The ids are the same two kinds a
+   * trigger takes — one of the user's own questions, or one of the app's.
+   *
+   * Absent on every block written before this, which is what those were.
+   */
+  askIds?: string[];
 };
 
 /**
@@ -673,6 +753,8 @@ export const MAX_REMINDER_LABEL = 24;
  * as a status — something is wrong, something is due — and a tag is not a
  * status; it is a name. Colouring only the word keeps it a name.
  */
+export type TagKind = 'category' | 'tag';
+
 export type Tag = {
   id: string;
   label: string;
@@ -680,35 +762,19 @@ export type Tag = {
   icon: string;
   /** One of `TAG_COLORS`. Applied to the tag's own text, never to a surface. */
   color: string;
-  /**
-   * The tag this one sits under. Absent makes it a **category**.
-   *
-   * A flat list stops working at about fifteen labels: "Work" and "Deep work"
-   * and "Work travel" are three unrelated words in a row, when two of them are
-   * kinds of the first. Nesting says so.
-   *
-   * The two levels have names, because the user works in them. A top-level tag
-   * is a category — the heading a thing files under, and what the Questions
-   * screen groups by. Everything else is a tag, and lives under one. They are
-   * one type rather than two because they are one idea at two heights: a
-   * category is attachable like any other label, carries its own icon and
-   * colour, and stops being a category the moment it is filed under something.
-   *
-   * Domain does not come into it. A tag is not personal or professional; the
-   * records it lands on are, and the same label can sit on both.
-   */
   parentId?: string;
+  /** Explicitly distinguishes a Category from a Tag. */
+  kind?: TagKind;
 };
 
 /**
  * Whether a tag is a category — that is, whether it sits at the top.
- *
- * Takes the whole list because a `parentId` pointing at a tag that has since
- * been deleted is not a child of anything: it has been orphaned back up to the
- * top, and every reader has to agree about that or a question ends up filed
- * under a heading nothing draws.
  */
 export function isCategory(tags: Tag[], tag: Tag): boolean {
+  if (tag.kind === 'category') return true;
+  if (tag.kind === 'tag') return false;
+  if (tag.icon === 'box' || tag.icon === 'folder') return true;
+  if (tag.icon === 'tag') return false;
   return !tag.parentId || !tags.some((t) => t.id === tag.parentId);
 }
 
@@ -905,8 +971,6 @@ export type State = {
   breaks: BreakSchedule;
   /** Questions the user set up, in the order they run through the day. */
   asks: Ask[];
-  /** built-in question id -> what the user attached to it. */
-  builtIns: Record<string, BuiltInSettings>;
   /** What the two rings hold when the microphone is held — see `DialSettings`. */
   dial: DialSettings;
   /** Places the phone should recognise, for location triggers. */
@@ -937,4 +1001,17 @@ export type State = {
    * does not re-ask.
    */
   answered: Record<string, string[]>;
+  /**
+   * Inbox item id -> the day it was set aside.
+   *
+   * The bell's list is derived — nothing records that a question was asked, it
+   * records that one is still open — so the only way to take a row off it is
+   * to remember that you chose to. Kept separate from `answered` on purpose: a
+   * skipped check-in was not answered, and writing it into `answered` would
+   * turn the day rail green over a question nobody replied to.
+   *
+   * The date is what lets it be pruned; the bell only looks back a week, so an
+   * id older than that is describing a row that cannot appear again.
+   */
+  skipped: Record<string, string>;
 };

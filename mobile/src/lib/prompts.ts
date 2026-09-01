@@ -2,20 +2,13 @@ import { answeredOn, answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFo
 import {
   PERSONAL_TYPES,
   runsOn,
+  type AskResponseFormat,
   type Domain,
   type EntryType,
   type MealKind,
   type State,
 } from '../types';
-import {
-  ALWAYS_ASKED,
-  SLOTS,
-  builtInById,
-  SLOT_QUESTIONS,
-  builtInBySlot as builtInSlots,
-  type Slot,
-  type SlotQuestion,
-} from './builtIns';
+import { SLOTS, type Slot } from './slots';
 import { askTimes } from './asks';
 import { buildTimeline, type TimelineEvent } from './timeline';
 import { describe, triggerLive } from './triggers';
@@ -24,27 +17,29 @@ import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
 /**
  * Time-of-day check-in.
  *
- * The app asks rather than waits, and what it asks comes from three places:
+ * Every question the app asks is one somebody wrote. There used to be a
+ * catalogue of ten of the app's own — a sleep question at morning, a meal
+ * question at midday, two that closed every check-in whatever you had already
+ * answered — and they are gone: a journal should ask what its owner wants
+ * asked, and a question nobody chose is one nobody answers twice.
  *
- * - **Due follow-ups**, capped — see `MAX_FOLLOW_UP_PROMPTS`.
- * - **This slot's** questions, from `CANDIDATES`, for whatever today is still
- *   missing — a question you already answered is noise.
- * - **Every check-in ends with** the two questions in `ALWAYS`.
+ * What is left comes from two places:
+ *   1. The user's own questions — set for a time or hung off an anchor.
+ *   2. Triggers — questions raised by place or arrival.
  *
- * Slot questions are derived from state, so answering one removes it, and a
- * skip is recorded per day (`state.answered`) rather than re-asked at the next
- * launch. The always-asked pair is deliberately exempt from both.
+ * Both are merged here into a single list, sorted by time, so the check-in
+ * sheet can show whatever is due without caring where it came from.
  *
- * The whole check-in is raised at most once per slot: every question here is
- * one the app can ask again in a few hours, so a dismissal costs nothing and
+ * Questions already answered today are filtered out. A question answered by a
+ * timeline log (e.g. logging a meal manually) is omitted as cleanly as one
+ * answered inside the check-in — telling the user what they already recorded
  * being asked twice in one sitting costs the feature its welcome.
  */
 
-
-// Moved to `builtIns.ts` so `triggers.ts` can read the catalogue too — see the
-// note there. Re-exported so nothing that already imports them has to care.
-export { ALWAYS_ASKED, SLOTS, SLOT_QUESTIONS, builtInById } from './builtIns';
-export type { BuiltIn, Slot, SlotQuestion } from './builtIns';
+// The five parts of a day, re-exported so nothing that already reads them from
+// here has to care that they moved.
+export { SLOTS } from './slots';
+export type { Slot } from './slots';
 
 export type Prompt = {
   /** Stable within a day, so a skip can be remembered. */
@@ -60,14 +55,49 @@ export type Prompt = {
   mealKind?: MealKind;
   /** The answer carries the emotion grid under its own input. */
   withEmotion?: boolean;
+  /** The answer carries the energy scale under its own input. */
+  withEnergy?: boolean;
+  /** Format of the answer: text/voice, yesno, rating scale, or choice options. */
+  responseFormat?: AskResponseFormat;
+  /** Custom options / choices attached to the question. */
+  options?: string[];
   /** Labels copied to the answer when it is saved. */
   tagIds?: string[];
+  /**
+   * The routine that raised it, copied to the answer when it is saved.
+   *
+   * Separate from `tagIds` even though a routine's own tags already reach the
+   * answer through them: those say what the answer is about, and this says
+   * which part of the day produced it. Rolling the two together would make a
+   * routine indistinguishable from a label someone happened to apply by hand.
+   */
+  routineId?: string;
 };
 
 /** The labels that are still valid, deduplicated before an answer is saved. */
 function answerTags(state: State, ...sets: (string[] | undefined)[]): string[] {
   const known = new Set(state.tags.map((tag) => tag.id));
   return [...new Set(sets.flatMap((ids) => ids ?? []).filter((id) => known.has(id)))];
+}
+
+/**
+ * Whether a built-in's routine is standing in the way of it being asked.
+ *
+ * Three ways it can be, and all three are the routine doing its job: it is
+ * switched off, it does not run today, or it has been deleted out from under
+ * the question. The last is the interesting one — `removeRoutine` lets its
+ * triggers go free rather than deleting them, and a question pointing at a
+ * routine that no longer exists should go back to being asked by the clock
+ * rather than go quiet forever.
+ */
+export function routineSilences(state: State, date: string, routineId?: string): boolean {
+  if (!routineId) return false;
+  const routine = state.routines.find((r) => r.id === routineId);
+  if (!routine) return false;
+  if (!routine.enabled) return true;
+  // `runsOn` reads a Date, and the day being asked about is the one that
+  // decides — a Monday routine says nothing about the Sunday being filled in.
+  return !runsOn(routine.days, new Date(`${date}T12:00:00`));
 }
 
 /** A question's category files its answer alongside its finer labels. */
@@ -166,50 +196,31 @@ export const askId = (id: string) => `ask:${id}`;
  */
 export const silencingIds = (): string[] => [DISMISSED_ID, ...SLOTS.map(slotSeenId)];
 
-// ── asked every time ────────────────────────────────────────────────────
+/**
+ * Marker for a question waved past on purpose.
+ *
+ * Kept apart from the plain "answered" mark because the two mean different
+ * things to `ALWAYS`. Answering "Did you meet someone today?" is not a reason
+ * to stop asking — a second meeting is a second record — so those two questions
+ * come round again all day. Tapping Skip is the opposite: it is the user saying
+ * not today, and it was being written to the same list as an answer, where the
+ * one reader that had to tell them apart could not. Hence a mark of its own.
+ *
+ * Filed alongside the plain id rather than instead of it, so everything that
+ * only asks "was this dealt with" keeps reading one list and needs no change.
+ */
+export const skippedId = (promptId: string) => `skip:${promptId}`;
 
 /**
- * The two questions every check-in ends with, in every slot, answered or not.
+ * Whether a mark in `state.answered` is a question that was actually answered.
  *
- * These are the records that are simply lost if they are not caught the day
- * they happen: a name nobody wrote down is gone by evening, and an idea that
- * was not filed was never had. Both can also happen more than once a day,
- * which is why "already answered" is not a reason to stop asking — unlike a
- * meal or a night's sleep, a second one is a second record, not a correction.
+ * That list holds three other things — a slot the day reached, a check-in
+ * dismissed, and now a skip — so counting it raw credits a day for having had
+ * a morning and for the questions it refused.
  */
-const ALWAYS: Prompt[] = ALWAYS_ASKED;
-
-// ── asked by the clock ──────────────────────────────────────────────────
-// Ordered within each slot: the thing most likely to be forgotten first.
-
-type Candidate = Prompt & { slots: Slot[]; missing: (s: State, date: string) => boolean };
-
-const hasMeal = (s: State, date: string, kind: MealKind) =>
-  mealsFor(s, date).some((m) => m.kind === kind);
-
-const MISSING: Record<string, (s: State, date: string) => boolean> = {
-  'sleep': (s, date) => !nightFor(s, date),
-  'meal:breakfast': (s, date) => !hasMeal(s, date, 'breakfast'),
-  'intent': (s, date) => tasksFor(s, date).length === 0,
-  'meal:lunch': (s, date) => !hasMeal(s, date, 'lunch'),
-  'meal:snack': (s, date) => !hasMeal(s, date, 'snack'),
-  'mood-day': (s, date) => emotionsFor(s, date).length === 0,
-  'meal:dinner': (s, date) => !hasMeal(s, date, 'dinner'),
-  'mood-night': (s, date) => emotionsFor(s, date).length === 0,
-  'carry': (s, date) => tasksFor(s, date).length === 0,
-};
-
-/**
- * The catalogue, with each question's "still worth asking" test attached.
- *
- * The two halves are kept apart because they have different dependencies:
- * the questions are plain data that anything may read, and the tests need
- * the journal. See `lib/builtIns.ts`.
- */
-const CANDIDATES: Candidate[] = SLOT_QUESTIONS.map((q) => ({
-  ...q,
-  missing: MISSING[q.id] ?? (() => true),
-}));
+export function isAnswerMark(mark: string): boolean {
+  return !mark.startsWith('skip:') && !silencingIds().includes(mark);
+}
 
 /**
  * The questions worth asking right now.
@@ -218,8 +229,10 @@ const CANDIDATES: Candidate[] = SLOT_QUESTIONS.map((q) => ({
  * due follow-ups, then whatever this slot would ask. They share one budget of
  * `MAX_SLOT_PROMPTS`, so the page is the same length however busy the day is —
  * what does not fit is not dropped, it is still due at the next check-in.
- * `ALWAYS` closes every check-in, unfiltered — so the queue is never empty, and
- * a day already filled in still gets asked those two.
+ * `ALWAYS` closes every check-in whether or not it has been answered — so the
+ * queue is never empty, and a day already filled in still gets asked those two.
+ * A skip is the one thing that stops them: answering is not a reason to stop
+ * asking, but being told not today is.
  */
 export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
   const slot = slotOf(now);
@@ -248,8 +261,12 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       hint: `You asked to be asked at ${times[ask.id] ?? ask.time}.`,
       domain: PERSONAL_TYPES.includes(ask.type) ? ('personal' as Domain) : ('professional' as Domain),
       type: ask.type,
-      withEmotion: ask.type === 'meal',
+      withEmotion: ask.withEmotion ?? ask.type === 'meal',
+      withEnergy: ask.withEnergy,
+      responseFormat: ask.responseFormat,
+      options: ask.options,
       tagIds: askTags(state, ask),
+      routineId: ask.routineId,
     }))
     .filter((p) => !skipped.has(p.id));
 
@@ -265,34 +282,9 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       personId: person.id,
     }));
 
-  const slotAsks: Prompt[] = CANDIDATES.filter(
-    (c) => c.slots.includes(slot) && c.missing(state, date),
-  )
-    .map(({ slots: _slots, missing: _missing, ...prompt }) => prompt)
-    .filter((p) => !skipped.has(p.id));
-
   // One budget, spent in priority order. Slicing the joined list rather than
   // each part keeps the total fixed however the day is made up.
-  const budgeted = [...timed, ...followUps, ...slotAsks].slice(0, MAX_SLOT_PROMPTS);
-
-  return [...budgeted, ...ALWAYS];
-}
-
-// ── the catalogue ───────────────────────────────────────────────────────
-
-/**
- * Every built-in by slot, with the hour that slot opens.
- *
- * The questions come from `builtIns.ts`; the time comes from `SLOT_START`,
- * which is this file's business — so the two are joined here rather than one
- * of them being duplicated into the other.
- */
-export function builtInBySlot(): { slot: Slot; at: string; questions: SlotQuestion[] }[] {
-  return builtInSlots().map(({ slot, questions }) => ({
-    slot,
-    at: fromMinutes(SLOT_START.find(([s]) => s === slot)?.[1] ?? 0),
-    questions,
-  }));
+  return [...timed, ...followUps].slice(0, MAX_SLOT_PROMPTS);
 }
 
 
@@ -457,7 +449,6 @@ export function checkPoints(
    * putting it at some invented o'clock would be the rail claiming to know
    * something it does not.
    */
-  const spoken = new Set<string>();
   // Midday of the day being drawn, so the weekday is right whatever the clock
   // says — `on` is already taken by this function's own parameter.
   const dayOf = new Date(`${date}T12:00:00`);
@@ -473,9 +464,13 @@ export function checkPoints(
       const questions = trigger.askIds
         .map((id) => state.asks.find((a) => a.id === id))
         .filter((a): a is NonNullable<typeof a> => !!a);
-      // A question raised by a trigger is not also a mark of its own: it would
-      // be the same question twice at the same minute.
-      for (const q of questions) spoken.add(q.id);
+      // The questions are listed here because tapping this point raises them,
+      // and each still gets a mark of its own further down. That used to be
+      // read as drawing the same thing twice, and it was, while a trigger
+      // owned its questions' clocks — they landed on the identical minute. A
+      // question keeps the time it was given now, so the two marks are two
+      // different moments and the rail has to show both: the hour it nudges
+      // you, and the hour this trigger would raise it again.
       return {
         key: `trigger:${trigger.id}`,
         label: trigger.label,
@@ -496,7 +491,7 @@ export function checkPoints(
     });
 
   const asks: CheckPoint[] = state.asks
-    .filter((ask) => ask.enabled && runsOn(ask.days, dayOf) && !spoken.has(ask.id))
+    .filter((ask) => ask.enabled && runsOn(ask.days, dayOf))
     .map((ask) => {
       const at = minutesOfDay(times[ask.id] ?? ask.time);
       return {
@@ -565,21 +560,80 @@ export function triggerPrompts(
             ? ('personal' as Domain)
             : ('professional' as Domain),
           type: ask.type,
-          withEmotion: ask.type === 'meal',
+          withEmotion: ask.withEmotion ?? ask.type === 'meal',
+          withEnergy: ask.withEnergy,
+          responseFormat: ask.responseFormat,
+          options: ask.options,
           tagIds: answerTags(state, askTags(state, ask), trigger.tagIds, fromRoutine),
+          // The trigger's routine first: a question assigned to one routine
+          // but raised by a trigger in another came out of the trigger's, and
+          // that is the part of the day the answer actually belongs to.
+          routineId: trigger.routineId ?? ask.routineId,
         };
       }
 
-      // One of the app's own, attached to this trigger from the Questions
-      // screen. It keeps its own id, so answering it here marks the same
-      // question answered as the check-in would have.
-      const builtIn = builtInById(id);
-      if (!builtIn) return null;
-      return {
-        ...builtIn,
-        hint: builtIn.hint ?? raised,
-        tagIds: answerTags(state, trigger.tagIds, fromRoutine),
-      };
+      // An id that is not one of the user's questions is one left behind by a
+      // question since deleted. There is nothing else it could name — the
+      // app's own catalogue is gone — so there is nothing to ask.
+      return null;
+    })
+    .filter((prompt): prompt is Prompt => !!prompt)
+    .filter((prompt) => !skipped.has(prompt.id));
+}
+
+/**
+ * The questions one block of a routine asks.
+ *
+ * The same resolution `triggerPrompts` does, against a block instead of a
+ * trigger: a block is a moment in a routine, and a moment that can raise
+ * questions is what a trigger already is — the only real difference is which
+ * row of the journal holds the ids.
+ *
+ * The routine's own tags reach the answers here too, through the routine that
+ * owns the block rather than through a trigger. A block whose routine is off
+ * raises nothing: the switch is over everything the routine does, and a nudge
+ * that still asked would be the switch not working.
+ */
+export function blockPrompts(state: State, slotId: string, now: Date = new Date()): Prompt[] {
+  const slot = state.breaks.slots.find((s) => s.id === slotId);
+  if (!slot?.askIds?.length) return [];
+
+  const date = dayKey(now);
+  if (routineSilences(state, date, slot.routineId)) return [];
+
+  const skipped = new Set(answeredOn(state, date));
+  const raised = `Raised by ${slot.label}.`;
+
+  const fromRoutine = slot.routineId
+    ? state.routines.find((r) => r.id === slot.routineId)?.tagIds
+    : undefined;
+
+  return slot.askIds
+    .map((id): Prompt | null => {
+      const ask = state.asks.find((a) => a.id === id);
+      if (ask) {
+        if (!ask.enabled) return null;
+        return {
+          id: askId(ask.id),
+          question: ask.question,
+          hint: raised,
+          domain: PERSONAL_TYPES.includes(ask.type)
+            ? ('personal' as Domain)
+            : ('professional' as Domain),
+          type: ask.type,
+          withEmotion: ask.withEmotion ?? ask.type === 'meal',
+          withEnergy: ask.withEnergy,
+          responseFormat: ask.responseFormat,
+          options: ask.options,
+          tagIds: answerTags(state, askTags(state, ask), fromRoutine),
+          routineId: slot.routineId ?? ask.routineId,
+        };
+      }
+
+      // An id that is not one of the user's questions is one left behind by a
+      // question since deleted. There is nothing else it could name — the
+      // app's own catalogue is gone — so there is nothing to ask.
+      return null;
     })
     .filter((prompt): prompt is Prompt => !!prompt)
     .filter((prompt) => !skipped.has(prompt.id));
@@ -611,17 +665,16 @@ export function shouldAutoOpen(state: State, now: Date = new Date()): boolean {
 /**
  * What one slot still has to ask on a given day.
  *
- * The same rule `pendingPrompts` runs, minus the clock: it answers "what would
- * this slot ask", not "what is due right now", which is what lets a point later
- * in the day say what it is holding before it gets there. The two always-asked
- * questions close the list here as they do everywhere else.
+ * Nothing, now that the app has no questions of its own: a slot is an hour the
+ * check-in opens at, and what it asks is whatever the user set for that time.
+ * Those arrive through `checkPoints` with their own clock times rather than
+ * through the slot, so this is empty by construction.
+ *
+ * Kept rather than deleted because the rail asks every point what it is
+ * holding, and a slot that has nothing is a real answer to that.
  */
-export function slotQuestions(state: State, slot: Slot, date: string = dayKey()): CheckQuestion[] {
-  const skipped = new Set(answeredOn(state, date));
-  const own = CANDIDATES.filter(
-    (c) => c.slots.includes(slot) && c.missing(state, date) && !skipped.has(c.id),
-  ).map((c) => ({ text: c.question, type: c.type }));
-  return [...own, ...ALWAYS.map((p) => ({ text: p.question, type: p.type }))];
+export function slotQuestions(_state: State, _slot: Slot, _date: string = dayKey()): CheckQuestion[] {
+  return [];
 }
 
 // ── the week as a strip ─────────────────────────────────────────────────
@@ -720,20 +773,39 @@ export function unansweredOn(state: State, date: string, now: Date = new Date())
   const seen = SLOTS.filter((slot) => marks.includes(slotSeenId(slot)));
   if (seen.length === 0) return 0;
 
+  // Only what the user set for that day, and only what a check-in that day
+  // actually opened onto. Nothing is owed by the app itself any more.
   const skipped = new Set(marks);
-  const raised = CANDIDATES.filter(
-    (c) =>
-      c.slots.some((slot) => seen.includes(slot)) && c.missing(state, date) && !skipped.has(c.id),
-  );
-  return raised.length + ALWAYS.filter((p) => !skipped.has(p.id)).length;
+  return state.asks.filter(
+    (ask) =>
+      ask.enabled !== false &&
+      runsOn(ask.days, new Date(`${date}T12:00:00`)) &&
+      !skipped.has(askId(ask.id)) &&
+      !routineSilences(state, date, ask.routineId),
+  ).length;
 }
 
+/** Every question a day would ask, whatever the clock says. */
 export function promptsFor(state: State, date: string): Prompt[] {
   const skipped = new Set(state.answered[date] ?? []);
 
-  const own: Prompt[] = CANDIDATES.filter((c) => c.missing(state, date))
-    .map(({ slots: _slots, missing: _missing, ...prompt }) => prompt)
-    .filter((p) => !skipped.has(p.id));
-
-  return [...own, ...ALWAYS.filter((p) => !skipped.has(p.id))];
+  return state.asks
+    .filter((ask) => ask.enabled !== false)
+    .filter((ask) => runsOn(ask.days, new Date(`${date}T12:00:00`)))
+    .map((ask): Prompt => ({
+      id: askId(ask.id),
+      question: ask.question,
+      domain: PERSONAL_TYPES.includes(ask.type)
+        ? ('personal' as Domain)
+        : ('professional' as Domain),
+      type: ask.type,
+      withEmotion: ask.withEmotion ?? ask.type === 'meal',
+      withEnergy: ask.withEnergy,
+      responseFormat: ask.responseFormat,
+      options: ask.options,
+      tagIds: askTags(state, ask),
+      routineId: ask.routineId,
+    }))
+    .filter((p) => !skipped.has(p.id))
+    .filter((p) => !routineSilences(state, date, p.routineId));
 }

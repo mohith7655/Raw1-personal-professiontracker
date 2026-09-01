@@ -16,6 +16,14 @@ export type TimelineEvent = {
   closed?: boolean;
   /** Ids from `state.tags`, carried through so a row can wear its labels. */
   tagIds?: string[];
+  /**
+   * The routine that raised the question this answers, when one did.
+   *
+   * Copied off the record rather than resolved to a name here: a routine can
+   * be renamed while the day is on screen, and the id is what lets a row still
+   * be matched to it. Rows with none are everything captured outside a routine.
+   */
+  routineId?: string;
 };
 
 export const KIND_DOMAIN: Record<TimelineKind, Domain> = {
@@ -29,11 +37,47 @@ export const KIND_DOMAIN: Record<TimelineKind, Domain> = {
 };
 
 /**
+ * The answers that mean nothing happened.
+ *
+ * `CheckIn` offers three of them as a one-tap button — Nothing, Nobody, None —
+ * and a yes/no question answered No writes the word straight through. They are
+ * worth storing, because the question was asked and got a real answer, and
+ * none of them is worth a row on the timeline: a day of five "Nothing"s reads
+ * as a full day from the rail and says nothing at all up close.
+ */
+const NIL_ANSWERS = new Set(['nothing', 'nobody', 'none', 'no']);
+
+/**
+ * Whether an answer is nil — the whole of it, not a part of it.
+ *
+ * "No · but I walked instead" is an answer with something in it, and `CheckIn`
+ * joins the parts of a composite answer with " · ", so only a text that is a
+ * nil word and nothing else is dropped. Trailing punctuation is ignored so
+ * "None." is read the same as the button that writes "None".
+ *
+ * Blank counts too. A row with no title is not a smaller record than a
+ * "Nothing" one, it is a less legible one, and the same rule should get rid
+ * of both.
+ */
+export function isNilAnswer(text: string | undefined): boolean {
+  const word = (text ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[.!]+$/, '');
+  return word === '' || NIL_ANSWERS.has(word);
+}
+
+/**
  * Everything the journal knows, on one spine.
  *
  * The two horizons stay visually separate — each event keeps its domain — but
  * a single chronology is the only way to see a day whole: that the 4pm idea
  * followed a 5.9h night.
+ *
+ * Nil answers are left out — see `isNilAnswer`. Nothing is lost by it: what a
+ * day was asked and what it answered is kept in `state.answered`, not inferred
+ * from these rows, so a day answered entirely "Nothing" still counts as
+ * answered everywhere that counts them.
  */
 export function buildTimeline(state: State): TimelineEvent[] {
   const events: TimelineEvent[] = [];
@@ -65,6 +109,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
   }
 
   for (const meal of state.meals) {
+    if (isNilAnswer(meal.text)) continue;
     events.push({
       id: meal.id,
       date: meal.date,
@@ -73,10 +118,14 @@ export function buildTimeline(state: State): TimelineEvent[] {
       kind: 'Meal',
       title: meal.text,
       tagIds: meal.tagIds,
+      routineId: meal.routineId,
     });
   }
 
   for (const person of state.people) {
+    // Checked against the name rather than the composed title: the row reads
+    // "Met Nobody", which no list of nil answers would ever match.
+    if (isNilAnswer(person.name)) continue;
     events.push({
       id: person.id,
       date: person.date,
@@ -87,10 +136,12 @@ export function buildTimeline(state: State): TimelineEvent[] {
       detail: person.note,
       closed: person.followedUp,
       tagIds: person.tagIds,
+      routineId: person.routineId,
     });
   }
 
   for (const meeting of state.meetings) {
+    if (isNilAnswer(meeting.title)) continue;
     events.push({
       id: meeting.id,
       date: meeting.date,
@@ -101,10 +152,12 @@ export function buildTimeline(state: State): TimelineEvent[] {
       detail: meeting.attended ? 'Attended' : undefined,
       closed: meeting.attended,
       tagIds: meeting.tagIds,
+      routineId: meeting.routineId,
     });
   }
 
   for (const task of state.tasks) {
+    if (isNilAnswer(task.text)) continue;
     const when = new Date(task.ts);
     events.push({
       id: task.id,
@@ -116,10 +169,12 @@ export function buildTimeline(state: State): TimelineEvent[] {
       detail: task.done ? 'Done' : undefined,
       closed: task.done,
       tagIds: task.tagIds,
+      routineId: task.routineId,
     });
   }
 
   for (const idea of state.ideas) {
+    if (isNilAnswer(idea.text)) continue;
     const when = new Date(idea.ts);
     events.push({
       id: idea.id,
@@ -129,6 +184,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       kind: 'Idea',
       title: idea.text,
       tagIds: idea.tagIds,
+      routineId: idea.routineId,
     });
   }
 
