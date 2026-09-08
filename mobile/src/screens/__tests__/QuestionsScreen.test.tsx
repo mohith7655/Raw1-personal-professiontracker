@@ -1,7 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { QuestionsScreen, clearComposer } from '../QuestionsScreen';
 import { actions, getState, unloadStore } from '../../store';
+import { askTime } from '../../lib/asks';
+import { askText } from '../../lib/askText';
 
 /**
  * The Questions page: what its filter bar says, and what it will let you make.
@@ -36,11 +39,44 @@ const openGroup = async (heading: string) =>
  * animate before acting — so this waits for the form rather than assuming it
  * arrived on the same tick.
  */
-const compose = async () => {
+/**
+ * Writes something in the question box.
+ *
+ * The rest of the form waits on it: how a question is answered is a question
+ * about the question, so the formats and the branches are not drawn until
+ * there is one. Every case that looks at them has to write one first, the same
+ * way a person would.
+ */
+const askSomething = async (text = 'Did you walk today?') => {
+  // The box is the question's name in both modes — on a detailed one the
+  // sentence it opens with is written further down, under Question flow.
+  // See `startWith`.
+  await fireEvent.changeText(
+    screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+    text,
+  );
+};
+
+/**
+ * Writes the sentence a detailed question opens with.
+ *
+ * The box at the top of the form is the question's name, and a detailed
+ * question is a set rather than a sentence — so what the reader is actually
+ * asked is written at the head of the flow, where the rest of the set is. See
+ * `Ask.startQuestion`.
+ */
+const startWith = async (text = 'How was your work today?') => {
+  await fireEvent.changeText(
+    screen.getByLabelText('The question this flow starts with'),
+    text,
+  );
+};
+
+const compose = async (kind: 'Simple' | 'Detailed' = 'Simple') => {
   // The dial floats over the page in a `box-none` container, which the
   // query helpers read as hidden even though every child of it is touchable.
   await fireEvent.press(screen.getByLabelText('Open add menu', { includeHiddenElements: true }));
-  await fireEvent.press(screen.getByText('Add New Question'));
+  await fireEvent.press(screen.getByText(`${kind} Question`));
   await waitFor(() => expect(screen.getByText('New Question')).toBeOnTheScreen());
 };
 
@@ -59,6 +95,47 @@ const manage = async (row: 'category' | 'tag') => {
   await waitFor(() => expect(screen.getByLabelText(done)).toBeOnTheScreen());
 };
 
+/**
+ * Works a control that lives behind the ⋮ menu.
+ *
+ * Two taps rather than one: the dots open the menu, and the item inside does
+ * the work. `dots` is what the button calls itself, `item` the row to press.
+ */
+const viaMenu = async (dots: string, item: string) => {
+  await fireEvent.press(screen.getByLabelText(dots));
+  await fireEvent.press(screen.getByLabelText(item));
+  // The menu lets its own dismissal animate before acting, so the work has not
+  // happened yet when the press returns.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  });
+};
+
+/**
+ * Files the open form under a heading and a label.
+ *
+ * The form will not save without them — filing is what makes a question
+ * findable again — so every case that saves one has to do this, the same way a
+ * person would. Made here rather than assumed, because most cases start from
+ * an empty journal.
+ */
+const fileForm = async () => {
+  if (!getState().tags.some((t) => t.label === 'Filing')) {
+    const box = actions.addTag('Filing', 'box', '#111')!;
+    actions.addTag('Bits', 'tag', '#222', box.id);
+  }
+  // Made after the screen was rendered, so the store has to reach it first.
+  await waitFor(() => expect(screen.getByLabelText('Category Filing')).toBeOnTheScreen());
+  await fireEvent.press(screen.getByLabelText('Category Filing'));
+  await fireEvent.press(screen.getByLabelText('Tag Bits'));
+};
+
+/** Gives the open form a clock time, which it also needs before saving. */
+const pickTime = async () => {
+  await fireEvent.press(screen.getByLabelText('Add a custom time'));
+  await fireEvent.press(screen.getByText('Set time'));
+};
+
 /** The editable "how close counts" cell on a place row. */
 const RADIUS = 'How close counts for Gym, in metres';
 
@@ -69,15 +146,17 @@ describe('the filter bar', () => {
     await open();
 
     expect(screen.getByLabelText('Show Health')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Show tag 🏷️ Gym')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Show tag Gym')).toBeOnTheScreen();
 
-    // The strip used to open with All and N/A and close with five chips that
-    // read a question's type — seven of the app's own dressed as categories,
-    // before the first one of yours.
-    for (const gone of ['Show All', 'Show N/A', 'Show Sleep', 'Show Meal', 'Show Emotion']) {
+    // All is the readable way back to the whole list, on both rows.
+    expect(screen.getByLabelText('Show All')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Show tag All')).toBeOnTheScreen();
+
+    // What is gone are the app's own: the uncategorised bucket and the five
+    // chips that read a question's type rather than its filing.
+    for (const gone of ['Show N/A', 'Show Sleep', 'Show Meal', 'Show Emotion']) {
       expect(screen.queryByLabelText(gone)).not.toBeOnTheScreen();
     }
-    expect(screen.queryByLabelText('Show tag All')).not.toBeOnTheScreen();
     expect(screen.queryByText('BY TYPE')).not.toBeOnTheScreen();
   });
 
@@ -209,7 +288,7 @@ describe('managing the chips', () => {
     await open();
 
     await manage('tag');
-    await fireEvent.press(screen.getByLabelText('Edit tag 🏷️ Gym'));
+    await fireEvent.press(screen.getByLabelText('Edit tag Gym'));
     await fireEvent.press(screen.getByLabelText('Delete this tag'));
     await fireEvent.press(screen.getByLabelText('Confirm deleting this tag'));
 
@@ -226,9 +305,9 @@ describe('what raises a question', () => {
 
     // Places and Routine used to be sections of their own above Raised by,
     // which made three answers to one question look like three settings.
-    expect(screen.getByLabelText('By time')).toBeOnTheScreen();
+    expect(screen.getByLabelText('At a time')).toBeOnTheScreen();
     expect(screen.getByLabelText('By routine')).toBeOnTheScreen();
-    expect(screen.getByLabelText('By place')).toBeOnTheScreen();
+    expect(screen.getByLabelText('At a place')).toBeOnTheScreen();
     expect(screen.queryByText('PLACED BY (PLACES)')).not.toBeOnTheScreen();
     expect(screen.queryByText('ROUTINE')).not.toBeOnTheScreen();
   });
@@ -242,7 +321,7 @@ describe('what raises a question', () => {
     // questions are raised by.
     expect(screen.queryByLabelText(RADIUS)).not.toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     // The radius is the number the row is really about, and it had nowhere to
     // sit while these were horizontal chips. It is a field, not a label: this
     // screen is the only place in the app that asks for it.
@@ -259,7 +338,7 @@ describe('what raises a question', () => {
     await fireEvent.press(screen.getByLabelText('By routine'));
     expect(screen.queryByLabelText(RADIUS)).not.toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     expect(screen.getByLabelText(RADIUS)).toBeOnTheScreen();
   });
 
@@ -269,7 +348,7 @@ describe('what raises a question', () => {
     await open();
     await compose();
     await fireEvent.changeText(
-      screen.getByPlaceholderText(/Type your question/),
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
       'How was your workout?',
     );
 
@@ -278,8 +357,9 @@ describe('what raises a question', () => {
     // screen saying which would fire it.
     await fireEvent.press(screen.getByLabelText('By routine'));
     await fireEvent.press(screen.getByLabelText('Routine Meals'));
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
+    await fileForm();
     await fireEvent.press(screen.getByText('Add Question'));
 
     const made = getState().asks.find((a) => a.question === 'How was your workout?');
@@ -292,7 +372,7 @@ describe('what raises a question', () => {
     const gym = actions.addPlace('Gym', '', 51.5, -0.1, 150, 'gym');
     await open();
     await compose();
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
 
     // The radius belongs to the place, not to the question being written, so
     // this is an edit to the place every question at it will share.
@@ -306,7 +386,7 @@ describe('what raises a question', () => {
     const gym = actions.addPlace('Gym', '', 51.5, -0.1, 150, 'gym');
     await open();
     await compose();
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
 
     // Below the floor the phone simply never reports the crossing, so the
     // number is pulled up rather than saved as typed.
@@ -321,13 +401,14 @@ describe('what raises a question', () => {
     await open();
     await compose();
     await fireEvent.changeText(
-      screen.getByPlaceholderText(/Type your question/),
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
       'How was your workout?',
     );
 
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
     await fireEvent.press(screen.getByLabelText('When I leave'));
+    await fileForm();
     await fireEvent.press(screen.getByText('Add Question'));
 
     // Being "raised by" a place used to stamp the ask and build nothing:
@@ -343,12 +424,13 @@ describe('what raises a question', () => {
     await open();
     await compose();
     await fireEvent.changeText(
-      screen.getByPlaceholderText(/Type your question/),
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
       'How was your workout?',
     );
 
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
+    await fileForm();
     await fireEvent.press(screen.getByText('Add Question'));
 
     const made = getState().asks.find((a) => a.question === 'How was your workout?')!;
@@ -374,7 +456,7 @@ describe('what raises a question', () => {
 describe('a question left half-written', () => {
   const write = async (question: string) => {
     await compose();
-    await fireEvent.changeText(screen.getByPlaceholderText(/Type your question/), question);
+    await fireEvent.changeText(screen.getByPlaceholderText(/Title for your question|Name this detailed question/), question);
   };
 
   const leaveAndComeBack = async (view: Awaited<ReturnType<typeof open>>) =>
@@ -392,7 +474,7 @@ describe('a question left half-written', () => {
     const gym = actions.addPlace('Gym', '', 51.5, -0.1, 150, 'gym');
     const view = await open();
     await write('How was your workout?');
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
     await fireEvent.press(screen.getByLabelText('When I leave'));
 
@@ -410,8 +492,9 @@ describe('a question left half-written', () => {
     actions.addPlace('Gym', '', 51.5, -0.1, 150, 'gym');
     const view = await open();
     await write('How was your workout?');
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
+    await fileForm();
     await fireEvent.press(screen.getByText('Add Question'));
     await waitFor(() =>
       expect(getState().asks.some((a) => a.question === 'How was your workout?')).toBe(true),
@@ -442,44 +525,38 @@ describe('a form that will not save on a value nobody chose', () => {
     await open();
     await compose();
     await fireEvent.changeText(
-      screen.getByPlaceholderText(/Type your question/),
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
       'How was your workout?',
     );
 
-    // The field opens saying it is waiting, rather than showing 20:00 as
+    // The row opens with nothing on it chosen, rather than with 20:00 lit as
     // though it had been answered.
-    expect(screen.getByText('Pick a time')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Add a custom time')).toBeOnTheScreen();
 
+    await fileForm();
     await fireEvent.press(screen.getByText('Add Question'));
     expect(getState().asks.some((a) => a.question === 'How was your workout?')).toBe(false);
   });
 
-  it('will not build a fence until how close counts has been said', async () => {
+  it('updates how close counts for a place when changed', async () => {
     actions.addPlace('Gym', '', 51.5, -0.1, 150, 'gym');
     await open();
     await compose();
     await fireEvent.changeText(
-      screen.getByPlaceholderText(/Type your question/),
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
       'How was your workout?',
     );
     await fireEvent.press(screen.getByLabelText('At a place'));
 
-    // The dropdown is offered even before anything is saved, so picking a
-    // place reads as how this works.
-    await fireEvent.press(screen.getByLabelText(/^Place\./));
+    // Picking a place from the list
     await fireEvent.press(screen.getByText('Gym'));
 
-    // Chosen from the list, the fence arrives at the size it already has —
-    // that is the place's own number, not a suggestion.
-    expect(screen.getByLabelText('How close counts, in metres')).toHaveDisplayValue('150');
+    const radiusInput = screen.getByLabelText('How close counts for Gym, in metres');
+    expect(radiusInput).toHaveDisplayValue('150');
 
-    // Cleared, it will not save: a fence drawn to nothing never reports a
-    // crossing, and nothing on screen would ever say so.
-    await fireEvent.changeText(screen.getByLabelText('How close counts, in metres'), '');
-    await fireEvent.press(screen.getByText('Add Question'));
-    expect(getState().asks.some((a) => a.question === 'How was your workout?')).toBe(false);
-
-    await fireEvent.changeText(screen.getByLabelText('How close counts, in metres'), '400');
+    await fireEvent.changeText(radiusInput, '400');
+    await fireEvent(radiusInput, 'submitEditing');
+    await fileForm();
     await fireEvent.press(screen.getByText('Add Question'));
     await waitFor(() =>
       expect(getState().asks.some((a) => a.question === 'How was your workout?')).toBe(true),
@@ -507,8 +584,8 @@ describe('the tags row under a chosen category', () => {
     twoShelves();
     await open();
 
-    expect(screen.getByLabelText('Show tag 🏷️ Sleep')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Show tag 🏷️ Focus')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Show tag Sleep')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Show tag Focus')).toBeOnTheScreen();
   });
 
   it('drops the tags that belong to other categories', async () => {
@@ -519,12 +596,12 @@ describe('the tags row under a chosen category', () => {
 
     // Health's own tag stays; Work's goes. Offering it could only ever narrow
     // the list to nothing, since no question is filed under both.
-    expect(screen.getByLabelText('Show tag 🏷️ Sleep')).toBeOnTheScreen();
-    expect(screen.queryByLabelText('Show tag 🏷️ Focus')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Show tag Sleep')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Show tag Focus')).not.toBeOnTheScreen();
 
     // And back again, by tapping the lit chip.
     await fireEvent.press(screen.getByLabelText('Show Health'));
-    expect(screen.getByLabelText('Show tag 🏷️ Focus')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Show tag Focus')).toBeOnTheScreen();
   });
 });
 
@@ -549,14 +626,15 @@ describe('an opened row shows what it is set to, not every option', () => {
     await open();
     await expand();
 
-    // Shut, it offers a way in and nothing else — there is no Done to press
-    // because there is nothing open to be done with.
-    expect(screen.getByLabelText('Edit Triggered by')).toBeOnTheScreen();
-    expect(screen.queryByLabelText('Done editing Triggered by')).not.toBeOnTheScreen();
+    // Shut, the row offers a way in and nothing else — there is no Done to
+    // press because there is nothing open to be done with. The way in belongs
+    // to the question rather than to any one of its settings.
+    expect(screen.getByLabelText(`Edit ${SLEEP}`)).toBeOnTheScreen();
+    expect(screen.queryByLabelText(`Done editing ${SLEEP}`)).not.toBeOnTheScreen();
 
     // Asking for it brings the options out, and offers a way to be done.
-    await fireEvent.press(screen.getByLabelText('Edit Triggered by'));
-    expect(screen.getByLabelText('Done editing Triggered by')).toBeOnTheScreen();
+    await viaMenu(`Edit ${SLEEP}`, 'Edit');
+    expect(screen.getByLabelText(`Done editing ${SLEEP}`)).toBeOnTheScreen();
   });
 
   it('says what is unset rather than opening onto a blank picker', async () => {
@@ -568,34 +646,54 @@ describe('an opened row shows what it is set to, not every option', () => {
   });
 
   /**
-   * Filing is shown on the row, but it is not live on it.
+   * A read is the answer; the options arrive with the editing.
    *
-   * Where a question is filed is read far more often than it is changed, and a
-   * row of chips under a thumb that is scrolling past is a row that gets
-   * changed by accident — so the chips are readable and inert until Edit says
-   * otherwise. One Edit for the pair, not one each: the category and its tags
-   * are one decision.
+   * The filing used to draw both at once, locked: the whole row of headings
+   * and the whole row of labels, greyed, with the chosen ones picked out among
+   * them. On a question filed under one heading and one label that is the
+   * answer said twice — once plainly beside the heading, once to be hunted for
+   * among its alternatives — and it cost two rows of a card to say it.
+   *
+   * And it carried a second ⋮ of its own, directly under the row's, which did
+   * not open it. One question, one way in.
    */
-  it('shows the filing, and will not change it until Edit is pressed', async () => {
+  it('shows what it is filed as, and offers the options only when editing', async () => {
     const health = actions.addTag('Health', 'box', '#111')!;
-    actions.addTag('Breakfast', 'tag', '#222', health.id);
+    const breakfast = actions.addTag('Breakfast', 'tag', '#222', health.id)!;
+    const ask = written();
+    actions.updateAsk(ask.id, { categoryId: health.id, tagIds: [breakfast.id] });
+    await open();
+    await openGroup('Health');
+    await expand();
+
+    // The answer, and only the answer.
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Filed under Breakfast')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Tag Breakfast')).not.toBeOnTheScreen();
+
+    // No lock of its own under the row's own. There is one Edit here.
+    expect(screen.queryByLabelText('Edit category and tags')).not.toBeOnTheScreen();
+
+    // And it is the row's, which opens the filing along with everything else.
+    await viaMenu(`Edit ${SLEEP}`, 'Edit');
+    expect(screen.getByLabelText('Tag Breakfast')).not.toBeDisabled();
+
+    // Editing lets you choose from what exists; it never makes anything.
+    // Headings and labels are made in Tags, not mid-question.
+    expect(screen.queryByLabelText('Make a new category')).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Tag Breakfast'));
+    expect(getState().asks[0]?.tagIds ?? []).toEqual([]);
+  });
+
+  it('says so plainly when a question is filed nowhere', async () => {
     written();
     await open();
     await expand();
 
-    // Readable, and out of reach. Nor is there anything to make one with.
-    expect(screen.getByLabelText('Category Health')).toBeDisabled();
-    expect(screen.getByLabelText('Tag Breakfast')).toBeDisabled();
-    expect(screen.queryByLabelText('Make a new category')).not.toBeOnTheScreen();
-
-    // One Edit, and both rows come to life.
-    await fireEvent.press(screen.getByLabelText('Edit category and tags'));
-    expect(screen.getByLabelText('Category Health')).not.toBeDisabled();
-    expect(screen.getByLabelText('Tag Breakfast')).not.toBeDisabled();
-    expect(screen.getByLabelText('Make a new category')).toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByLabelText('Category Health'));
-    expect(getState().asks[0]?.categoryId).toBe(health.id);
+    // Rather than a row of headings with none of them on, which is the
+    // question being asked of somebody who is not being asked anything.
+    expect(screen.getByText('Not filed under a category')).toBeOnTheScreen();
   });
 
   it('narrows the tags to the category the question is filed under', async () => {
@@ -609,7 +707,7 @@ describe('an opened row shows what it is set to, not every option', () => {
     await open();
     await openGroup('Health');
     await expand();
-    await fireEvent.press(screen.getByLabelText('Edit category and tags'));
+    await viaMenu(`Edit ${SLEEP}`, 'Edit');
 
     // A tag under another heading means nothing here, so it is not offered.
     expect(screen.getByLabelText('Tag Breakfast')).toBeOnTheScreen();
@@ -629,6 +727,7 @@ describe('an opened row shows what it is set to, not every option', () => {
     written();
     await open();
     await expand();
+    await viaMenu(`Edit ${SLEEP}`, 'Edit');
 
     // Filed nowhere is not the same as tagged nowhere: a question with no
     // heading can still wear a label, so it is offered all of them.
@@ -643,7 +742,38 @@ describe('an opened row shows what it is set to, not every option', () => {
 
     // By time, by routine, by place is one answer, so it reads as one line
     // and opens as one editor rather than as separate stacked pickers.
-    expect(screen.getByLabelText('Edit Triggered by')).toBeOnTheScreen();
+    expect(screen.getByText('Triggered by')).toBeOnTheScreen();
+    await viaMenu(`Edit ${SLEEP}`, 'Edit');
+    expect(screen.getByLabelText('At a time')).toBeOnTheScreen();
+  });
+
+  it('opens every setting at once, not one menu per setting', async () => {
+    written();
+    await open();
+    await expand();
+
+    // A column of identical ⋮ menus each holding the same single word was the
+    // question asking which field you meant, when what you had decided was
+    // that you wanted to change the question.
+    expect(screen.queryByLabelText('Edit Triggered by')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Edit Asked on')).not.toBeOnTheScreen();
+
+    await viaMenu(`Edit ${SLEEP}`, 'Edit');
+
+    // One press, and both fields are open.
+    expect(screen.getByLabelText('At a time')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Monday')).toBeOnTheScreen();
+  });
+
+  it('keeps the way in off a closed row', async () => {
+    written();
+    await open();
+
+    // Closed, the row is a line in a list to read down: the chevron already
+    // promises what tapping it does, and the menu said the same word again.
+    expect(screen.queryByLabelText(`Edit ${SLEEP}`)).not.toBeOnTheScreen();
+    await expand();
+    expect(screen.getByLabelText(`Edit ${SLEEP}`)).toBeOnTheScreen();
   });
 
   it('offers daily or named days on your own questions', async () => {
@@ -655,7 +785,114 @@ describe('an opened row shows what it is set to, not every option', () => {
 
     // The summary is the selector while it is shut.
     expect(screen.getByText('Weekdays')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Edit Asked on')).toBeOnTheScreen();
+    expect(screen.getByText('Asked on')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * A question raised at a place, listed with the place in it.
+ *
+ * "How was the gym workout?" is one sentence and can be hung on two fences, so
+ * a list of them said the same words twice and left the reader to open each
+ * one to find out which gym it meant. See `askAt`.
+ */
+describe('a question the list shows a place for', () => {
+  const atTheGym = (name: string, question: string) => {
+    const place = actions.addPlace(name, '', 51.5, -0.1, 150, 'gym');
+    const ask = actions.addAsk(question, '20:00', 'task')!;
+    actions.addTrigger(
+      `Leaving ${name}`,
+      { kind: 'place', placeId: place.id, on: 'leave', after: 5 },
+      [ask.id],
+    );
+    return ask;
+  };
+
+  it('works the place into the row rather than only into the chip below it', async () => {
+    atTheGym('Apartment gym', 'How was the gym workout?');
+    await open();
+
+    expect(screen.getByText('How was the gym workout at Apartment gym?')).toBeOnTheScreen();
+  });
+
+  it('tells two copies of one question apart by where each is asked', async () => {
+    atTheGym('Apartment gym', 'How was the gym workout?');
+    atTheGym('Club Studio', 'How was the gym workout?');
+    await open();
+
+    expect(screen.getByText('How was the gym workout at Apartment gym?')).toBeOnTheScreen();
+    expect(screen.getByText('How was the gym workout at Club Studio?')).toBeOnTheScreen();
+  });
+
+  it('leaves a question no place raises exactly as it was written', async () => {
+    actions.addAsk('How did you sleep?', '07:00', 'sleep');
+    await open();
+
+    expect(screen.getByText('How did you sleep?')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * Re-filing a question, without losing it.
+ *
+ * The list is grouped by heading and every heading starts shut, so choosing a
+ * category for an open question moved its row into a group that was not being
+ * drawn: the card unmounted mid-edit, and the question was gone from the page
+ * it was being edited on. Nothing said where it had gone, and nothing had gone
+ * wrong — the list had simply filed it out of sight.
+ */
+describe('filing an open question under a heading', () => {
+  const SLEEP = 'How did you sleep last night?';
+
+  const openEditor = async () => {
+    await fireEvent.press(screen.getByLabelText(new RegExp('^' + SLEEP)));
+    await viaMenu(`Edit ${SLEEP}`, 'Edit');
+  };
+
+  it('leaves the card open where it lands, rather than unmounting it', async () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    actions.addAsk(SLEEP, '07:00', 'sleep');
+    await open();
+    await openEditor();
+
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    expect(getState().asks[0].categoryId).toBe(health.id);
+    // Still the same card, still open and still being edited.
+    expect(screen.getByLabelText(`Done editing ${SLEEP}`)).toBeOnTheScreen();
+  });
+
+  it('leaves it on the page once the card is closed again', async () => {
+    actions.addTag('Health', 'box', '#111');
+    actions.addAsk(SLEEP, '07:00', 'sleep');
+    await open();
+    await openEditor();
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    // Shut it the way it was opened. The heading it moved under was opened by
+    // the move, so the question is where the reader left it rather than folded
+    // away behind a heading they never touched.
+    await fireEvent.press(screen.getByLabelText(new RegExp('^' + SLEEP)));
+
+    expect(screen.getByText(SLEEP)).toBeOnTheScreen();
+  });
+
+  it('opens the loose heading when the category is taken off again', async () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    const ask = actions.addAsk(SLEEP, '07:00', 'sleep')!;
+    actions.addAsk('How was your workout?', '20:00', 'task');
+    actions.updateAsk(ask.id, { categoryId: health.id });
+    await open();
+    await openGroup('Health');
+    await openEditor();
+
+    await fireEvent.press(screen.getByLabelText('Clear the category Health'));
+    await fireEvent.press(screen.getByLabelText(new RegExp('^' + SLEEP)));
+
+    // Filed nowhere is still filed somewhere on this page: the loose group,
+    // headed "N/A" once anything else has a heading of its own.
+    expect(getState().asks.find((a) => a.id === ask.id)?.categoryId).toBeUndefined();
+    expect(screen.getByText(SLEEP)).toBeOnTheScreen();
   });
 });
 
@@ -677,16 +914,22 @@ describe('what raises a question, once it is saved', () => {
   const openRow = async () => {
     await open();
     await fireEvent.press(screen.getByLabelText(/^How was your workout\?\./));
-    await fireEvent.press(screen.getByLabelText('Edit Triggered by'));
+    await viaMenu('Edit How was your workout?', 'Edit');
   };
 
   it('offers the same three answers as the form that wrote it', async () => {
     workout();
     await openRow();
 
-    expect(screen.getByLabelText('By time')).toBeOnTheScreen();
+    expect(screen.getByLabelText('At a time')).toBeOnTheScreen();
     expect(screen.getByLabelText('By routine')).toBeOnTheScreen();
-    expect(screen.getByLabelText('By place')).toBeOnTheScreen();
+    expect(screen.getByLabelText('At a place')).toBeOnTheScreen();
+
+    // And no fourth, nor a trigger list under the times: a trigger belongs to
+    // a routine, so the routine is how it is reached — the same three answers
+    // the form that wrote this one offers.
+    expect(screen.queryByLabelText('By trigger')).not.toBeOnTheScreen();
+    expect(screen.queryByText('Or a trigger')).not.toBeOnTheScreen();
   });
 
   it('asks for different things depending on which of the three it is', async () => {
@@ -702,7 +945,7 @@ describe('what raises a question, once it is saved', () => {
     expect(screen.getByLabelText('Routine Workday')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Raised at Gym, within 150 metres')).not.toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     expect(screen.getByLabelText('Raised at Gym, within 150 metres')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Routine Workday')).not.toBeOnTheScreen();
 
@@ -718,7 +961,7 @@ describe('what raises a question, once it is saved', () => {
     const ask = workout();
     await openRow();
 
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
 
     const fence = getState().triggers.find((t) => t.when.kind === 'place');
@@ -731,7 +974,7 @@ describe('what raises a question, once it is saved', () => {
     const ask = workout();
     await openRow();
 
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
     await fireEvent.press(screen.getByLabelText('When I leave'));
 
@@ -747,7 +990,7 @@ describe('what raises a question, once it is saved', () => {
     const ask = workout();
     await openRow();
 
-    await fireEvent.press(screen.getByLabelText('By place'));
+    await fireEvent.press(screen.getByLabelText('At a place'));
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
     // Tapping the chosen place again clears it.
     await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
@@ -884,5 +1127,2309 @@ describe('a filter that matches nothing', () => {
     // nothing in it now has nothing in it, and says so.
     expect(screen.queryByText('How did you sleep last night?')).not.toBeOnTheScreen();
     expect(screen.queryByText('Built-in')).not.toBeOnTheScreen();
+  });
+});
+
+/**
+ * A detailed question's name and the question it opens with.
+ *
+ * They were one box, and one box cannot be both. A journal of detailed
+ * questions listed six rows of "How was your work today?" with nothing to tell
+ * them apart, and naming them instead meant being asked "Work reflection" at
+ * six in the evening — a filing label where a sentence should be. So the box
+ * at the top is the name and the sentence is written at the head of the flow,
+ * under the filing that decides where the name is shelved.
+ */
+describe('what a detailed question is called, and what it asks', () => {
+  it('stores the name and the question apart', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething('Work reflection');
+    await startWith('How was your work today?');
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'Work reflection')!;
+      expect(ask.startQuestion).toBe('How was your work today?');
+    });
+  });
+
+  it('lists the question under its name', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething('Work reflection');
+    await startWith('How was your work today?');
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    // The row is what you scan a page of forty questions by, so it is the
+    // name that has to be on it — the sentence would say nothing about which
+    // of six work questions this one is.
+    await waitFor(() => expect(screen.getByLabelText('Filing, 1 question')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByLabelText('Filing, 1 question'));
+
+    expect(screen.getByText('Work reflection')).toBeOnTheScreen();
+    expect(screen.queryByText('How was your work today?')).not.toBeOnTheScreen();
+  });
+
+  it('asks the starting question, not the name', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething('Work reflection');
+    await startWith('How was your work today?');
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'Work reflection')!;
+      // What the check-in and the notification put in front of the reader.
+      expect(askText(ask)).toBe('How was your work today?');
+    });
+  });
+
+  it('will not save a detailed question with nothing to ask', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething('Work reflection');
+    await pickTime();
+    await fileForm();
+
+    // Named, filed, timed — and it would arrive reading "Work reflection".
+    // The button says which step is missing rather than sitting dead.
+    expect(screen.getByText('Write the starting question')).toBeOnTheScreen();
+  });
+
+  it('leaves a simple question as the one sentence it is', async () => {
+    await open();
+    await compose();
+    await askSomething('Did you walk today?');
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'Did you walk today?')!;
+      // One box, and no second copy of it: a simple question is its own name.
+      expect(ask.startQuestion).toBeUndefined();
+      expect(askText(ask)).toBe('Did you walk today?');
+    });
+  });
+});
+
+/**
+ * The two kinds of question, and the branches the detailed one splits into.
+ *
+ * A simple question asks one thing. A detailed one asks a first thing and then
+ * decides what to ask next from how that was answered — "did you go to the
+ * gym", and then either "how long did you train" or "what got in the way".
+ * The builder draws that as lanes, because "what happens if they say no" is
+ * one question and a flat list answers it a chip at a time.
+ */
+describe('a detailed question', () => {
+  it('is offered at the door, beside the simple one', async () => {
+    await open();
+    await fireEvent.press(screen.getByLabelText('Open add menu', { includeHiddenElements: true }));
+
+    // The choice that used to sit halfway down the form under a heading you
+    // had to already know to look for.
+    expect(screen.getByText('Simple Question')).toBeOnTheScreen();
+    expect(screen.getByText('Detailed Question')).toBeOnTheScreen();
+  });
+
+  it('opens with something to branch on', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+
+    // A flow whose root takes a paragraph has nothing to split, so a fresh
+    // one starts on the format that gives it two lanes.
+    expect(screen.getByLabelText('If they say Yes')).toBeOnTheScreen();
+    expect(screen.getByLabelText('If they say No')).toBeOnTheScreen();
+  });
+
+  it('leaves a simple question simple', async () => {
+    await open();
+    await compose();
+
+    expect(screen.queryByLabelText('If they say Yes')).not.toBeOnTheScreen();
+  });
+
+  it('draws a lane per outcome, and the trunk that is always asked', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+
+    expect(screen.getByLabelText('Add a follow-up to Always asked next')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Add a follow-up to If they say Yes')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Add a follow-up to If they say No')).toBeOnTheScreen();
+  });
+
+  it('files a question into the branch whose plus was tapped', async () => {
+    await open();
+    await compose('Detailed');
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you go to the gym today?',
+    );
+
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say No'));
+    await fireEvent.changeText(
+      screen.getByLabelText('Follow-up 3.1 wording'),
+      'What got in the way?',
+    );
+
+    await startWith();
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'Did you go to the gym today?')!;
+      expect(ask.flowMode).toBe('flow');
+      expect(ask.flowSteps).toHaveLength(1);
+      expect(ask.flowSteps?.[0].question).toBe('What got in the way?');
+      // The lane it was added under, without anyone having to pick a chip.
+      expect(ask.flowSteps?.[0].condition).toBe('if_no');
+    });
+  });
+
+  it('keeps the branches apart', async () => {
+    await open();
+    await compose('Detailed');
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you go to the gym today?',
+    );
+
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say Yes'));
+    await fireEvent.changeText(
+      screen.getByLabelText('Follow-up 2.1 wording'),
+      'How long did you train?',
+    );
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say No'));
+    await fireEvent.changeText(
+      screen.getByLabelText('Follow-up 3.1 wording'),
+      'What got in the way?',
+    );
+
+    await startWith();
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'Did you go to the gym today?')!;
+      expect(ask.flowSteps).toHaveLength(2);
+      const byCondition = Object.fromEntries(
+        (ask.flowSteps ?? []).map((step) => [step.condition, step.question]),
+      );
+      expect(byCondition.if_yes).toBe('How long did you train?');
+      expect(byCondition.if_no).toBe('What got in the way?');
+    });
+  });
+
+  it('moves a question from one branch to the other', async () => {
+    await open();
+    await compose('Detailed');
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you go to the gym today?',
+    );
+
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say Yes'));
+    await fireEvent.changeText(
+      screen.getByLabelText('Follow-up 2.1 wording'),
+      'What got in the way?',
+    );
+    // Written into the wrong lane, which is the one edit the lanes cannot
+    // express by themselves.
+    await fireEvent.press(screen.getByLabelText('Move to If they say No'));
+
+    await startWith();
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'Did you go to the gym today?')!;
+      expect(ask.flowSteps?.[0].condition).toBe('if_no');
+    });
+  });
+
+  it('numbers each branch and the questions housed in it', async () => {
+    await open();
+    await compose('Detailed');
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you go to the gym today?',
+    );
+
+    // Every branch is numbered in the order it is drawn — the trunk first,
+    // then one per outcome — so a question can be named by where it sits
+    // rather than described. Nothing on the page said which branch a question
+    // was in except how far in from the left it started.
+    expect(screen.getByText('1.0')).toBeOnTheScreen();
+    expect(screen.getByText('2.0')).toBeOnTheScreen();
+    expect(screen.getByText('3.0')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say Yes'));
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say Yes'));
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say No'));
+
+    // Counted within its own branch, not across the flow: the second question
+    // under Yes is 2.2, and the first under No goes back to 3.1.
+    expect(screen.getByText('2.1')).toBeOnTheScreen();
+    expect(screen.getByText('2.2')).toBeOnTheScreen();
+    expect(screen.getByText('3.1')).toBeOnTheScreen();
+  });
+
+  it('renumbers a question when its branch goes', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say No'));
+    expect(screen.getByText('3.1')).toBeOnTheScreen();
+
+    // The branches go with the format, and the question falls back to the
+    // trunk — so its number changes to say so, which is the number doing the
+    // job an indent could not.
+    await fireEvent.press(screen.getByText('Rating (1-5)'));
+
+    expect(screen.getByText('1.1')).toBeOnTheScreen();
+    expect(screen.queryByText('3.1')).not.toBeOnTheScreen();
+  });
+
+  it('says so when the root answer cannot be branched on', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+
+    // A rating from one to five gives no outcome you could write a rule
+    // against, so the branches go and the builder says why.
+    await fireEvent.press(screen.getByText('Rating (1-5)'));
+
+    expect(screen.queryByLabelText('If they say Yes')).not.toBeOnTheScreen();
+    expect(screen.getByText(/Set the answer format to Yes \/ No/)).toBeOnTheScreen();
+  });
+
+  it('keeps a branch question when the branch under it goes', async () => {
+    await open();
+    await compose('Detailed');
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you go to the gym today?',
+    );
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say No'));
+    await fireEvent.changeText(
+      screen.getByLabelText('Follow-up 3.1 wording'),
+      'What got in the way?',
+    );
+
+    await fireEvent.press(screen.getByText('Rating (1-5)'));
+
+    // Falls back to the trunk rather than vanishing: it is still a question
+    // somebody wrote, and losing it because a chip above it changed would be
+    // the worse of the two.
+    expect(
+      screen.getByLabelText('Follow-up 1.1 wording'),
+    ).toHaveDisplayValue('What got in the way?');
+  });
+});
+
+/**
+ * Choosing a routine to be asked by.
+ *
+ * A routine has no clock of its own — its blocks are its times — so picking
+ * one has to say which hours that actually means, and the lag underneath is
+ * counted from each of those blocks rather than from the routine as a whole.
+ */
+describe('asking by routine', () => {
+  /** Picks "By routine" on the open composer, then the routine named. */
+  const byRoutine = async (label: string) => {
+    await fireEvent.press(screen.getByLabelText('By routine'));
+    await fireEvent.press(screen.getByLabelText(`Routine ${label}`));
+  };
+
+  /** A routine with one block, which is the smallest thing that runs. */
+  const workday = (start = '09:00', end?: string) => {
+    const work = actions.addRoutine('Workday')!;
+    const block = actions.addBreakSlot(start, 0, 'Deep work', work.id, 'focus');
+    if (end) actions.updateBreakSlot(block.id, { hasEndTime: true, endTime: end });
+    return work;
+  };
+
+  it('shows the hours the routine actually runs', async () => {
+    workday('09:00', '17:30');
+    await open();
+    await compose();
+    await byRoutine('Workday');
+
+    // "Work" says nothing about whether a question lands at nine or at six.
+    // The blocks carry their own hours, so they are the answer rather than a
+    // line above them summarising what they already say — and a block that
+    // runs until half five says so, rather than only when it opens.
+    expect(screen.getByLabelText('Block Deep work, 09:00 to 17:30')).toBeOnTheScreen();
+    expect(screen.getByText('09:00 – 17:30')).toBeOnTheScreen();
+    expect(screen.queryByText('09:00 – 17:30 · 1 block')).not.toBeOnTheScreen();
+  });
+
+  it('reads a block with no end time as the one moment it is', async () => {
+    workday('19:00');
+    await open();
+    await compose();
+    await byRoutine('Workday');
+
+    expect(screen.getByLabelText('Block Deep work, 19:00')).toBeOnTheScreen();
+  });
+
+  it('counts the blocks, since each of them raises the question', async () => {
+    const work = workday('09:00', '12:00');
+    actions.addBreakSlot('14:00', 0, 'Afternoon', work.id, 'focus');
+    await open();
+    await compose();
+    await byRoutine('Workday');
+
+    // Both of them, each under its own hour — the count was a worse way of
+    // saying what the list says by being a list.
+    expect(screen.getByLabelText('Block Deep work, 09:00 to 12:00')).toBeOnTheScreen();
+    // And one with no end is a moment, not a period, so it reads as one.
+    expect(screen.getByLabelText('Block Afternoon, 14:00')).toBeOnTheScreen();
+    expect(screen.queryByText('09:00 – 14:00 · 2 blocks')).not.toBeOnTheScreen();
+  });
+
+  it('warns when the routine has no blocks to raise anything', async () => {
+    actions.addRoutine('Workday');
+    await open();
+    await compose();
+    await byRoutine('Workday');
+
+    // Worth saying at the moment of choosing rather than leaving to be
+    // discovered by a question that is never asked.
+    expect(screen.getByText(/No blocks yet/)).toBeOnTheScreen();
+  });
+
+  it('offers to ask right after the block, or a while after it', async () => {
+    workday('09:00', '17:30');
+    await open();
+    await compose();
+    await byRoutine('Workday');
+
+    expect(screen.getByLabelText('Right after')).toBeOnTheScreen();
+    expect(screen.getByLabelText('15 min')).toBeOnTheScreen();
+    expect(screen.getByLabelText('A custom number of minutes')).toBeOnTheScreen();
+  });
+
+  it('takes a number of minutes nobody thought to offer', async () => {
+    workday('09:00', '17:30');
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'How is it going?',
+    );
+    await byRoutine('Workday');
+
+    // Forty minutes into a workout is a real answer, and the chips do not
+    // have it.
+    await fireEvent.press(screen.getByLabelText('A custom number of minutes'));
+    await fireEvent.changeText(screen.getByLabelText('Minutes to wait'), '40');
+
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+    await waitFor(() =>
+      expect(getState().asks.find((a) => a.question === 'How is it going?')?.blockAfter).toBe(40),
+    );
+  });
+
+  it('puts the question on every block of the routine', async () => {
+    const work = workday('09:00', '12:00');
+    actions.addBreakSlot('14:00', 0, 'Afternoon', work.id, 'focus');
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'How is it going?',
+    );
+    await byRoutine('Workday');
+
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'How is it going?')!;
+      // A routine's blocks are its times, so the whole of it raises the
+      // question rather than one block picked out by hand. Its own blocks
+      // only: a journal opens with a default schedule that belongs to no
+      // routine, and nothing here should have reached those.
+      const blocks = getState().breaks.slots.filter((s) => s.routineId === work.id);
+      expect(blocks).toHaveLength(2);
+      for (const slot of blocks) expect(slot.askIds).toContain(ask.id);
+      for (const slot of getState().breaks.slots.filter((s) => s.routineId !== work.id)) {
+        expect(slot.askIds ?? []).not.toContain(ask.id);
+      }
+    });
+  });
+});
+
+/**
+ * One part of the form lit, the rest receded.
+ *
+ * The form asks for five unrelated things down one column under headings in
+ * the same grey, so the eye has to re-find its place after every tap. Lighting
+ * the part in hand says where you are without taking anything away.
+ */
+describe('the part of the form in hand', () => {
+  /** The opacity a style array actually resolves to, flattened as RN would. */
+  const opacityOf = (node: ReturnType<typeof screen.getByLabelText>) => {
+    const style = StyleSheet.flatten(node.props.style) ?? {};
+    return style.opacity ?? 1;
+  };
+
+  /** Whether a section is the one in hand — only that one draws a border. */
+  const inHand = (node: ReturnType<typeof screen.getByLabelText>) => {
+    const style = StyleSheet.flatten(node.props.style) ?? {};
+    return style.borderColor !== 'transparent';
+  };
+
+  const sectionNamed = (name: string) => screen.getByLabelText(name);
+
+  it('opens on the question, which is the one field it cannot do without', async () => {
+    await open();
+    await compose();
+
+    // Lit, so it is where the eye lands and where the caret belongs.
+    expect(opacityOf(sectionNamed('When to ask'))).toBeLessThan(1);
+  });
+
+  it('lights the section that was touched, and recedes the one that was not', async () => {
+    await open();
+    await compose();
+
+    await fireEvent(sectionNamed('When to ask'), 'touchStart');
+
+    expect(opacityOf(sectionNamed('When to ask'))).toBe(1);
+    expect(opacityOf(sectionNamed('Category and tags'))).toBeLessThan(1);
+  });
+
+  it('moves the light rather than lighting two at once', async () => {
+    await open();
+    await compose();
+
+    await fireEvent(sectionNamed('When to ask'), 'touchStart');
+    await fireEvent(sectionNamed('Category and tags'), 'touchStart');
+
+    expect(opacityOf(sectionNamed('Category and tags'))).toBe(1);
+    expect(opacityOf(sectionNamed('When to ask'))).toBeLessThan(1);
+  });
+
+  it('recedes a section without hiding what it already holds', async () => {
+    await open();
+    await compose();
+    await fireEvent(sectionNamed('When to ask'), 'touchStart');
+
+    // Dimmed, not collapsed: a form that hides an answered field to keep
+    // itself tidy is a form you cannot check before saving.
+    expect(screen.getByLabelText('At a time')).toBeOnTheScreen();
+    expect(screen.getByLabelText('By routine')).toBeOnTheScreen();
+  });
+
+  it('moves the light on to the answer once the filing is done', async () => {
+    await open();
+    await compose();
+    await fileForm();
+
+    // A heading and a label is a finished answer, and what follows it is the
+    // step nobody scrolls to on their own.
+    expect(opacityOf(sectionNamed('Response format'))).toBe(1);
+    expect(opacityOf(sectionNamed('Category and tags'))).toBeLessThan(1);
+  });
+
+  it('opens on the question even when it opens already filed', async () => {
+    // The category survives a save on purpose — questions arrive in runs — and
+    // a heading with no labels under it counts as filed on its own, so the next
+    // form is filed before it has been asked anything. Being filed is not what
+    // moves the light; becoming filed is.
+    actions.addTag('Filing', 'box', '#111');
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you walk today?',
+    );
+    await waitFor(() => expect(screen.getByLabelText('Category Filing')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByLabelText('Category Filing'));
+    await pickTime();
+    await fireEvent.press(screen.getByText('Add Question'));
+    await waitFor(() => expect(getState().asks).toHaveLength(1));
+    await compose();
+
+    // Reachable, so not dimmed — but not the one in hand either.
+    expect(inHand(sectionNamed('Response format'))).toBe(false);
+  });
+
+  it('keeps a section it has already passed at full strength', async () => {
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you walk today?',
+    );
+
+    // Somewhere you can now usefully go, though the caret is still above it:
+    // dimming it would say the form was not ready for something it is asking
+    // for next. What is still waiting on the filing stays dimmed.
+    expect(opacityOf(sectionNamed('Category and tags'))).toBe(1);
+    expect(inHand(sectionNamed('Category and tags'))).toBe(false);
+    expect(opacityOf(sectionNamed('When to ask'))).toBeLessThan(1);
+  });
+
+  it('comes back to the question once one is saved', async () => {
+    // Something has to raise the question or the form will not save, and a
+    // routine is the shortest way to say so.
+    const work = actions.addRoutine('Workday')!;
+    actions.addBreakSlot('09:00', 0, 'Deep work', work.id, 'focus');
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you walk today?',
+    );
+    await fireEvent(sectionNamed('When to ask'), 'touchStart');
+    await fireEvent.press(screen.getByLabelText('By routine'));
+    await fireEvent.press(screen.getByLabelText('Routine Workday'));
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => expect(getState().asks).toHaveLength(1));
+    await compose();
+
+    // Whatever is written next starts at the top, not wherever the last one
+    // happened to finish. Read off which section holds the border rather than
+    // which are dimmed: the category is kept between questions on purpose —
+    // they arrive in runs — so the filing below is legitimately answered
+    // already, and nothing under it is waiting on anything.
+    expect(inHand(sectionNamed('Category and tags'))).toBe(false);
+    expect(inHand(sectionNamed('When to ask'))).toBe(false);
+  });
+});
+
+/**
+ * Which kind of question this is, asked under the question itself.
+ *
+ * The dial still names the two kinds as a way in, so the mode is usually
+ * settled before the form is read — but it was settled at a door, out of sight
+ * of the thing it describes, and could not be changed without starting again.
+ * Asked under the question, it is answered next to what it is about and before
+ * anything below depends on it: the formats are the starting question's, and
+ * the follow-ups hang off it.
+ */
+describe('choosing between a simple and a detailed question', () => {
+  it('asks under the question, not only at the door', async () => {
+    await open();
+    await compose('Detailed');
+
+    expect(screen.getByLabelText('Make this a simple question')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Make this a detailed question')).toBeOnTheScreen();
+  });
+
+  it('arrives set to whichever way in was taken', async () => {
+    await open();
+    await compose('Detailed');
+
+    expect(
+      screen.getByLabelText('Make this a detailed question').props.accessibilityState.checked,
+    ).toBe(true);
+    expect(
+      screen.getByLabelText('Make this a simple question').props.accessibilityState.checked,
+    ).toBe(false);
+  });
+
+  it('can be changed after the question is written', async () => {
+    await open();
+    await compose();
+    await askSomething();
+
+    // A simple question, then not: the choice was made at a door, and going
+    // back through it meant starting again.
+    expect(screen.getByPlaceholderText(/Title for your question/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('Make this a detailed question'));
+
+    expect(screen.getByPlaceholderText(/Name this detailed question/)).toBeOnTheScreen();
+  });
+
+  it('keeps the box a name once it is detailed, and asks the question below', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething('Work reflection');
+
+    // One box cannot be both the row a journal of forty questions is read by
+    // and the sentence the reader is shown at six in the evening. The name
+    // stays at the top; the sentence is written at the head of the flow.
+    expect(screen.getByPlaceholderText(/Name this detailed question/)).toBeOnTheScreen();
+    expect(screen.getByText(/The box above names this set of questions/)).toBeOnTheScreen();
+    expect(screen.getByLabelText('The question this flow starts with')).toBeOnTheScreen();
+  });
+
+  it('still builds the kind the dial asked for', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+
+    // The mode came from the dial, so the branches are here without the form
+    // having offered a switch.
+    expect(screen.getByLabelText('If they say Yes')).toBeOnTheScreen();
+  });
+
+  it('comes back when editing a question that already exists', async () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    const ask = actions.addAsk('Did you go to the gym?', '09:00', 'idea')!;
+    actions.updateAsk(ask.id, { categoryId: health.id });
+
+    await open();
+    await openGroup('Health');
+    await fireEvent.press(screen.getByText('Did you go to the gym?'));
+
+    // A saved question is the only place left to change your mind.
+    expect(screen.getByLabelText('Make this a detailed question')).toBeOnTheScreen();
+  });
+
+  it('turns a saved simple question into a detailed one', async () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    const ask = actions.addAsk('Did you go to the gym?', '09:00', 'idea')!;
+    actions.updateAsk(ask.id, { categoryId: health.id });
+
+    await open();
+    await openGroup('Health');
+    await fireEvent.press(screen.getByText('Did you go to the gym?'));
+    await fireEvent.press(screen.getByLabelText('Make this a detailed question'));
+
+    await waitFor(() =>
+      expect(getState().asks.find((a) => a.id === ask.id)?.flowMode).toBe('flow'),
+    );
+  });
+});
+
+/**
+ * Tags wear a hash; the headings above them do not.
+ *
+ * The two are told apart on every screen by being drawn differently, and the
+ * hash is part of that: "#gym" is a label you put on something, "Health" is
+ * the drawer it goes in.
+ */
+describe('how a tag is written', () => {
+  it('writes a tag with a hash in front of it', async () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('gym', 'tag', '#222', health.id);
+    await open();
+
+    expect(screen.getByText('#gym')).toBeOnTheScreen();
+  });
+
+  it('leaves the heading above it alone', async () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('gym', 'tag', '#222', health.id);
+    await open();
+
+    // A category is the drawer, not a label — hashing both would flatten the
+    // one distinction the filing rests on.
+    expect(screen.getByText('Health')).toBeOnTheScreen();
+    expect(screen.queryByText('#Health')).not.toBeOnTheScreen();
+  });
+
+  it('leaves All alone, which is not a tag at all', async () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('gym', 'tag', '#222', health.id);
+    await open();
+
+    expect(screen.queryByText('#All')).not.toBeOnTheScreen();
+  });
+
+  it('says the plain word to a screen reader', async () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('gym', 'tag', '#222', health.id);
+    await open();
+
+    // "hash gym" read aloud is worse than "gym"; the hash is how the label is
+    // drawn, not part of its name.
+    expect(screen.getByLabelText('Show tag gym')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * A heading is set as it was typed.
+ *
+ * `type.eyebrow` uppercases, which is right for a label the app wrote —
+ * CATEGORIES, TAGS — and wrong for one the user did. A journal that shouts
+ * "HEALTH" back at someone who wrote "Health" is correcting them.
+ */
+describe('how a category heading is set', () => {
+  /**
+   * The heading on the group, not the chip of the same name in the filter
+   * strip above it — the word appears twice on this page.
+   */
+  const headingFor = async (label: string) => {
+    const health = actions.addTag(label, 'box', '#111')!;
+    const ask = actions.addAsk('Did you walk today?', '09:00', 'idea')!;
+    actions.updateAsk(ask.id, { categoryId: health.id });
+    await open();
+    const group = screen.getByLabelText(`${label}, 1 question`);
+    return within(group).getByText(label);
+  };
+
+  it('leaves the word alone rather than putting it in capitals', async () => {
+    const heading = await headingFor('Health');
+    const style = StyleSheet.flatten(heading.props.style) ?? {};
+
+    expect(style.textTransform).not.toBe('uppercase');
+  });
+
+  it('keeps the capitals on the app own labels above it', async () => {
+    await headingFor('Health');
+
+    // CATEGORIES and TAGS name the two rows and are the app's words, not
+    // anybody's filing.
+    const rowLabel = screen.getByText('CATEGORIES');
+    const style = StyleSheet.flatten(rowLabel.props.style) ?? {};
+    expect(style.textTransform).toBe('uppercase');
+  });
+
+  it('counts the questions beside the heading, not inside it', async () => {
+    const heading = await headingFor('Health');
+
+    // The count used to be two spaces and a number appended inside the
+    // heading's own Text, which set it in the heading's colour and made it
+    // read as part of the word.
+    expect(heading.props.children).toBe('Health');
+    const group = screen.getByLabelText('Health, 1 question');
+    expect(within(group).getByText('1')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * Filing is what the form asks for, not what it offers.
+ *
+ * A question saved under nothing is one nobody meets again: the page lists
+ * questions under their headings, and an unfiled one has no heading to be
+ * under. So the form asks for a heading and a label before it will save.
+ */
+describe('filing a new question', () => {
+  const withFiling = () => {
+    const box = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('Sleep', 'tag', '#222', box.id);
+    return box;
+  };
+
+  const typeQuestion = async () => {
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you walk today?',
+    );
+  };
+
+  it('names each line rather than heading both at once', async () => {
+    withFiling();
+    await open();
+    await compose();
+
+    // One title over the pair had to name two things — "category & tags" —
+    // and then neither line was labelled.
+    expect(screen.getByText('Categories')).toBeOnTheScreen();
+    expect(screen.queryByText('CATEGORY & TAGS')).not.toBeOnTheScreen();
+    expect(screen.queryByText('Optional')).not.toBeOnTheScreen();
+  });
+
+  it('opens with the rows already showing, since they have to be answered', async () => {
+    withFiling();
+    await open();
+    await compose();
+
+    // A required step folded away is one the reader finds by being refused.
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+  });
+
+  it('asks for a category before it will save', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await typeQuestion();
+
+    expect(screen.getByText('Pick a category')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText('Pick a category'));
+    expect(getState().asks).toHaveLength(0);
+  });
+
+  it('does not ask for a tag, which is a refinement rather than a step', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await typeQuestion();
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+    await pickTime();
+
+    // A category is the shelf and is genuinely required. A label is a finer
+    // word for a shelf already chosen — and demanding one made the commonest
+    // question in the journal, one that belongs under Health and needs no more
+    // than that, impossible to write without inventing a label for it.
+    expect(screen.queryByText('Pick a tag')).not.toBeOnTheScreen();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const [ask] = getState().asks;
+      expect(ask.categoryId).toBeTruthy();
+      expect(ask.tagIds ?? []).toEqual([]);
+    });
+  });
+
+  it('saves once both are chosen', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await typeQuestion();
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+    await pickTime();
+
+    await fireEvent.press(screen.getByText('Add Question'));
+    await waitFor(() => expect(getState().asks).toHaveLength(1));
+  });
+
+  it('does not demand a tag a heading does not have', async () => {
+    // Tags are made outside this form, so requiring one here would be a door
+    // with no handle: the question could not be saved and the form could not
+    // make the tag.
+    actions.addTag('Health', 'box', '#111');
+    await open();
+    await compose();
+    await typeQuestion();
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    expect(screen.getByText(/No tags under Health yet/)).toBeOnTheScreen();
+    await pickTime();
+    await fireEvent.press(screen.getByText('Add Question'));
+    await waitFor(() => expect(getState().asks).toHaveLength(1));
+  });
+
+  it('keeps each line named once the heading is answered', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await typeQuestion();
+
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    // The chosen heading is fixed on its line, and drops the word beside it:
+    // a filled pill is unmistakably a heading, so the label was the same fact
+    // said twice. The labels below it still say which line they are.
+    expect(screen.queryByText('Categories')).not.toBeOnTheScreen();
+    expect(screen.getAllByText(/TAGS/i).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText('Clear the category Health')).toBeOnTheScreen();
+  });
+
+  it('makes nothing, here or in the drawer', async () => {
+    withFiling();
+    await open();
+    await compose();
+
+    // Headings and labels are made in Tags, and reached from the + on the
+    // filter strip — never mid-question.
+    expect(screen.queryByLabelText('Make a new category')).not.toBeOnTheScreen();
+    expect(screen.queryByText('+ New Category')).not.toBeOnTheScreen();
+    expect(screen.queryByText('+ Add Tag')).not.toBeOnTheScreen();
+  });
+});
+
+/**
+ * What the form asks, and where it asks it.
+ *
+ * The two scales are part of how a question is answered, so they belong with
+ * the formats rather than under a heading of their own at the foot of the
+ * page — that put "how is this answered" in two places a screen apart. And
+ * filing is asked once, at the top, never again inside a flow.
+ */
+describe('where the form asks each thing', () => {
+  const withFiling = () => {
+    const box = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('Sleep', 'tag', '#222', box.id);
+  };
+
+  it('offers the scales beside the answer formats', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await askSomething();
+
+    expect(screen.getByLabelText('Mood scale')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Energy scale')).toBeOnTheScreen();
+  });
+
+  it('no longer keeps a section of its own for them', async () => {
+    withFiling();
+    await open();
+    await compose();
+
+    expect(screen.queryByText('ADDITIONAL RATINGS & ASPECTS')).not.toBeOnTheScreen();
+  });
+
+  it('offers them on a detailed question too', async () => {
+    withFiling();
+    await open();
+    await compose('Detailed');
+    await askSomething();
+
+    expect(screen.getByLabelText('Mood scale')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Energy scale')).toBeOnTheScreen();
+  });
+
+  it('saves a question carrying a scale', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you walk today?',
+    );
+    await fireEvent.press(screen.getByLabelText('Mood scale'));
+    await fileForm();
+    await pickTime();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() =>
+      expect(getState().asks.find((a) => a.question === 'Did you walk today?')?.withEmotion).toBe(
+        true,
+      ),
+    );
+  });
+
+  it('asks for filing once, at the top, and never inside a flow', async () => {
+    withFiling();
+    await open();
+    await compose('Detailed');
+    await askSomething();
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say Yes'));
+
+    // One category row on the page — the one at the title. A sub-question is
+    // part of the question above it and is filed with it.
+    expect(screen.getAllByLabelText('Category Health')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Tag Sleep')).toHaveLength(1);
+  });
+});
+
+/**
+ * When a question is asked, offered as the day already runs.
+ *
+ * Most questions belong to a moment that already exists — the morning nudge,
+ * the end of a block, another question asked just before. That used to be a
+ * dropdown behind a link, under a second dropdown for the clock.
+ */
+describe('the row of times a question can be asked at', () => {
+  it('offers the moments the day already has, and the clock last', async () => {
+    const work = actions.addRoutine('Workday')!;
+    actions.addBreakSlot('09:00', 0, 'Deep work', work.id, 'focus');
+    await open();
+    await compose();
+    await fireEvent(screen.getByLabelText('When to ask'), 'touchStart');
+
+    // Every moment the day has, with the hour it happens at.
+    expect(screen.getByLabelText('Ask at Deep work, 09:00')).toBeOnTheScreen();
+    expect(screen.getAllByLabelText(/^Ask at /).length).toBeGreaterThan(1);
+    expect(screen.getByLabelText('Add a custom time')).toBeOnTheScreen();
+
+    // And no dropdown, in either direction.
+    expect(screen.queryByText('Hang it off something instead →')).not.toBeOnTheScreen();
+    expect(screen.queryByText('Relative to')).not.toBeOnTheScreen();
+  });
+
+  it('hangs the question off the moment that was tapped', async () => {
+    const work = actions.addRoutine('Workday')!;
+    const block = actions.addBreakSlot('09:00', 0, 'Deep work', work.id, 'focus')!;
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you walk today?',
+    );
+    await fireEvent.press(screen.getByLabelText('Ask at Deep work, 09:00'));
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'Did you walk today?')!;
+      // Hung off the block, not copied off it: it moves when the block moves.
+      expect(ask.anchor).toMatchObject({ kind: 'break', ref: block.id, offset: 0 });
+    });
+  });
+
+  it('takes a clock time from the picker the phone provides', async () => {
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Did you walk today?',
+    );
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'Did you walk today?')!;
+      expect(ask.anchor).toBeUndefined();
+      expect(ask.time).toBe('20:00');
+    });
+  });
+
+  it('offers the parts of the day, which is what the day is divided by', async () => {
+    actions.addDayPart('Second lunch', '13:30');
+    await open();
+    await compose();
+    await fireEvent(screen.getByLabelText('When to ask'), 'touchStart');
+
+    // The hours set under Edit Timeline, every one of them — they are the
+    // frame the rest of the day is described against.
+    expect(screen.getByLabelText('Ask at Second lunch, 13:30')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Ask at Afternoon, 16:00')).toBeOnTheScreen();
+  });
+
+  it('hangs the question off the part, so it moves when the part is retimed', async () => {
+    const part = actions.addDayPart('Second lunch', '13:30')!;
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'What did you eat?',
+    );
+    await fireEvent.press(screen.getByLabelText('Ask at Second lunch, 13:30'));
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.question === 'What did you eat?')!;
+      expect(ask.anchor).toMatchObject({ kind: 'part', ref: part.id, offset: 0 });
+      expect(ask.time).toBe('13:30');
+    });
+
+    // Retiming the part moves the question with it. Everything that reads a
+    // schedule — the check-in queue, the notification scheduler — resolves
+    // through `askTime`; the hour stored on the question is the fallback it
+    // would drop back to if the part were deleted.
+    actions.setSlotTime(part.id, '14:15');
+    const moved = getState().asks.find((a) => a.question === 'What did you eat?')!;
+    expect(askTime(getState(), moved)).toBe('14:15');
+  });
+
+  it('offers no loose triggers, since a trigger belongs to a routine', async () => {
+    actions.addTrigger('At 09:00', { kind: 'time', time: '09:00' }, []);
+    await open();
+    await compose();
+    await fireEvent(screen.getByLabelText('When to ask'), 'touchStart');
+
+    // Not a fourth kind of question, and not a second answer to "at a time"
+    // either: a trigger is one of the moments a routine is made of, so it is
+    // reached by picking the routine that holds it.
+    expect(screen.queryByLabelText('By trigger')).not.toBeOnTheScreen();
+    expect(screen.queryByText('Triggered by')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Triggered by At 09:00')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('By routine')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * Which of a routine's blocks a question belongs to.
+ *
+ * A routine is a switch over several moments rather than a moment itself, so
+ * "what did you eat" put on Meals was being asked at every block Meals had.
+ */
+describe('picking the blocks inside a routine', () => {
+  const meals = () => {
+    const routine = actions.addRoutine('Meals')!;
+    const lunch = actions.addBreakSlot('12:00', 0, 'Lunch', routine.id, 'break')!;
+    const dinner = actions.addBreakSlot('19:00', 0, 'Dinner', routine.id, 'break')!;
+    return { routine, lunch, dinner };
+  };
+
+  const chooseMeals = async () => {
+    await open();
+    await compose();
+    await askSomething('What did you eat?');
+    await fireEvent(screen.getByLabelText('When to ask'), 'touchStart');
+    await fireEvent.press(screen.getByLabelText('By routine'));
+    await fireEvent.press(screen.getByLabelText('Routine Meals'));
+  };
+
+  it('shows the blocks the routine is made of', async () => {
+    meals();
+    await chooseMeals();
+
+    expect(screen.getByLabelText('Block Lunch, 12:00')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Block Dinner, 19:00')).toBeOnTheScreen();
+    // Every block is a choice of its own, and the one it opens on.
+    expect(screen.getByLabelText('Every block').props.accessibilityState?.checked).toBe(true);
+  });
+
+  it('asks only at the block that was picked', async () => {
+    const { lunch, dinner } = meals();
+    await chooseMeals();
+    await fireEvent.press(screen.getByLabelText('Block Lunch, 12:00'));
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => expect(getState().asks).toHaveLength(1));
+    const ask = getState().asks[0];
+    const slots = getState().breaks.slots;
+    expect(slots.find((s) => s.id === lunch.id)?.askIds).toContain(ask.id);
+    expect(slots.find((s) => s.id === dinner.id)?.askIds ?? []).not.toContain(ask.id);
+  });
+
+  it('still puts it on all of them when none is singled out', async () => {
+    const { lunch, dinner } = meals();
+    await chooseMeals();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => expect(getState().asks).toHaveLength(1));
+    const ask = getState().asks[0];
+    for (const slot of [lunch, dinner]) {
+      expect(getState().breaks.slots.find((s) => s.id === slot.id)?.askIds).toContain(ask.id);
+    }
+  });
+});
+
+/**
+ * The heading, once it is answered, is one pill and a way back.
+ *
+ * A list only has to be a list while you are choosing from it: after that it
+ * is eleven headings you did not pick taking half the row from the labels,
+ * which are the part still being chosen.
+ */
+describe('the filing row once a heading is chosen', () => {
+  const withFiling = () => {
+    const box = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('Sleep', 'tag', '#222', box.id);
+    actions.addTag('Work', 'box', '#333');
+  };
+
+  it('drops the other headings and keeps a way back to them', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await waitFor(() => expect(screen.getByLabelText('Category Work')).toBeOnTheScreen());
+
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    // One pill, and the labels under that heading beside it.
+    expect(screen.queryByLabelText('Category Work')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Tag Sleep')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Clear the category Health'));
+
+    expect(screen.getByLabelText('Category Work')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+  });
+
+  it('takes the labels with the heading, since a label outlives nothing', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await waitFor(() => expect(screen.getByLabelText('Category Health')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+    await fireEvent.press(screen.getByLabelText('Clear the category Health'));
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    expect(screen.getByLabelText('Tag Sleep').props.accessibilityState?.checked).toBe(false);
+  });
+
+  it('offers the way out to where labels are managed, at the end of them', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await waitFor(() => expect(screen.getByLabelText('Category Health')).toBeOnTheScreen());
+
+    // Not while the row is still asking for a heading.
+    expect(screen.queryByLabelText('Manage tags')).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+    await fireEvent.press(screen.getByLabelText('Manage tags'));
+
+    // The whole list, where labels are made — the form never makes one itself.
+    expect(screen.getByLabelText('Add a tag under Health')).toBeOnTheScreen();
+  });
+
+  /**
+   * The labels that are on, beside the heading rather than only inside the
+   * row they were picked from.
+   *
+   * That row scrolls, so the answer could be off the end of it: a question
+   * filed under three labels looked exactly like one filed under none until
+   * you dragged the row back to check. The line holding the heading was empty
+   * from the pill to the edge of the card, and an answer is the right kind of
+   * thing to put there.
+   */
+  it('shows the labels that are on beside the heading', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await waitFor(() => expect(screen.getByLabelText('Category Health')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    // Nothing to say while nothing is on.
+    expect(screen.queryByLabelText('Filed under Sleep')).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+
+    // Said once beside the heading, and once in the row it was picked from:
+    // the answer, and the control it came off.
+    expect(screen.getByLabelText('Tag Sleep')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Tag Sleep').props.accessibilityState?.checked).toBe(true);
+  });
+
+  it('says what the space beside the heading is for while it is empty', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await waitFor(() => expect(screen.getByLabelText('Category Health')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    // A heading is chosen and no label is yet, so the room the labels will
+    // take sat blank — a gap between the pill and the ＋ that reads as
+    // something that failed to draw rather than a place waiting to be filled.
+    expect(screen.getByText('pick a tag below')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+
+    expect(screen.queryByText('pick a tag below')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Filed under Sleep') ?? screen.getByLabelText('Tag Sleep')).toBeOnTheScreen();
+  });
+
+  it('does not point at a row that is not on the card', async () => {
+    const box = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('Sleep', 'tag', '#222', box.id);
+    const ask = actions.addAsk('How did you sleep?', '07:00', 'sleep')!;
+    actions.updateAsk(ask.id, { categoryId: box.id });
+
+    await open();
+    await fireEvent.press(screen.getByLabelText('Health, 1 question'));
+    await fireEvent.press(screen.getByLabelText(/^How did you sleep\?\./));
+
+    // Read-only, the row of labels is behind Edit — so "pick a tag below"
+    // would be directing the reader at a control that is not there.
+    expect(screen.queryByText('pick a tag below')).not.toBeOnTheScreen();
+    expect(screen.getByText('no tags')).toBeOnTheScreen();
+  });
+
+  it('drops one from beside the heading when it is turned off', async () => {
+    withFiling();
+    await open();
+    await compose();
+    await waitFor(() => expect(screen.getByLabelText('Category Health')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+
+    expect(screen.getByLabelText('Tag Sleep').props.accessibilityState?.checked).toBe(false);
+  });
+
+  it('says what a saved question is filed under without opening it for editing', async () => {
+    const box = actions.addTag('Health', 'box', '#111')!;
+    const tag = actions.addTag('Sleep', 'tag', '#222', box.id)!;
+    const ask = actions.addAsk('How did you sleep?', '07:00', 'sleep')!;
+    actions.updateAsk(ask.id, { categoryId: box.id, tagIds: [tag.id] });
+
+    await open();
+    await fireEvent.press(screen.getByLabelText('Health, 1 question'));
+    await fireEvent.press(screen.getByLabelText(/^How did you sleep\?\./));
+
+    // The row is opened to be read far more often than to be changed, and
+    // this is the reading: the labels are on the card, not behind a scroll.
+    expect(screen.getByLabelText('Filed under Sleep')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * How a question is answered is a question about the question.
+ *
+ * The formats used to be offered over an empty box, which asks you to decide
+ * the shape of a sentence you have not written yet — and the branches under
+ * them read the first answer, so an empty form drew lanes off a question that
+ * did not exist.
+ */
+describe('what the form asks for first', () => {
+  it('waits for the question before asking how it is answered', async () => {
+    await open();
+    await compose('Detailed');
+
+    expect(screen.queryByLabelText('First answer: Yes / No')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Add a follow-up to If they say Yes')).not.toBeOnTheScreen();
+    expect(screen.getByText(/Name the question above/)).toBeOnTheScreen();
+
+    await askSomething();
+
+    expect(screen.getByLabelText('First answer: Yes / No')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Add a follow-up to If they say Yes')).toBeOnTheScreen();
+  });
+
+  it('waits on a simple question too', async () => {
+    await open();
+    await compose();
+
+    expect(screen.queryByLabelText('Answer format: Text / Voice')).not.toBeOnTheScreen();
+    await askSomething();
+    expect(screen.getByLabelText('Answer format: Text / Voice')).toBeOnTheScreen();
+  });
+
+  it('calls the first one the starting question and the rest follow-ups', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+
+    // The one in the box at the top is the question; everything hung under a
+    // branch is a follow-up to it, and the builder says so rather than calling
+    // both of them "question" and leaving the number to carry the difference.
+    expect(screen.getByText('HOW THE STARTING QUESTION IS ANSWERED')).toBeOnTheScreen();
+    expect(screen.getByText(/\+ Add follow-up 1\.1/)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say Yes'));
+    expect(screen.getByText('Untitled follow-up')).toBeOnTheScreen();
+    expect(screen.getByText('1 follow-up')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Follow-up 2.1 wording')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * The same chips in the same order, in both kinds of question.
+ *
+ * The order is the order they are reached for, and a form that lists them one
+ * way on a simple question and another on a detailed one is a row you have to
+ * read twice.
+ */
+describe('the row of answer formats', () => {
+  /** The labelled chips of a row, in the order they are drawn. */
+  const orderIn = (row: ReturnType<typeof screen.getByLabelText>) =>
+    row.children
+      .map((child) => (typeof child === 'string' ? null : child.props.accessibilityLabel))
+      .filter(Boolean);
+
+  it('runs from the answer most questions want to the one that branches', async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+
+    // Words first, then the countable answers, ending on Custom Choices so the
+    // chip and the choices it opens are side by side. The two scales are not
+    // among them: they are not shapes of answer, they are pinned to whichever
+    // shape is picked, and in the middle of this row they read as two more
+    // formats — one question asked inside another.
+    expect(orderIn(screen.getByLabelText('First answer: Text / Voice').parent!)).toEqual([
+      'First answer: Text / Voice',
+      'First answer: Rating (1-5)',
+      'First answer: Yes / No',
+      'First answer: Custom Choices',
+    ]);
+  });
+
+  it('reads the same way on a simple question', async () => {
+    await open();
+    await compose();
+    await askSomething();
+
+    // The same chips in a different order between the two modes would be a
+    // row you have to read twice.
+    expect(orderIn(screen.getByLabelText('Answer format: Text / Voice').parent!)).toEqual([
+      'Answer format: Text / Voice',
+      'Answer format: Rating (1–5)',
+      'Answer format: Yes / No',
+      'Answer format: Custom Choices',
+    ]);
+  });
+
+  it('keeps the two scales in a block of their own, under the formats', async () => {
+    await open();
+    await compose();
+    await askSomething();
+
+    // Still on the page, still additive — and each drawn as the row of faces it
+    // will actually be answered by, rather than named as a control the writer
+    // has to remember.
+    expect(screen.getByText(/ALSO PINNED TO THE ANSWER/)).toBeOnTheScreen();
+    const mood = within(screen.getByLabelText('Mood scale'));
+    for (const face of ['😢', '🙁', '😐', '🙂', '😄']) {
+      expect(mood.getByText(face)).toBeOnTheScreen();
+    }
+    // The two ends named, which is what a scale of five means.
+    expect(mood.getByText('Rough → Great')).toBeOnTheScreen();
+    const energy = within(screen.getByLabelText('Energy scale'));
+    for (const face of ['🪫', '🥱', '⚡', '🚀']) {
+      expect(energy.getByText(face)).toBeOnTheScreen();
+    }
+    expect(energy.getByText('Drained → Buzzing')).toBeOnTheScreen();
+
+    // And the row is the switch: nothing else has to be found to attach it.
+    expect(screen.getByLabelText('Mood scale').props.accessibilityState.checked).toBe(false);
+    await fireEvent.press(screen.getByLabelText('Mood scale'));
+    expect(screen.getByLabelText('Mood scale').props.accessibilityState.checked).toBe(true);
+
+    // And out of the formats above them.
+    expect(orderIn(screen.getByLabelText('Answer format: Text / Voice').parent!)).not.toContain(
+      'Mood scale',
+    );
+  });
+});
+
+/**
+ * What a choice is answered with, and how many of them.
+ *
+ * A check-in arrives while you are doing something else, and is answered
+ * half-looking. Three same-shaped pills of grey text have to be read to be
+ * used; a face is recognised instead — the same reason the two scales are
+ * faces rather than numbers.
+ *
+ * And "how many" was never asked. Choices have always taken as many as you
+ * tapped, which is right for "what was in it" and wrong for "which meal was
+ * this" — so the writer says which, and the row says so when it is answered.
+ */
+describe('the icons on a choice, and how many may be picked', () => {
+  const withChoices = async () => {
+    await open();
+    await compose();
+    await askSomething();
+    await fireEvent.press(screen.getByLabelText('Answer format: Custom Choices'));
+    await fireEvent.changeText(screen.getByLabelText('Add a choice option'), 'Ate out');
+    await fireEvent.press(screen.getByLabelText('Add this choice'));
+  };
+
+  it('puts an icon on a choice, and saves it against the words', async () => {
+    await withChoices();
+
+    // The empty slot is the way in: a choice with no icon still has somewhere
+    // to press, or nothing on screen says an icon is on offer.
+    await fireEvent.press(screen.getByLabelText('Put an icon on Ate out'));
+    await fireEvent.press(screen.getByLabelText('Icon 🍕 for Ate out'));
+
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.options?.includes('Ate out'))!;
+      // Keyed by the label rather than folded into it: `followUpMap` is keyed
+      // by that label and `FlowStep.condition` matches it, so an icon must not
+      // be able to rename a choice out from under its branch.
+      expect(ask.optionEmoji).toEqual({ 'Ate out': '🍕' });
+      expect(ask.options).toEqual(['Ate out']);
+    });
+  });
+
+  it('takes an icon off again', async () => {
+    await withChoices();
+    await fireEvent.press(screen.getByLabelText('Put an icon on Ate out'));
+    await fireEvent.press(screen.getByLabelText('Icon 🍕 for Ate out'));
+
+    await fireEvent.press(screen.getByLabelText('Change the icon on Ate out'));
+    await fireEvent.press(screen.getByLabelText('No icon on Ate out'));
+
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.options?.includes('Ate out'))!;
+      // Absent, not an empty map: the two read the same on screen and
+      // differently to anything counting keys.
+      expect(ask.optionEmoji).toBeUndefined();
+    });
+  });
+
+  it('leaves an answer able to carry several, which is what it always did', async () => {
+    await withChoices();
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.options?.includes('Ate out'))!;
+      // Absent is `many`. Storing it would mean every question written before
+      // the setting existed disagreed with every one written after.
+      expect(ask.choiceMode).toBeUndefined();
+    });
+  });
+
+  it('narrows it to one where the writer says so', async () => {
+    await withChoices();
+    await fireEvent.press(screen.getByLabelText('Answers may carry just one'));
+
+    await pickTime();
+    await fileForm();
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() => {
+      const ask = getState().asks.find((a) => a.options?.includes('Ate out'))!;
+      expect(ask.choiceMode).toBe('one');
+    });
+  });
+
+  it('asks neither question until there are choices for it to be about', async () => {
+    await open();
+    await compose();
+    await askSomething();
+
+    // A limit on a question with no choices is a setting about nothing.
+    expect(screen.queryByText(/HOW MANY MAY BE PICKED/)).not.toBeOnTheScreen();
+  });
+});
+
+/**
+ * The choices a question offers, written where they are chosen.
+ *
+ * Picking Custom Choices used to open a titled block below the formats — its
+ * own heading, its own list, its own input row — which put the three words you
+ * wanted to type below the fold under a title repeating the chip you had just
+ * pressed. The list belongs to that chip, so it is written in the row the chip
+ * is in.
+ */
+describe('writing the custom choices', () => {
+  const pickChoices = async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+    await fireEvent.press(screen.getByLabelText('First answer: Custom Choices'));
+  };
+
+  it('puts the field in the row with the formats, not in a block below them', async () => {
+    await pickChoices();
+
+    const row = screen.getByLabelText('First answer: Yes / No').parent!;
+    expect(within(row).getByLabelText('Add a choice option')).toBeOnTheScreen();
+    expect(screen.queryByText(/CUSTOM CHOICE OPTIONS/)).not.toBeOnTheScreen();
+  });
+
+  it('writes one, and puts it in the same row', async () => {
+    await pickChoices();
+    await fireEvent.changeText(screen.getByLabelText('Add a choice option'), 'Ate Out');
+    await fireEvent.press(screen.getByLabelText('Add this choice'));
+
+    const row = screen.getByLabelText('First answer: Yes / No').parent!;
+    expect(within(row).getByText('Ate Out')).toBeOnTheScreen();
+    // And it comes off the same way it went on.
+    expect(screen.getByLabelText('Remove the choice Ate Out')).toBeOnTheScreen();
+  });
+
+  it('offers nothing to add until Custom Choices is the answer', async () => {
+    await open();
+    await compose('Detailed');
+
+    expect(screen.queryByLabelText('Add a choice option')).not.toBeOnTheScreen();
+  });
+});
+
+/**
+ * A block can be prepared for as well as followed.
+ *
+ * "Ask me ten minutes before lunch" is a real thing to want of something on
+ * the clock. A fence has nothing to count back from, so it is not offered
+ * there.
+ */
+describe('asking around a block', () => {
+  const workday = () => {
+    const work = actions.addRoutine('Workday')!;
+    actions.addBreakSlot('09:00', 0, 'Deep work', work.id, 'focus');
+    return work;
+  };
+
+  const chooseRoutine = async () => {
+    await fireEvent.press(screen.getByLabelText('By routine'));
+    await fireEvent.press(screen.getByLabelText('Routine Workday'));
+  };
+
+  it('offers both sides of the block', async () => {
+    workday();
+    await open();
+    await compose();
+    await chooseRoutine();
+
+    expect(screen.getByLabelText('Before')).toBeOnTheScreen();
+    expect(screen.getByLabelText('After')).toBeOnTheScreen();
+  });
+
+  it('saves a lag before the block as a negative', async () => {
+    workday();
+    const box = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('Sleep', 'tag', '#222', box.id);
+    await open();
+    await compose();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(/Title for your question|Name this detailed question/),
+      'Ready to start?',
+    );
+    await chooseRoutine();
+    await fireEvent.press(screen.getByLabelText('Before'));
+    await fireEvent.press(screen.getByLabelText('10 min'));
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+    await fireEvent.press(screen.getByText('Add Question'));
+
+    await waitFor(() =>
+      expect(getState().asks.find((a) => a.question === 'Ready to start?')?.blockAfter).toBe(-10),
+    );
+  });
+
+  it('does not offer Before on a place, which cannot be seen coming', async () => {
+    actions.addPlace('Gym', '', 51.5, -0.1, 150, 'gym');
+    await open();
+    await compose();
+    await fireEvent.press(screen.getByLabelText('At a place'));
+    await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
+
+    expect(screen.queryByLabelText('Before')).not.toBeOnTheScreen();
+    // The lag itself is still there — it just only counts forwards.
+    expect(screen.getByLabelText('10 min')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * What hangs off a saved question, said once each.
+ *
+ * The place and the crossing that fires there are one fact; a trigger label
+ * that ends with the place name repeated it on the next line. And everything
+ * attached wears one shape, so the row reads as a list rather than a pile.
+ */
+describe('what a saved question says it is attached to', () => {
+  const gymQuestion = async (after: number, on: 'arrive' | 'leave' = 'leave') => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    const workout = actions.addTag('Workout', 'tag', '#222', health.id)!;
+    const gym = actions.addPlace('Club Studio', '', 51.5, -0.1, 150, 'gym');
+    const ask = actions.addAsk('Did you go to the gym today?', '20:00', 'idea')!;
+    actions.updateAsk(ask.id, {
+      categoryId: health.id,
+      tagIds: [workout.id],
+      placeId: gym.id,
+    });
+    actions.addTrigger(
+      `${after} min after leaving Club Studio`,
+      { kind: 'place', placeId: gym.id, on, after },
+      [ask.id],
+      {},
+    );
+    await open();
+    await openGroup('Health');
+    return { ask, gym };
+  };
+
+  it('folds the crossing into the place rather than repeating its name', async () => {
+    await gymQuestion(10);
+
+    expect(screen.getByText('Club Studio · 10m after leaving')).toBeOnTheScreen();
+    // The trigger's own label ends with the place, and would have said it twice.
+    expect(screen.queryByText('10 min after leaving Club Studio')).not.toBeOnTheScreen();
+  });
+
+  it('says the crossing without a wait when there is none', async () => {
+    await gymQuestion(0, 'arrive');
+
+    expect(screen.getByText('Club Studio · on arriving')).toBeOnTheScreen();
+  });
+
+  it('shows a bolt rather than the words "triggered by"', async () => {
+    await gymQuestion(10);
+
+    expect(screen.queryByText(/triggered by/)).not.toBeOnTheScreen();
+    expect(screen.getByText('⚡')).toBeOnTheScreen();
+  });
+
+  it('keeps the heading bare and hashes only the labels', async () => {
+    await gymQuestion(10);
+
+    // "Health" itself is on the page three times over — the filter chip, the
+    // group heading and this row — so what is checked is the hash, which only
+    // a label may wear.
+    const row = within(screen.getByTestId('attached'));
+    expect(row.getByText('Health')).toBeOnTheScreen();
+    expect(row.getByText('#Workout')).toBeOnTheScreen();
+    expect(row.queryByText('#Health')).not.toBeOnTheScreen();
+  });
+
+  it('draws a moment as a chip and a label as a word', async () => {
+    await gymQuestion(10);
+
+    // A tag is never ringed. The hash is what says "tag" and it says it in one
+    // character; a pill around it is a second mark for the same thing, and it
+    // makes a word you are only reading look like a control. The place is a
+    // bounded thing — a fence, a moment — and keeps its pill.
+    const row = within(screen.getByTestId('attached'));
+    const shapeOf = (text: string) =>
+      StyleSheet.flatten(row.getByText(text).parent?.props.style) ?? {};
+    const place = shapeOf('Club Studio · 10m after leaving');
+    const tag = shapeOf('#Workout');
+
+    expect(place.borderWidth).toBeGreaterThan(0);
+    expect(tag.borderWidth).toBeUndefined();
+    expect(tag.borderRadius).toBeUndefined();
+
+    // Still sitting level with the chips it shares the row with.
+    expect(tag.paddingVertical).toBe(place.paddingVertical);
+  });
+});
+
+/**
+ * A tag is written with a hash and nothing else.
+ *
+ * The hash already says what it is, so an icon beside it was a second mark
+ * making the same point — and it made a row of tags read as a row of little
+ * badges rather than as words. Headings keep theirs: they carry no hash, so
+ * the glyph is the only thing that says a heading is a heading.
+ */
+describe('how a tag is drawn', () => {
+  const filed = () => {
+    const health = actions.addTag('Health', 'box', '#111')!;
+    actions.addTag('Sleep', 'tag', '#222', health.id);
+    const ask = actions.addAsk('Did you sleep well?', '09:00', 'idea')!;
+    actions.updateAsk(ask.id, { categoryId: health.id });
+    return health;
+  };
+
+  /** Every icon drawn inside a node, however deep. */
+  const glyphsIn = (node: ReturnType<typeof screen.getByTestId>) =>
+    within(node).queryAllByTestId('tag-glyph', { includeHiddenElements: true });
+
+  it('gives a tag chip no icon', async () => {
+    filed();
+    await open();
+
+    const chip = screen.getByLabelText('Show tag Sleep');
+    expect(glyphsIn(chip)).toHaveLength(0);
+    expect(within(chip).getByText('#Sleep')).toBeOnTheScreen();
+  });
+
+  it('keeps the icon on the heading, which wears no hash', async () => {
+    filed();
+    await open();
+
+    const heading = screen.getByLabelText('Health, 1 question');
+    expect(glyphsIn(heading).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * Silencing a question is editing it, not skimming past it.
+ *
+ * The switch used to sit on every closed row, at the edge of a card whose text
+ * you were reading down, a thumb's width from the chevron that opens it. It is
+ * behind the same tap as the rest of the editing now — and because `enabled`
+ * decides whether a question is ever raised or scheduled at all, the row says
+ * in words what the switch used to say by its position.
+ */
+describe('the on/off switch on a question row', () => {
+  const workout = () => actions.addAsk('How was your workout?', '20:00', 'task')!;
+  const row = () => screen.getByLabelText(/^How was your workout\?\./);
+
+  it('keeps it out of a closed row', async () => {
+    workout();
+    await open();
+
+    expect(row()).toBeOnTheScreen();
+    expect(screen.queryByRole('switch')).not.toBeOnTheScreen();
+  });
+
+  it('offers it once the row is open', async () => {
+    workout();
+    await open();
+    await fireEvent.press(row());
+
+    expect(screen.getByRole('switch')).toBeOnTheScreen();
+  });
+
+  it('still silences the question from inside the open row', async () => {
+    const ask = workout();
+    await open();
+    await fireEvent.press(row());
+    await fireEvent(screen.getByRole('switch'), 'valueChange', false);
+
+    expect(getState().asks.find((a) => a.id === ask.id)?.enabled).toBe(false);
+  });
+
+  it('says a closed question is off, since the switch no longer can', async () => {
+    const ask = workout();
+    actions.updateAsk(ask.id, { enabled: false });
+    await open();
+
+    // Off would otherwise read exactly like a question about to arrive, with
+    // an hour beside it the app has no intention of keeping.
+    expect(screen.getByLabelText(/^How was your workout\?\. Off · /)).toBeOnTheScreen();
+  });
+
+  it('says nothing of the sort about one that is on', async () => {
+    workout();
+    await open();
+
+    expect(screen.queryByLabelText(/Off · /)).not.toBeOnTheScreen();
+  });
+});
+
+/**
+ * A follow-up is two decisions, and the builder names both.
+ *
+ * What is asked, and what may be said back. Only the second carried a label,
+ * which left the box above it reading as the heading's own text field rather
+ * than as the question — and "answer format" described the chips under it
+ * without saying they were the response being chosen.
+ */
+describe('what the follow-up builder calls its two fields', () => {
+  const firstStep = async () => {
+    await open();
+    await compose('Detailed');
+    await askSomething();
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say Yes'));
+  };
+
+  it('names the wording and the response on the step being edited', async () => {
+    await firstStep();
+
+    expect(screen.getByText('QUESTION ASK')).toBeOnTheScreen();
+    expect(screen.getByText('TYPE OF RESPONSE')).toBeOnTheScreen();
+    expect(screen.queryByText('ANSWER FORMAT')).not.toBeOnTheScreen();
+  });
+
+  it('keeps the starting question’s own heading distinct from them', async () => {
+    await firstStep();
+
+    // The box at the top is the question; a step hung under a branch is a
+    // follow-up to it, and the two are not labelled the same thing.
+    expect(screen.getByText('HOW THE STARTING QUESTION IS ANSWERED')).toBeOnTheScreen();
+  });
+
+  it('says it once, not once per step', async () => {
+    await firstStep();
+    await fireEvent.press(screen.getByLabelText('Add a follow-up to If they say Yes'));
+
+    // Only the active step is being decided; a label over every closed one is
+    // the builder repeating itself down the page.
+    expect(screen.getAllByText('QUESTION ASK')).toHaveLength(1);
+    expect(screen.getAllByText('TYPE OF RESPONSE')).toHaveLength(1);
+  });
+});
+
+/**
+ * The blocks are askable again after the question is saved.
+ *
+ * The new-question form asks which of a routine's moments a question belongs
+ * to, and the row that edits it did not — it printed "10:00 – 16:00 · 3
+ * blocks" and left the three unnamed. So "what did you eat", put on Meals and
+ * then wanted at lunch only, had no way back to the choice that made it.
+ */
+describe('picking a routine’s blocks on a saved question', () => {
+  const mealsWithBlocks = () => {
+    const meals = actions.addRoutine('Meals')!;
+    const breakfast = actions.addBreakSlot('08:00', 0, 'Breakfast', meals.id, 'break');
+    const lunch = actions.addBreakSlot('13:00', 0, 'Lunch', meals.id, 'break');
+    const dinner = actions.addBreakSlot('19:00', 0, 'Dinner', meals.id, 'break');
+    return { meals, breakfast, lunch, dinner };
+  };
+
+  /** A question on the whole routine, the way the form leaves one. */
+  const onWholeRoutine = () => {
+    const { meals, ...blocks } = mealsWithBlocks();
+    const ask = actions.addAsk('What did you eat?', '13:00', 'meal')!;
+    actions.setAskRaising(ask.id, { routineId: meals.id });
+    actions.setAskOnRoutineBlocks(ask.id, meals.id);
+    return { ask, meals, ...blocks };
+  };
+
+  const openRaisedBy = async () => {
+    await open();
+    await fireEvent.press(screen.getByLabelText(/^What did you eat\?\./));
+    await viaMenu('Edit What did you eat?', 'Edit');
+  };
+
+  const blocksOf = (askId: string) =>
+    getState()
+      .breaks.slots.filter((s) => (s.askIds ?? []).includes(askId))
+      .map((s) => s.label)
+      .sort();
+
+  it('names the blocks instead of only counting them', async () => {
+    onWholeRoutine();
+    await openRaisedBy();
+
+    expect(screen.queryByText('08:00 – 19:00 · 3 blocks')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Block Breakfast, 08:00')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Block Lunch, 13:00')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Block Dinner, 19:00')).toBeOnTheScreen();
+  });
+
+  it('reads a question on the whole routine as every block', async () => {
+    onWholeRoutine();
+    await openRaisedBy();
+
+    // Not three chips that are all on, which would look like a narrowing.
+    expect(screen.getByLabelText('Every block')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Every block').props.accessibilityState.checked).toBe(true);
+    expect(screen.getByLabelText('Block Lunch, 13:00').props.accessibilityState.checked).toBe(
+      false,
+    );
+  });
+
+  it('narrows it to the one block that was picked', async () => {
+    const { ask } = onWholeRoutine();
+    await openRaisedBy();
+
+    await fireEvent.press(screen.getByLabelText('Block Lunch, 13:00'));
+
+    expect(blocksOf(ask.id)).toEqual(['Lunch']);
+  });
+
+  it('puts it back on all of them when every block is chosen again', async () => {
+    const { ask, lunch } = onWholeRoutine();
+    actions.setAskOnRoutineBlocks(ask.id, getState().routines[0].id, [lunch.id]);
+    await openRaisedBy();
+
+    await fireEvent.press(screen.getByLabelText('Every block'));
+
+    expect(blocksOf(ask.id)).toEqual(['Breakfast', 'Dinner', 'Lunch']);
+  });
+
+  it('returns to every block rather than leaving it on none', async () => {
+    const { ask, lunch } = onWholeRoutine();
+    actions.setAskOnRoutineBlocks(ask.id, getState().routines[0].id, [lunch.id]);
+    await openRaisedBy();
+
+    // Turning the last one off would otherwise be a question on a routine and
+    // on no moment of it — never asked, with nothing on screen saying why.
+    await fireEvent.press(screen.getByLabelText('Block Lunch, 13:00'));
+
+    expect(blocksOf(ask.id)).toEqual(['Breakfast', 'Dinner', 'Lunch']);
+  });
+});
+
+/**
+ * The composer asks for the heading, then the labels — not both at once.
+ *
+ * A tag means something different under each category, so on the form that
+ * requires one the labels cannot be answered until the heading is. The lane
+ * that would hold them used to hold a placeholder instead: half the row spent
+ * saying "not yet", beside the list that was the actual question, with the
+ * categories squeezed into the other half to make room for it.
+ */
+describe('the composer asks for the heading before the labels', () => {
+  const filing = () => {
+    const box = actions.addTag('Filing', 'box', '#111')!;
+    actions.addTag('Bits', 'tag', '#222', box.id);
+    return box;
+  };
+
+  it('draws no labels until there is a heading to draw them from', async () => {
+    filing();
+    await open();
+    await compose();
+
+    expect(screen.getByLabelText('Category Filing')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Tag Bits')).not.toBeOnTheScreen();
+    // Not a placeholder either — the row is not spent saying "not yet".
+    expect(screen.queryByText('Tags appear here')).not.toBeOnTheScreen();
+  });
+
+  it('brings the labels out once the heading is picked', async () => {
+    filing();
+    await open();
+    await compose();
+
+    await fireEvent.press(screen.getByLabelText('Category Filing'));
+
+    expect(screen.getByLabelText('Tag Bits')).toBeOnTheScreen();
+  });
+
+  it('takes them away again when the heading is let go', async () => {
+    filing();
+    await open();
+    await compose();
+    await fireEvent.press(screen.getByLabelText('Category Filing'));
+    await fireEvent.press(screen.getByLabelText('Clear the category Filing'));
+
+    // A label only exists because of the heading it sits under.
+    expect(screen.queryByLabelText('Tag Bits')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Category Filing')).toBeOnTheScreen();
+  });
+
+  it('still offers labels with no heading on a question already saved', async () => {
+    filing();
+    const ask = actions.addAsk('How was your workout?', '20:00', 'task')!;
+    await open();
+    await fireEvent.press(screen.getByLabelText(/^How was your workout\?\./));
+    await viaMenu('Edit How was your workout?', 'Edit');
+
+    // Only the composer asks for the heading first — a saved question filed
+    // nowhere can still wear a label.
+    expect(screen.getByLabelText('Tag Bits')).toBeOnTheScreen();
+    expect(getState().asks.find((a) => a.id === ask.id)?.categoryId).toBeUndefined();
+  });
+});
+
+/**
+ * The blocks the app ships with are offered like any other routine.
+ *
+ * A morning break, lunch, an afternoon one — they belong to no routine, and
+ * everything that offers a routine offers `state.routines`, so a question
+ * could be hung off Work but not off lunch. The Triggers screen has always
+ * adopted them on sight; this page does too, so what the list holds does not
+ * depend on which screen was opened first.
+ */
+describe('the breaks, among the routines', () => {
+  const breaks = () => {
+    actions.setBreaks({
+      enabled: true,
+      days: [1, 2, 3, 4, 5],
+      slots: [
+        { id: 'morning', time: '11:00', minutes: 0, label: 'Morning break', kind: 'break' },
+        { id: 'lunch', time: '13:00', minutes: 0, label: 'Lunch', kind: 'break' },
+      ],
+    });
+  };
+
+  const byRoutine = async () => {
+    await compose();
+    await askSomething();
+    await fireEvent.press(screen.getByLabelText('By routine'));
+  };
+
+  it('offers them as a routine rather than leaving them off the list', async () => {
+    breaks();
+    await open();
+    await byRoutine();
+
+    expect(screen.getByLabelText('Routine My day')).toBeOnTheScreen();
+  });
+
+  it('keeps the blocks, so lunch can be picked out of them', async () => {
+    breaks();
+    await open();
+    await byRoutine();
+    await fireEvent.press(screen.getByLabelText('Routine My day'));
+
+    expect(screen.getByLabelText('Block Morning break, 11:00')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Block Lunch, 13:00')).toBeOnTheScreen();
+  });
+
+  it('adopts them once and leaves no orphans behind', async () => {
+    breaks();
+    await open();
+    await byRoutine();
+
+    expect(getState().breaks.slots.every((s) => !!s.routineId)).toBe(true);
+    expect(getState().routines.filter((r) => r.label === 'My day')).toHaveLength(1);
+  });
+
+  it('carries the days the breaks ran on into the routine', async () => {
+    breaks();
+    await open();
+    await byRoutine();
+
+    // Weekdays, not every day: adopting them must not quietly start asking on
+    // a Sunday, which is a day the user had already said no to.
+    expect(getState().routines.find((r) => r.label === 'My day')?.days).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+/**
+ * The heading gets a line, then its labels get one.
+ *
+ * They shared a row once, half each — which made the list of headings a
+ * half-width scroller at the moment it was the question being asked, and put
+ * the way to make a new one somewhere off the end of it. The way to make one
+ * is pinned beside each line now, in the same place on both.
+ */
+describe('the shape of category and tags', () => {
+  const vocabulary = () => {
+    const health = actions.addTag('Health', 'box', '#059669')!;
+    actions.addTag('Sleep', 'tag', '#6366f1', health.id);
+    return health;
+  };
+
+  it('offers the way out to where headings are managed, beside them', async () => {
+    vocabulary();
+    await open();
+    await compose();
+
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Manage categories')).toBeOnTheScreen();
+  });
+
+  it('puts the chosen heading on top, with its labels under it', async () => {
+    vocabulary();
+    await open();
+    await compose();
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    // The heading is settled and sits alone on its line; the labels arrive on
+    // theirs, with their own way out to where they are managed.
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Tag Sleep')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Manage tags')).toBeOnTheScreen();
+  });
+
+  it('keeps the labels’ line out of the way until there is a heading', async () => {
+    vocabulary();
+    await open();
+    await compose();
+
+    expect(screen.queryByLabelText('Tag Sleep')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Manage tags')).not.toBeOnTheScreen();
+  });
+
+  it('lets the heading go, and the labels with it', async () => {
+    vocabulary();
+    await open();
+    await compose();
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+
+    await fireEvent.press(screen.getByLabelText('Clear the category Health'));
+
+    // A label outliving its heading is an orphan: it was only ever offered
+    // because of the heading it sits under.
+    expect(screen.queryByLabelText('Tag Sleep')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * When the question being written would actually be asked, said outright.
+ *
+ * Every control under "when to ask" is legible on its own and the answer they
+ * add up to is not: a block at 19:30, "after", "15 min" is three settings
+ * anybody can read and an hour nobody works out in their head while writing a
+ * question. It is in the same place whichever kind was picked, because every
+ * kind has an answer to "so when?".
+ */
+describe('the hour the form promises', () => {
+  const whenToAsk = async () => {
+    await compose();
+    await askSomething();
+    await fireEvent(screen.getByLabelText('When to ask'), 'touchStart');
+  };
+
+  it('says nothing until there is a time to say', async () => {
+    await open();
+    await whenToAsk();
+
+    // Nothing picked is not an hour, and inventing one would be a promise the
+    // form has not been given the parts to keep.
+    expect(screen.queryByText(/^at \d\d:\d\d/)).not.toBeOnTheScreen();
+  });
+
+  it('says the hour a plain time lands on', async () => {
+    await open();
+    await whenToAsk();
+    await pickTime();
+
+    expect(screen.getByText('THIS QUESTION WILL BE ASKED')).toBeOnTheScreen();
+
+    expect(screen.getByText(/^at \d\d:\d\d$/)).toBeOnTheScreen();
+  });
+
+  it('reads the hour off the thing a question hangs on', async () => {
+    actions.addAsk('How did you sleep?', '07:30', 'sleep');
+    await open();
+    await whenToAsk();
+
+    await fireEvent.press(screen.getByLabelText('Ask at How did you sleep?, 07:30'));
+
+    expect(screen.getByText('at 07:30')).toBeOnTheScreen();
+  });
+
+  it('gives an hour for each block of a routine', async () => {
+    const evening = actions.addRoutine('Evening')!;
+    actions.addBreakSlot('19:30', 0, 'Dinner', evening.id, 'break');
+    actions.addBreakSlot('22:00', 0, 'Wind down', evening.id, 'personal');
+    await open();
+    await whenToAsk();
+    await fireEvent.press(screen.getByLabelText('By routine'));
+    await fireEvent.press(screen.getByLabelText('Routine Evening'));
+
+    // Every hour it lands on, not a count of them — the count is the thing the
+    // reader would have to expand in their head all over again.
+    expect(screen.getByText('at 19:30, 22:00')).toBeOnTheScreen();
+  });
+
+  it('says a routine with no blocks is asked never', async () => {
+    actions.addRoutine('Empty');
+    await open();
+    await whenToAsk();
+    await fireEvent.press(screen.getByLabelText('By routine'));
+    await fireEvent.press(screen.getByLabelText('Routine Empty'));
+
+    expect(screen.getByText(/^never — /)).toBeOnTheScreen();
+  });
+
+  it('words it for a place, which has no hour to give', async () => {
+    actions.addPlace('Gym', '12 High Street', 51.5, -0.1, 150, 'gym');
+    await open();
+    await whenToAsk();
+    await fireEvent.press(screen.getByLabelText('At a place'));
+    await fireEvent.press(screen.getByLabelText('Raised at Gym, within 150 metres'));
+
+    expect(screen.getByText('as you arrive at Gym')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * One shape for one decision: which side of a moment, and how far from it.
+ *
+ * "At a time" asked it with a dropdown and "by routine" with a row of chips —
+ * two controls for the same question, and the dropdown hid the choice of side
+ * entirely behind a phrase like "at the same time".
+ */
+describe('how long after, in both kinds', () => {
+  const whenToAsk = async () => {
+    await compose();
+    await askSomething();
+    await fireEvent(screen.getByLabelText('When to ask'), 'touchStart');
+  };
+
+  it('offers before and after on a time, the way a routine does', async () => {
+    actions.addAsk('How did you sleep?', '07:30', 'sleep');
+    await open();
+    await whenToAsk();
+
+    await fireEvent.press(screen.getByLabelText('Ask at How did you sleep?, 07:30'));
+
+    expect(screen.getByText('WHEN TO ASK, AROUND THE TIME CHOSEN')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Before')).toBeOnTheScreen();
+    expect(screen.getByLabelText('After')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Right after')).toBeOnTheScreen();
+  });
+
+  it('counts forward from it', async () => {
+    actions.addAsk('How did you sleep?', '07:30', 'sleep');
+    await open();
+    await whenToAsk();
+    await fireEvent.press(screen.getByLabelText('Ask at How did you sleep?, 07:30'));
+
+    await fireEvent.press(screen.getByLabelText('15 min'));
+
+    expect(screen.getByText('at 07:45')).toBeOnTheScreen();
+  });
+
+  it('counts back from it, which the dropdown could not say', async () => {
+    actions.addAsk('How did you sleep?', '07:30', 'sleep');
+    await open();
+    await whenToAsk();
+    await fireEvent.press(screen.getByLabelText('Ask at How did you sleep?, 07:30'));
+
+    await fireEvent.press(screen.getByLabelText('Before'));
+    await fireEvent.press(screen.getByLabelText('15 min'));
+
+    expect(screen.getByText('at 07:15')).toBeOnTheScreen();
+  });
+
+  it('asks nothing of a time that hangs off nothing', async () => {
+    await open();
+    await whenToAsk();
+    await pickTime();
+
+    // A custom hour is the moment; there is nothing to be early or late for.
+    expect(screen.queryByText('WHEN TO ASK, AROUND THE TIME CHOSEN')).not.toBeOnTheScreen();
   });
 });

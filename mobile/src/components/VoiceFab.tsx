@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Platform, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { accentOf, color, radius, type Accent } from '../theme';
+import { accentOf, color, lift, radius, type Accent } from '../theme';
 
 /**
  * The way in, on every screen.
@@ -82,13 +82,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
-    // The one raised surface in the system, so it reads as floating over the
-    // scroll rather than pinned into it.
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.22,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
+    // Floating over the scroll rather than pinned into it — the same height
+    // as the tab bar it shares the corner with.
+    ...lift.float,
   },
   pressed: { opacity: 0.85 },
 });

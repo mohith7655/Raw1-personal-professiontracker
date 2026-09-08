@@ -94,6 +94,40 @@ async function readPlan(): Promise<FencePlan> {
  * direction.
  */
 const CROSSINGS_KEY = 'personal-tracker:crossings';
+const PRESENCE_KEY = 'personal-tracker:place-presence';
+
+type PresenceRecord = {
+  arrivedAt?: string;
+  lastLeftAt?: string;
+};
+
+type PlacePresenceMap = Record<string, PresenceRecord>;
+
+async function readPresence(): Promise<PlacePresenceMap> {
+  try {
+    const raw = await AsyncStorage.getItem(PRESENCE_KEY);
+    return raw ? (JSON.parse(raw) as PlacePresenceMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function savePresence(map: PlacePresenceMap): Promise<void> {
+  try {
+    await AsyncStorage.setItem(PRESENCE_KEY, JSON.stringify(map));
+  } catch {
+    /* silent fallback */
+  }
+}
+
+function formatDuration(mins: number): string {
+  if (mins < 1) return 'a moment';
+  if (mins < 60) return `${mins} min${mins === 1 ? '' : 's'}`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (remMins === 0) return `${hrs} hr${hrs === 1 ? '' : 's'}`;
+  return `${hrs} hr${hrs === 1 ? '' : 's'} ${remMins} min${remMins === 1 ? '' : 's'}`;
+}
 
 type Crossing = { placeId: string; on: 'arrive' | 'leave'; at: string };
 
@@ -126,9 +160,44 @@ export async function onArrival(placeId: string, on: 'arrive' | 'leave'): Promis
   const entry = (await readPlan())[placeId];
   if (!entry) return;
 
+  const now = new Date();
+  const presenceMap = await readPresence();
+  const current = presenceMap[placeId] ?? {};
+  let durationMins: number | undefined;
+
+  if (on === 'arrive') {
+    // Record arrival timestamp & clear lastLeftAt
+    presenceMap[placeId] = { arrivedAt: now.toISOString() };
+    await savePresence(presenceMap);
+  } else {
+    // on === 'leave'
+    if (current.arrivedAt) {
+      // User was present at the place! Calculate time spent.
+      const arrivedTime = new Date(current.arrivedAt).getTime();
+      const diffMs = Math.max(0, now.getTime() - arrivedTime);
+      durationMins = Math.round(diffMs / 60000);
+
+      // Record departure and clear active arrival
+      presenceMap[placeId] = { lastLeftAt: now.toISOString() };
+      await savePresence(presenceMap);
+    } else if (current.lastLeftAt) {
+      // User ALREADY left this place and has not arrived again.
+      // Ignore duplicate/spurious geofence exit events!
+      return;
+    } else {
+      // First exit without a recorded arrival event
+      presenceMap[placeId] = { lastLeftAt: now.toISOString() };
+      await savePresence(presenceMap);
+    }
+  }
+
   // Logged whether or not a trigger cares about this crossing: the travel log
   // is a record of where you were, not of what you were asked.
-  await queueCrossing({ placeId, on, at: new Date().toISOString() });
+  await queueCrossing({ placeId, on, at: now.toISOString() });
+
+  const durationStr = durationMins !== undefined && durationMins > 0
+    ? ` (stayed ${formatDuration(durationMins)})`
+    : '';
 
   for (const trigger of entry.triggers) {
     if (trigger.on !== on) continue;
@@ -136,7 +205,7 @@ export async function onArrival(placeId: string, on: 'arrive' | 'leave'): Promis
     // about. Checked here rather than when the fence is armed: the fence is
     // shared by every trigger watching the place, and one of them being off
     // today is no reason to stop watching for the others.
-    if (!runsOn(trigger.days, new Date())) continue;
+    if (!runsOn(trigger.days, now)) continue;
     try {
       await Notifications.scheduleNotificationAsync({
         content: {
@@ -144,7 +213,7 @@ export async function onArrival(placeId: string, on: 'arrive' | 'leave'): Promis
           body:
             on === 'arrive'
               ? `You're at ${entry.placeName}. Tap to answer.`
-              : `You've left ${entry.placeName}. Tap to answer.`,
+              : `You've left ${entry.placeName}${durationStr}. Tap to answer.`,
           // `via` keeps the schedule rewrite from cancelling this while its
           // delay is still running — see `cancelScheduledTriggers` in notify.
           data: { kind: 'trigger', triggerId: trigger.id, via: 'place' },

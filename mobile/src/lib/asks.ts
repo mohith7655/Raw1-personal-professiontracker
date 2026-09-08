@@ -1,5 +1,6 @@
-import type { Ask, AskAnchor, State } from '../types';
+import type { Ask, AskAnchor, BreakSlot, State } from '../types';
 import { fromMinutes, minutesOfDay } from './date';
+import { dayParts } from './slots';
 
 /**
  * Working out when the user's own questions actually fire.
@@ -37,6 +38,13 @@ function fixedTimes(state: State): Map<string, number> {
   for (const slot of state.breaks.slots) {
     out.set(keyOf('break', slot.id), minutesOfDay(slot.time));
   }
+  // The parts of the day the reader has named and timed themselves. They are
+  // the frame everything else on the day is described against — "after lunch",
+  // "in the evening" — so a question that belongs to one should be able to say
+  // so and move with it when its hour is changed.
+  for (const part of dayParts(state)) {
+    out.set(keyOf('part', part.id), minutesOfDay(part.time));
+  }
   return out;
 }
 
@@ -66,6 +74,21 @@ export function askTimes(state: State): Record<string, string> {
     if (inFlight.has(ask.id)) return null;
 
     const fallback = withinDay(minutesOfDay(ask.time));
+
+    if (ask.routineId) {
+      const slots = state.breaks.slots.filter((s) => s.routineId === ask.routineId);
+      const onSlots = slots.filter((s) => (s.askIds ?? []).includes(ask.id));
+      const targetSlots = onSlots.length > 0 ? onSlots : slots;
+      if (targetSlots.length > 0) {
+        const times = targetSlots
+          .map((slot) => blockLagMinutes(slot, ask.blockAfter ?? 0))
+          .sort((a, b) => a - b);
+        const at = times[0] ?? fallback;
+        resolved.set(ask.id, at);
+        return at;
+      }
+    }
+
     const anchor = ask.anchor;
     if (!anchor) {
       resolved.set(ask.id, fallback);
@@ -107,7 +130,21 @@ export function askTime(state: State, ask: Ask): string {
 export function anchorExists(state: State, anchor: AskAnchor): boolean {
   if (anchor.kind === 'ask') return state.asks.some((a) => a.id === anchor.ref);
   if (anchor.kind === 'break') return state.breaks.slots.some((s) => s.id === anchor.ref);
+  if (anchor.kind === 'part') return dayParts(state).some((p) => p.id === anchor.ref);
   return anchor.ref === 'morning' || anchor.ref === 'evening';
+}
+
+/**
+ * The clock time an anchor points at, or nothing where it points at nothing.
+ *
+ * One place, because the resolution used to be written out again wherever it
+ * was needed — as a chain of ternaries over the kinds, which quietly answers
+ * "a block I cannot find" for any kind the chain was written before.
+ */
+export function anchorTime(state: State, anchor: AskAnchor): string | undefined {
+  if (anchor.kind === 'ask') return askTimes(state)[anchor.ref];
+  const at = fixedTimes(state).get(keyOf(anchor.kind, anchor.ref));
+  return at === undefined ? undefined : fromMinutes(at);
 }
 
 export type AnchorOption = {
@@ -141,6 +178,12 @@ export function anchorOptions(state: State, exclude?: string): AnchorOption[] {
       label: state.reminders.eveningLabel,
       time: state.reminders.evening,
     },
+    ...dayParts(state).map((part) => ({
+      kind: 'part' as const,
+      ref: part.id,
+      label: part.label,
+      time: part.time,
+    })),
     ...state.breaks.slots.map((slot) => ({
       kind: 'break' as const,
       ref: slot.id,
@@ -199,3 +242,93 @@ export function relationLabel(offset: number, name: string): string {
 export const OFFSETS = [
   -120, -90, -60, -45, -30, -20, -15, -10, -5, 0, 5, 10, 15, 20, 30, 45, 60, 90, 120,
 ];
+
+/**
+ * The minute a question on a block lands on, counted from the right edge of it.
+ *
+ * A block is often a stretch rather than an instant — a working day of
+ * 07:30–16:30 — and the two sides of it are two different moments. "Ten
+ * minutes after work" is ten past four; "ten minutes before work" is twenty
+ * past seven. Counting both off the start put every "after" question *inside*
+ * the block it was written to follow, and on a nine-hour block that landed it
+ * eight and a half hours early, at an hour the reader had not chosen and could
+ * not see how the form had arrived at.
+ *
+ * So an "after" counts from the end, and a "before" from the start, which is
+ * what each of those words means about a period. A block with no end is a
+ * moment and has one edge, so both count from it and nothing moves for the
+ * blocks that are points in the day.
+ *
+ * Zero stays on the start whichever side is showing, because zero has no sign
+ * and so cannot say which edge it means — it is stored as "no lag at all", and
+ * what that has always meant is "when the block comes round", which is the
+ * moment the block's own nudge already arrives at. See `Ask.blockAfter`.
+ *
+ * Held inside the day rather than wrapped around it, for the reason
+ * `withinDay` gives: half an hour after a block that ends at ten to midnight
+ * is tomorrow, and a schedule for today cannot say tomorrow.
+ */
+export function blockLagMinutes(slot: BreakSlot, lag: number): number {
+  const start = minutesOfDay(slot.startTime ?? slot.time);
+  const end = slot.hasEndTime && slot.endTime ? minutesOfDay(slot.endTime) : undefined;
+  return withinDay((lag > 0 && end !== undefined ? end : start) + lag);
+}
+
+/**
+ * The clock times a question would be asked at, as it is currently being written.
+ *
+ * The form asks its question in pieces — an anchor and a lag, or a routine and
+ * which of its blocks and how long after each — and every piece is legible on
+ * its own while the answer they add up to is not. "15 min, after, every block"
+ * is three correct settings and no idea when the phone will actually buzz, and
+ * the arithmetic is exactly the kind nobody does in their head at the moment
+ * of writing.
+ *
+ * Empty means there is no clock time to give, which is a real answer and not a
+ * failure: a question raised at a place fires when you cross the fence, and a
+ * routine with no blocks fires never. The caller says which of those it is —
+ * this only knows the hours.
+ *
+ * Kept beside `askTimes` and built out of the same parts, so what the form
+ * promises and what the scheduler does are the same arithmetic.
+ */
+export function draftTimes(
+  state: State,
+  draft: {
+    raisedBy: 'time' | 'routine' | 'place';
+    /** The thing a timed question hangs off, or null when it carries its own hour. */
+    anchor?: AskAnchor | null;
+    /** That hour, used when there is no anchor. */
+    time?: string;
+    routineId?: string;
+    /** Which blocks of it, empty meaning all of them — see `BlockPicker`. */
+    blockIds?: string[];
+    /**
+     * Minutes past each block. Negative is before it, and the two count from
+     * the two edges of a block that is a stretch — see `blockLagMinutes`.
+     */
+    blockAfter?: number;
+  },
+): string[] {
+  const shift = (at: string, by: number) => fromMinutes(withinDay(minutesOfDay(at) + by));
+
+  if (draft.raisedBy === 'place') return [];
+
+  if (draft.raisedBy === 'routine') {
+    if (!draft.routineId) return [];
+    const chosen = new Set(draft.blockIds ?? []);
+    return state.breaks.slots
+      .filter((slot) => slot.routineId === draft.routineId)
+      .filter((slot) => chosen.size === 0 || chosen.has(slot.id))
+      .map((slot) => blockLagMinutes(slot, draft.blockAfter ?? 0))
+      // Sorted on the hour it lands on rather than on the block it came from:
+      // once an "after" counts from the end, a long block and a short one
+      // later in the day can swap places, and the line reads left to right.
+      .sort((a, b) => a - b)
+      .map((at) => fromMinutes(at));
+  }
+
+  const at = draft.anchor ? anchorTime(state, draft.anchor) : draft.time;
+  if (!at) return [];
+  return [shift(at, draft.anchor?.offset ?? 0)];
+}

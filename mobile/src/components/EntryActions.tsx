@@ -1,0 +1,310 @@
+import React from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { shortDate } from '../lib/date';
+import type { TimelineEvent } from '../lib/timeline';
+import { cancelFollowUp } from '../notify';
+import { actions, getState } from '../store';
+import { color, font, hairline, lift, radius, type } from '../theme';
+import { toast } from './Toast';
+
+/**
+ * What you can do to one record, once it is written.
+ *
+ * The journal could be written into from six places and edited from none. A
+ * meal typed with a typo, an idea worth sharpening, a transcript that came
+ * back as a sentence nobody said — all of it was permanent the moment it
+ * landed, and the rows on the timeline were plain `View`s that did not even
+ * take a tap. A record you cannot correct is a record you stop trusting, and
+ * a journal you stop trusting is one you stop writing in.
+ *
+ * A sheet rather than a popover menu, because the commonest action here is
+ * editing the words and a popover has nowhere to put a text field. The words
+ * are the first thing in it and everything else is underneath.
+ */
+export function EntryActions({
+  event,
+  onClose,
+}: {
+  event: TimelineEvent;
+  onClose: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const editable = EDITABLE.has(event.kind);
+  const [draft, setDraft] = React.useState(event.title);
+  const [confirming, setConfirming] = React.useState(false);
+
+  const changed = editable && draft.trim().length > 0 && draft.trim() !== event.title;
+
+  const save = () => {
+    if (!changed) return onClose();
+    actions.editEntry(event.kind, event.rowId, draft);
+    toast('Entry updated');
+    onClose();
+  };
+
+  const remove = () => {
+    // Asked twice, and the second press is a different word — a Delete that
+    // deletes on the first tap on a row you may have opened by accident is
+    // the one mistake here nothing can undo.
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    // The nudge goes with the person: a follow-up for a record that no longer
+    // exists arrives days later naming somebody the journal cannot show you.
+    if (event.kind === 'Person') {
+      const person = getState().people.find((p) => p.id === event.rowId);
+      void cancelFollowUp(person?.reminderId);
+    }
+    actions.removeEntry(event.kind, event.rowId);
+    toast(`${event.kind} deleted`);
+    onClose();
+  };
+
+  /**
+   * The one state worth toggling on this kind of record, if it has one.
+   *
+   * Three of the seven are claims that get settled later — a task gets done, a
+   * meeting is attended or missed, a person is followed up — and settling one
+   * is the reason to open this sheet as often as editing is.
+   */
+  const settle = settlement(event);
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.root}>
+        <Pressable
+          style={styles.scrim}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        />
+
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.grip} />
+
+          <View style={styles.head}>
+            <Text style={styles.kind}>{event.kind}</Text>
+            <Text style={styles.when}>
+              {shortDate(event.date)}
+              {event.time ? ` · ${event.time}` : ''}
+            </Text>
+          </View>
+
+          <ScrollView
+            style={styles.body}
+            contentContainerStyle={styles.bodyContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {editable ? (
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                multiline
+                accessibilityLabel="Entry wording"
+                placeholder="What happened?"
+                placeholderTextColor={color.inkFaint}
+                style={styles.input}
+              />
+            ) : (
+              /* A night is hours and a day's mood is a set of labels; neither
+                 has a sentence to rewrite. Shown, so the sheet still says what
+                 it is about, and removable like everything else. */
+              <View style={styles.readOnly}>
+                <Text style={type.body}>{event.title}</Text>
+                {!!event.detail && <Text style={styles.detail}>{event.detail}</Text>}
+              </View>
+            )}
+
+            {settle && (
+              <Pressable
+                onPress={() => {
+                  settle.run();
+                  toast(settle.said);
+                  onClose();
+                }}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+              >
+                <Text style={styles.actionGlyph}>{settle.glyph}</Text>
+                <Text style={styles.actionText}>{settle.label}</Text>
+              </Pressable>
+            )}
+
+            <Pressable
+              onPress={remove}
+              accessibilityRole="button"
+              accessibilityLabel={confirming ? 'Confirm delete' : 'Delete this entry'}
+              style={({ pressed }) => [
+                styles.action,
+                styles.danger,
+                confirming && styles.dangerArmed,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={[styles.actionGlyph, styles.dangerText]}>🗑</Text>
+              <Text style={[styles.actionText, styles.dangerText]}>
+                {confirming ? 'Delete for good?' : 'Delete this entry'}
+              </Text>
+            </Pressable>
+          </ScrollView>
+
+          <View style={styles.foot}>
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              onPress={save}
+              disabled={editable && !changed}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.primary,
+                editable && !changed && styles.primaryOff,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.primaryText}>{changed ? 'Save changes' : 'Done'}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** The kinds whose record is a sentence somebody wrote. */
+const EDITABLE = new Set(['Meal', 'Person', 'Idea', 'Task', 'Meeting']);
+
+type Settlement = { label: string; glyph: string; said: string; run: () => void };
+
+/** The claim this record makes about the future, and how to close it. */
+function settlement(event: TimelineEvent): Settlement | null {
+  switch (event.kind) {
+    case 'Task':
+      return {
+        label: event.closed ? 'Mark as not done' : 'Mark as done',
+        glyph: event.closed ? '↺' : '✓',
+        said: event.closed ? 'Task reopened' : 'Task done',
+        run: () => actions.toggleTask(event.rowId),
+      };
+    case 'Meeting':
+      return {
+        label: event.closed ? 'Mark as not attended' : 'Mark as attended',
+        glyph: event.closed ? '↺' : '✓',
+        said: event.closed ? 'Meeting reopened' : 'Meeting attended',
+        run: () => actions.toggleAttended(event.rowId),
+      };
+    case 'Person':
+      return {
+        label: event.closed ? 'Mark as not followed up' : 'Mark as followed up',
+        glyph: event.closed ? '↺' : '✓',
+        said: event.closed ? 'Follow-up reopened' : 'Followed up',
+        run: () => {
+          const person = getState().people.find((p) => p.id === event.rowId);
+          // Closing it cancels the nudge that was still coming; reopening it
+          // does not re-arm one, because the day it would have landed on has
+          // very likely gone.
+          if (!event.closed) void cancelFollowUp(person?.reminderId);
+          actions.closeFollowUp(event.rowId, !event.closed);
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, justifyContent: 'flex-end' },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(17, 24, 39, 0.42)' },
+  sheet: {
+    backgroundColor: color.surface,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    maxHeight: '82%',
+    ...lift.float,
+  },
+  grip: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: radius.full,
+    backgroundColor: color.line,
+    marginBottom: 12,
+  },
+
+  head: { flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingBottom: 12 },
+  kind: { ...type.eyebrow, color: color.inkSoft },
+  when: { ...type.small, fontSize: 11, color: color.inkFaint, marginLeft: 'auto' },
+
+  body: { flexGrow: 0 },
+  bodyContent: { gap: 10, paddingBottom: 12 },
+
+  input: {
+    ...type.body,
+    minHeight: 74,
+    textAlignVertical: 'top',
+    padding: 14,
+    borderRadius: radius.lg,
+    backgroundColor: color.card,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  readOnly: {
+    gap: 4,
+    padding: 14,
+    borderRadius: radius.lg,
+    backgroundColor: color.card,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  detail: { ...type.small, color: color.inkFaint },
+
+  action: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    borderRadius: radius.lg,
+    backgroundColor: color.card,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  actionGlyph: { ...type.body, fontSize: 15, width: 18, textAlign: 'center' },
+  actionText: { ...type.body, fontSize: 14, fontFamily: font.medium },
+  danger: { borderColor: color.overdueFixed, backgroundColor: color.dangerSoft },
+  /** Asked once already: the second press is the one that deletes. */
+  dangerArmed: { borderColor: color.danger, backgroundColor: color.overdueFixed },
+  dangerText: { color: color.dangerInk },
+
+  foot: { flexDirection: 'row', gap: 10, paddingTop: 12 },
+  secondary: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderRadius: radius.lg,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.card,
+  },
+  secondaryText: { ...type.button, color: color.inkSoft },
+  primary: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderRadius: radius.lg,
+    backgroundColor: color.primary,
+  },
+  primaryOff: { backgroundColor: color.inkFaint, opacity: 0.5 },
+  primaryText: { ...type.button, color: color.onAccent },
+
+  pressed: { opacity: 0.75 },
+});

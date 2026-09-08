@@ -1,13 +1,14 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { color, hairline, type } from '../theme';
+import { color, font, hairline, type } from '../theme';
 
 /** Everywhere the four tabs do not go. */
 export type Destination =
   | 'timeline'
   | 'questions'
   | 'triggers'
+  | 'templates'
   | 'tags'
   | 'dial'
   | 'calendar'
@@ -25,18 +26,23 @@ export type Destination =
  * also need a row here. The other two are reached from the places that raise
  * them: the calendar from the day header's icon, sleep insights from the
  * Personal horizon. A menu listing everywhere is a table of contents; this one
- * lists the three places you decide what the app asks.
+ * lists the places you decide what the app asks.
  */
 export const DESTINATIONS: { key: Destination; label: string; hint: string }[] = [
   {
     key: 'triggers',
-    label: 'Triggers and places',
+    label: 'Triggers',
     hint: 'The parts of your day, and the places a question can be raised at',
   },
   {
     key: 'questions',
     label: 'Questions',
     hint: 'Every question, every nudge, and when each one happens',
+  },
+  {
+    key: 'templates',
+    label: 'Templates',
+    hint: 'Short interviews the app reads out, for capturing one thing properly',
   },
   {
     key: 'dial',
@@ -90,6 +96,6 @@ const styles = StyleSheet.create({
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 15 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   itemText: { flex: 1 },
-  label: { ...type.body, fontFamily: 'InterSemiBold' },
+  label: { ...type.body, fontFamily: font.semibold },
   pressed: { opacity: 0.6 },
 });

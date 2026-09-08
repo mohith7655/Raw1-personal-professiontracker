@@ -1,11 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useSyncExternalStore } from 'react';
+import { raisingPatch, silenceStrayClocks, type Raising } from './lib/askClock';
 import { askTimes } from './lib/asks';
+import { seedJournal } from './lib/seed';
+import type { TimelineKind } from './lib/timeline';
 import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSettings, MAX_DIAL_BASICS, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type Trip } from './types';
+import { tagsIn, type TagScope } from './types';
+import { dayParts } from './lib/slots';
+import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, DIAL_BASICS, dialSeats, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSeat, type DialSettings, MAX_DAY_PARTS, MAX_DIAL_BASICS, MAX_DIAL_HOLD_TAGS, type DayPart, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type Trip, type Template, type Voice, DEFAULT_VOICE } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -32,6 +37,7 @@ const EMPTY: State = {
   hydration: {},
   breaks: DEFAULT_BREAKS,
   asks: [],
+  templates: [],
   dial: DEFAULT_DIAL,
   places: [],
   triggers: [],
@@ -108,6 +114,10 @@ export async function hydrate(nextScope: string) {
  * after the first.
  */
 function migrateIds(loaded: State): State {
+  // Before the ids, because it reads `asks` against `triggers` and `breaks`
+  // and both halves have to be looking at the same journal.
+  loaded = { ...loaded, asks: silenceStrayClocks(loaded) };
+
   const stale = (rows: { id: string }[]) => rows.some((r) => !isUuid(r.id));
   const fix = <T extends { id: string }>(rows: T[]): T[] =>
     rows.map((r) => (isUuid(r.id) ? r : { ...r, id: uuid() }));
@@ -210,6 +220,17 @@ const dayOf = (on?: string) => on ?? dayKey();
 const momentOf = (on?: string) => (on ? epochAt(on, '12:00') : Date.now());
 const clockOf = (on?: string) => (on ? '12:00' : clockNow());
 
+/**
+ * The parts of the day with one of them changed, written out in full.
+ *
+ * The first edit of any kind materialises the list: until then `state.dayParts`
+ * is absent and the five defaults are inferred. Writing the whole thing means
+ * there is exactly one place to read afterwards.
+ */
+function partsWith(state: State, id: string, patch: Partial<DayPart>): DayPart[] {
+  return dayParts(state).map((part) => (part.id === id ? { ...part, ...patch } : part));
+}
+
 export const actions = {
   logSleep(total: number, deep: number, on?: string) {
     const date = dayOf(on);
@@ -222,7 +243,12 @@ export const actions = {
       wake: fromMinutes(bedMin + total * 60),
       source: 'manual',
     };
-    const nights = state.nights.filter((n) => n.date !== date).concat(night);
+    // Whatever was said about how the night felt is not a measurement and is
+    // not being re-entered here, so it survives the hours being corrected.
+    const had = state.nights.find((n) => n.date === date);
+    const nights = state.nights
+      .filter((n) => n.date !== date)
+      .concat(had?.feel ? { ...night, feel: had.feel } : night);
     nights.sort((a, b) => a.date.localeCompare(b.date));
     commit({ ...state, nights: nights.slice(-60) });
   },
@@ -243,7 +269,11 @@ export const actions = {
     if (fresh.length === 0) return;
 
     const replaced = new Set(fresh.map((n) => n.date));
-    const nights = state.nights.filter((n) => !replaced.has(n.date)).concat(fresh);
+    // The watch corrects its own numbers; it has nothing to say about how the
+    // night felt, so a feeling already recorded rides across the correction.
+    const feels = new Map(state.nights.filter((n) => n.feel).map((n) => [n.date, n.feel!]));
+    const kept = fresh.map((n) => (feels.has(n.date) ? { ...n, feel: feels.get(n.date) } : n));
+    const nights = state.nights.filter((n) => !replaced.has(n.date)).concat(kept);
     nights.sort((a, b) => a.date.localeCompare(b.date));
     commit({ ...state, nights: nights.slice(-60) });
   },
@@ -511,8 +541,19 @@ export const actions = {
    * Returns the people it created so the caller can arm their follow-ups —
    * scheduling a notification is not the store's job.
    */
-  saveSpoken(entries: SpokenEntry[]): Person[] {
+  /**
+   * Files what was said.
+   *
+   * `tagIds` are the labels chosen on the way in — held a seat on the dial and
+   * picked one — and they go onto every record that can carry a label. Sleep
+   * and mood cannot: a night is a measurement and a mood is a set of its own
+   * words, and neither has anywhere to put a label. They are filed unlabelled
+   * rather than being refused.
+   */
+  saveSpoken(entries: SpokenEntry[], tagIds?: string[]): Person[] {
     if (entries.length === 0) return [];
+    /** Dropped when empty, so a record filed without labels looks as it did. */
+    const worn = tagIds?.length ? { tagIds } : {};
 
     let next = state;
     const met: Person[] = [];
@@ -551,6 +592,7 @@ export const actions = {
             time: entry.time,
             text: entry.text,
             kind: entry.kind,
+            ...worn,
           };
           next = { ...next, meals: [...next.meals, meal] };
           break;
@@ -567,6 +609,7 @@ export const actions = {
             followUpAt: days > 0 ? inDaysAt(days, '10:00') : null,
             followedUp: false,
             reminderId: null,
+            ...worn,
           };
           met.push(person);
           next = { ...next, people: [person, ...next.people] };
@@ -574,20 +617,34 @@ export const actions = {
         }
 
         case 'idea':
-          next = { ...next, ideas: [{ id: id(), ts: entry.ts, text: entry.text }, ...next.ideas] };
+          next = {
+            ...next,
+            ideas: [{ id: id(), ts: entry.ts, text: entry.text, ...worn }, ...next.ideas],
+          };
           break;
 
         case 'task':
           next = {
             ...next,
-            tasks: [{ id: id(), ts: entry.ts, text: entry.text, done: false }, ...next.tasks],
+            tasks: [
+              { id: id(), ts: entry.ts, text: entry.text, done: false, ...worn },
+              ...next.tasks,
+            ],
           };
           break;
 
         case 'meeting': {
           const meetings = [
             ...next.meetings,
-            { id: id(), date: entry.date, time: entry.time, title: entry.text, attended: false },
+            {
+              id: id(),
+              date: entry.date,
+              time: entry.time,
+              title: entry.text,
+              attended: false,
+              ...(entry.note ? { note: entry.note } : {}),
+              ...worn,
+            },
           ].sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
           next = { ...next, meetings };
           break;
@@ -597,6 +654,124 @@ export const actions = {
 
     commit(next);
     return met;
+  },
+
+  // ── one row of the journal, whatever list it lives in ─────────────────
+
+  /**
+   * Rewrites what a record says.
+   *
+   * The journal could be written into from six places and edited from none:
+   * a meal typed with a typo, a transcript that came back as something nobody
+   * said, an idea worth sharpening — all of it was permanent the moment it
+   * landed. Which also made the transcription failures this app is careful
+   * about unfixable, and a record you cannot correct is one you stop trusting.
+   *
+   * Sleep and emotion take no text: a night is hours and a day's mood is a set
+   * of labels, and neither has a sentence to rewrite. They can still be
+   * removed.
+   */
+  editEntry(kind: TimelineKind, rowId: string, text: string) {
+    const said = text.trim();
+    if (!said) return;
+    switch (kind) {
+      case 'Meal':
+        commit({
+          ...state,
+          meals: state.meals.map((m) => (m.id === rowId ? { ...m, text: said } : m)),
+        });
+        break;
+      case 'Person':
+        commit({
+          ...state,
+          // The note is the record and the name is only an index into it, so
+          // the index is re-derived rather than left describing the old words.
+          people: state.people.map((p) =>
+            p.id === rowId ? { ...p, note: said, name: personName(said) } : p,
+          ),
+        });
+        break;
+      case 'Idea':
+        commit({
+          ...state,
+          ideas: state.ideas.map((i) => (i.id === rowId ? { ...i, text: said } : i)),
+        });
+        break;
+      case 'Task':
+        commit({
+          ...state,
+          tasks: state.tasks.map((t) => (t.id === rowId ? { ...t, text: said } : t)),
+        });
+        break;
+      case 'Meeting':
+        commit({
+          ...state,
+          meetings: state.meetings.map((m) => (m.id === rowId ? { ...m, title: said } : m)),
+        });
+        break;
+      case 'Sleep':
+      case 'Emotion':
+        break;
+    }
+  },
+
+  /**
+   * Takes a record off the journal.
+   *
+   * Removing a night removes the night; removing a mood clears that day's
+   * labels, because the day's moods are one row and a timeline entry is the
+   * whole of it. Everything else drops the single record.
+   */
+  removeEntry(kind: TimelineKind, rowId: string) {
+    switch (kind) {
+      case 'Meal':
+        commit({ ...state, meals: state.meals.filter((m) => m.id !== rowId) });
+        break;
+      case 'Person':
+        commit({ ...state, people: state.people.filter((p) => p.id !== rowId) });
+        break;
+      case 'Idea':
+        commit({ ...state, ideas: state.ideas.filter((i) => i.id !== rowId) });
+        break;
+      case 'Task':
+        commit({ ...state, tasks: state.tasks.filter((t) => t.id !== rowId) });
+        break;
+      case 'Meeting':
+        commit({ ...state, meetings: state.meetings.filter((m) => m.id !== rowId) });
+        break;
+      case 'Sleep':
+        commit({ ...state, nights: state.nights.filter((n) => n.date !== rowId) });
+        break;
+      case 'Emotion': {
+        const { [rowId]: _cleared, ...rest } = state.emotions;
+        commit({ ...state, emotions: rest });
+        break;
+      }
+    }
+  },
+
+  /** Marks a meeting attended, or takes the mark off. */
+  toggleAttended(meetingId: string) {
+    commit({
+      ...state,
+      meetings: state.meetings.map((m) =>
+        m.id === meetingId ? { ...m, attended: !m.attended } : m,
+      ),
+    });
+  },
+
+  /**
+   * Replaces the journal with a seeded one, for testing against.
+   *
+   * One commit, not six hundred. Every action here writes the journal to disk
+   * and wakes every screen watching it, so building this a record at a time
+   * would be a visible freeze on a real phone.
+   *
+   * It replaces rather than merges, and the screen that offers it says so
+   * twice: a test journal mixed into a real one cannot be separated again.
+   */
+  loadTestJournal() {
+    commit({ ...state, ...seedJournal() });
   },
 
   setReminders(patch: Partial<Reminders>) {
@@ -688,9 +863,23 @@ export const actions = {
     anchor?: AskAnchor,
     aspects?: {
       responseFormat?: Ask['responseFormat'];
+      responseFormats?: Ask['responseFormats'];
       withEmotion?: boolean;
       withEnergy?: boolean;
       options?: string[];
+      /** A glyph per choice, by label — see `Ask.optionEmoji`. */
+      optionEmoji?: Record<string, string>;
+      /** Whether an answer may carry one choice or several. */
+      choiceMode?: 'one' | 'many';
+      followUpYes?: string;
+      followUpNo?: string;
+      followUpMap?: Record<string, string>;
+      flowMode?: 'simple' | 'flow';
+      /** What a detailed question opens with — see `Ask.startQuestion`. */
+      startQuestion?: string;
+      flowSteps?: Ask['flowSteps'];
+      blockAfter?: number;
+      noClock?: boolean;
     },
   ): Ask {
     const ask: Ask = {
@@ -701,13 +890,84 @@ export const actions = {
       enabled: true,
       ...(anchor ? { anchor } : {}),
       ...(aspects?.responseFormat ? { responseFormat: aspects.responseFormat } : {}),
+      ...(aspects?.responseFormats?.length ? { responseFormats: aspects.responseFormats } : {}),
       ...(aspects?.withEmotion ? { withEmotion: aspects.withEmotion } : {}),
       ...(aspects?.withEnergy ? { withEnergy: aspects.withEnergy } : {}),
       ...(aspects?.options?.length ? { options: aspects.options } : {}),
+      ...(aspects?.options?.length && aspects.optionEmoji
+        && Object.keys(aspects.optionEmoji).length
+        ? { optionEmoji: aspects.optionEmoji }
+        : {}),
+      // Absent is `many`, so only the narrower answer is worth storing.
+      ...(aspects?.options?.length && aspects.choiceMode === 'one'
+        ? { choiceMode: 'one' as const }
+        : {}),
+      ...(aspects?.followUpYes ? { followUpYes: aspects.followUpYes } : {}),
+      ...(aspects?.followUpNo ? { followUpNo: aspects.followUpNo } : {}),
+      ...(aspects?.followUpMap ? { followUpMap: aspects.followUpMap } : {}),
+      ...(aspects?.blockAfter ? { blockAfter: aspects.blockAfter } : {}),
+      ...(aspects?.noClock ? { noClock: true } : {}),
+      ...(aspects?.flowMode ? { flowMode: aspects.flowMode } : {}),
+      ...(aspects?.startQuestion?.trim()
+        ? { startQuestion: aspects.startQuestion.trim() }
+        : {}),
+      ...(aspects?.flowSteps?.length ? { flowSteps: aspects.flowSteps } : {}),
     };
     const next = { ...state, asks: [...state.asks, ask] };
     commit({ ...next, asks: settleAsks(next) });
     return ask;
+  },
+
+  /**
+   * Moves the hour one part of the day begins at.
+   *
+   * The five parts are what a check-in is scheduled against, so this is not a
+   * display setting: moving morning to 06:00 moves when the morning check-in
+   * is due, when it counts as missed, and which part of the rail an entry
+   * filed at 05:00 sits under.
+   */
+  setSlotTime(slot: string, time: string) {
+    commit({ ...state, dayParts: partsWith(state, slot, { time }) });
+  },
+
+  /** Renames one part of the day. Its id, and so its history, is untouched. */
+  renameDayPart(id: string, label: string) {
+    const next = label.trim();
+    if (!next) return;
+    commit({ ...state, dayParts: partsWith(state, id, { label: next }) });
+  },
+
+  /**
+   * Adds a part of the day.
+   *
+   * Its id is minted rather than taken from the label, so two parts may share
+   * a name and renaming one never moves another's answered check-ins onto it.
+   */
+  addDayPart(label: string, time: string): DayPart | null {
+    const named = label.trim();
+    if (!named) return null;
+    const parts = dayParts(state);
+    if (parts.length >= MAX_DAY_PARTS) return null;
+    const part: DayPart = { id: id(), label: named, time };
+    commit({ ...state, dayParts: [...parts, part] });
+    return part;
+  },
+
+  /**
+   * Removes a part of the day.
+   *
+   * Never the last one: a day divided into nothing has no rail to draw and no
+   * check-in to open, and every screen that reads the parts would be looking
+   * at an empty list.
+   *
+   * The check-ins already closed against it are left where they are. They are
+   * a record of a day that happened, and rewriting the journal to match a
+   * schedule changed afterwards would be the app editing history.
+   */
+  removeDayPart(partId: string) {
+    const parts = dayParts(state);
+    if (parts.length <= 1) return;
+    commit({ ...state, dayParts: parts.filter((part) => part.id !== partId) });
   },
 
   updateAsk(askId: string, patch: Partial<Omit<Ask, 'id'>>) {
@@ -716,6 +976,35 @@ export const actions = {
       asks: state.asks.map((a) => (a.id === askId ? { ...a, ...patch } : a)),
     };
     commit({ ...next, asks: settleAsks(next) });
+  },
+
+  /**
+   * Changes what raises a question, and keeps its clock honest about it.
+   *
+   * The pair matters. `noClock` says whether the hour stored against a
+   * question is one somebody picked or only the fallback it drops back to, and
+   * putting a question on a routine or a fence is exactly the moment that
+   * answer changes. It used to be written once, by the new-question form, and
+   * never again — so a question moved onto a routine afterwards went on
+   * arriving at its old hour for ever. See `raisingPatch`.
+   */
+  setAskRaising(askId: string, raising: Raising) {
+    const ask = state.asks.find((a) => a.id === askId);
+    if (!ask) return;
+    actions.updateAsk(askId, raisingPatch(ask, raising));
+  },
+
+  /**
+   * Sets the hour a question is asked at — which is also how it gets a clock
+   * back.
+   *
+   * Picking a time is the definition of having one. Without this, a question a
+   * routine used to raise stayed marked `noClock` after somebody gave it an
+   * hour, and both the scheduler and the check-in queue went on skipping it:
+   * the time picked did nothing, and nothing on screen said why.
+   */
+  setAskTime(askId: string, time: string) {
+    actions.updateAsk(askId, { time, noClock: undefined });
   },
 
   // ── the capture dial ──────────────────────────────────────────────────
@@ -741,6 +1030,140 @@ export const actions = {
     commit({ ...state, dial: { ...state.dial, basics } });
   },
 
+  /**
+   * Renames one seat, built-in or made.
+   *
+   * A built-in keeps its entry in `DIAL_BASICS` and gains an override, so the
+   * kind behind the word is untouched; a made seat simply carries its own
+   * label. Clearing the name puts a built-in back to the app's word rather
+   * than leaving a blank seat on the ring — there is no useful state where a
+   * seat has no name, and the app's word is the one thing certain to exist.
+   */
+  renameDialSeat(key: string, label: string) {
+    const next = label.trim();
+    const made = (state.dial.customSeats ?? []).some((seat) => seat.key === key);
+    if (made) {
+      // A made seat has nothing to fall back to, so an empty name is refused
+      // rather than applied. Deleting is `removeDialSeat`, and it is a
+      // different intention from clearing the field while typing.
+      if (!next) return;
+      actions.updateDialSeat(key, { label: next });
+      return;
+    }
+    const labels = { ...(state.dial.labels ?? {}) };
+    if (next && next !== DIAL_BASICS.find((b) => b.key === key)?.label) labels[key] = next;
+    else delete labels[key];
+    commit({ ...state, dial: { ...state.dial, labels } });
+  },
+
+  /**
+   * Makes a seat and returns it, so it can be put on the ring on the spot.
+   *
+   * Null when the name is already taken — by another made seat or by one of
+   * the app's own, under whatever it is currently called. Two seats reading
+   * the same word under a thumb is a choice the user cannot make, and the arc
+   * gives no room to tell them apart.
+   */
+  addDialSeat(label: string, type?: EntryType, tagIds?: string[]): DialSeat | null {
+    const next = label.trim();
+    if (!next) return null;
+    const taken = dialSeats(state.dial).some(
+      (seat) => seat.label.toLowerCase() === next.toLowerCase(),
+    );
+    if (taken) return null;
+
+    // The filing goes to `seatFiling` like every other seat's, not onto the
+    // seat: two places to read it from is two places for them to disagree,
+    // and the one on the seat could not then be cleared — an absent override
+    // falls back to it, so "no labels" would keep reading as the first set.
+    const seat: DialSeat = { key: `seat:${id()}`, label: next, type };
+    commit({
+      ...state,
+      dial: {
+        ...state.dial,
+        customSeats: [...(state.dial.customSeats ?? []), seat],
+        ...(tagIds?.length
+          ? { seatFiling: { ...(state.dial.seatFiling ?? {}), [seat.key]: { tagIds } } }
+          : {}),
+      },
+    });
+    return seat;
+  },
+
+  /**
+   * Where one seat files what is said — any seat, the app's own included.
+   *
+   * Stored against the key rather than on the seat so a built-in can carry it
+   * without being copied into `customSeats`, which would fork it from the kind
+   * behind it. Filing nothing is stored as nothing: an empty entry and an
+   * absent one mean the same, and only one of them survives a round trip.
+   */
+  setDialSeatFiling(key: string, filing: { categoryId?: string; tagIds?: string[] }) {
+    const seatFiling = { ...(state.dial.seatFiling ?? {}) };
+    const tagIds = filing.tagIds?.length ? filing.tagIds : undefined;
+    if (filing.categoryId || tagIds) seatFiling[key] = { categoryId: filing.categoryId, tagIds };
+    else delete seatFiling[key];
+    // And the copy a made seat carried before filing lived here, so clearing
+    // the labels does not fall back through to the ones it was made with.
+    const customSeats = (state.dial.customSeats ?? []).map((seat) =>
+      seat.key === key && (seat.tagIds || seat.categoryId)
+        ? { ...seat, tagIds: undefined, categoryId: undefined }
+        : seat,
+    );
+    commit({ ...state, dial: { ...state.dial, seatFiling, customSeats } });
+  },
+
+  /**
+   * Moves a seat within the arrangement, which is also the ring's order.
+   *
+   * Over every seat, not only the ones on the ring: the arrangement is the
+   * list you rearrange, and a drag that could only land between the chosen
+   * three would refuse most of the row for no reason the row shows.
+   *
+   * Materialised from the current order on the first move, because until then
+   * there is no stored arrangement — only the app's, which is implied by an
+   * empty list and cannot be spliced.
+   *
+   * Out-of-range indices are ignored rather than clamped: a drop outside the
+   * grid is a drag abandoned, and sliding the seat to the nearest end instead
+   * would move something the user was in the middle of deciding not to move.
+   */
+  moveDialSeat(from: number, to: number) {
+    const keys = dialSeats(state.dial).map((seat) => seat.key);
+    if (from === to) return;
+    if (from < 0 || from >= keys.length || to < 0 || to >= keys.length) return;
+    const seatOrder = [...keys];
+    const [moved] = seatOrder.splice(from, 1);
+    seatOrder.splice(to, 0, moved);
+    commit({ ...state, dial: { ...state.dial, seatOrder } });
+  },
+
+  /** Changes what a made seat is called, files as, or files under. */
+  updateDialSeat(key: string, patch: Partial<Omit<DialSeat, 'key'>>) {
+    const customSeats = (state.dial.customSeats ?? []).map((seat) =>
+      seat.key === key ? { ...seat, ...patch } : seat,
+    );
+    commit({ ...state, dial: { ...state.dial, customSeats } });
+  },
+
+  /**
+   * Deletes a made seat, and takes it off the ring on the way out.
+   *
+   * Both halves, because `basics` holds keys: a seat deleted but still listed
+   * would resolve to nothing and quietly shorten the ring to two, which reads
+   * as the dial having lost a seat rather than as the seat having been
+   * deleted. Built-in seats are never deleted — they are unticked.
+   */
+  removeDialSeat(key: string) {
+    const customSeats = (state.dial.customSeats ?? []).filter((seat) => seat.key !== key);
+    const basics = state.dial.basics.filter((k) => k !== key);
+    // Its filing too: keys are minted per seat and never reused, so an entry
+    // left behind is one nothing can ever read again.
+    const seatFiling = { ...(state.dial.seatFiling ?? {}) };
+    delete seatFiling[key];
+    commit({ ...state, dial: { ...state.dial, customSeats, basics, seatFiling } });
+  },
+
   /** Lets one question onto the outer ring, or takes it off. */
   toggleDialQuestion(promptId: string) {
     const current = state.dial.questionIds ?? [];
@@ -748,6 +1171,21 @@ export const actions = {
       ? current.filter((id) => id !== promptId)
       : [...current, promptId];
     commit({ ...state, dial: { ...state.dial, questionIds } });
+  },
+
+  /**
+   * Lets one label onto the layer under a held seat, or takes it off.
+   *
+   * Oldest out when full, the same way the inner ring's seats work: the cap is
+   * the arc under one seat, and refusing the tap would leave the user to work
+   * out which of four to drop before they can add a fifth.
+   */
+  toggleDialHoldTag(tagId: string) {
+    const current = state.dial.holdTagIds ?? [];
+    const holdTagIds = current.includes(tagId)
+      ? current.filter((id) => id !== tagId)
+      : [...current, tagId].slice(-MAX_DIAL_HOLD_TAGS);
+    commit({ ...state, dial: { ...state.dial, holdTagIds } });
   },
 
   // ── places and triggers ───────────────────────────────────────────────
@@ -873,6 +1311,75 @@ export const actions = {
     });
   },
 
+  /**
+   * How a night left you, kept on the night itself.
+   *
+   * Only where there is a night to hang it on: the answer is about a stretch
+   * of sleep, and a feeling filed against a date with no sleep on it would be
+   * a record of nothing. Tapping a face already chosen clears it, the same way
+   * the day's scales work.
+   */
+  setNightFeel(date: string, part: DayFeel) {
+    const night = state.nights.find((n) => n.date === date);
+    if (!night) return;
+    const feel: DayFeel = { ...(night.feel ?? {}), ...part };
+    for (const key of ['mood', 'energy'] as const) {
+      if (feel[key] === undefined) delete feel[key];
+    }
+    if (feel.tagIds && feel.tagIds.length === 0) delete feel.tagIds;
+    const empty = Object.keys(feel).length === 0;
+    commit({
+      ...state,
+      nights: state.nights.map((n) =>
+        n.date === date ? { ...n, ...(empty ? { feel: undefined } : { feel }) } : n,
+      ),
+    });
+  },
+
+  /**
+   * Corrects the hours of a night by hand.
+   *
+   * `total` is recomputed rather than kept, because the two are one fact said
+   * twice: a card reading "3.9h slept · 01:46 → 05:39" with an unrelated span
+   * in it is a card arguing with itself, and the hours are what the reader just
+   * typed. Crossing midnight is the ordinary case here, not an edge one — a
+   * night that begins at 23:40 and ends at 07:10 is seven and a half hours, not
+   * minus sixteen.
+   *
+   * `deep` is clamped rather than scaled. It is a measurement, and the honest
+   * thing to do with a measurement contradicted by a correction is to cap it,
+   * not to invent a new one in proportion.
+   *
+   * Filed as `manual`, which is what protects it: `importNights` replaces only
+   * the nights a watch wrote, so a window fixed by hand is not overwritten by
+   * the next read of the same night.
+   */
+  setNightHours(date: string, bed: string, wake: string) {
+    const night = state.nights.find((n) => n.date === date);
+    if (!night) return;
+    const from = minutesOfDay(bed);
+    const to = minutesOfDay(wake);
+    const total = ((to >= from ? to - from : to + 24 * 60 - from) / 60);
+    commit({
+      ...state,
+      nights: state.nights.map((n) =>
+        n.date === date
+          ? { ...n, bed, wake, total, deep: Math.min(n.deep, total), source: 'manual' as const }
+          : n,
+      ),
+    });
+  },
+
+  /** Puts a tag on how the night felt, or takes it off. */
+  toggleNightFeelTag(date: string, tagId: string) {
+    const night = state.nights.find((n) => n.date === date);
+    if (!night) return;
+    const ids = night.feel?.tagIds ?? [];
+    actions.setNightFeel(date, {
+      tagIds: ids.includes(tagId) ? ids.filter((id) => id !== tagId) : [...ids, tagId],
+    });
+  },
+
   setFeel(date: string, part: DayFeel) {
     const current = state.feels[date] ?? {};
     const next: DayFeel = { ...current, ...part };
@@ -966,21 +1473,26 @@ export const actions = {
   },
 
   /**
-   * Drops a routine and lets its triggers go free.
+   * Drops a routine and everything filed inside it.
    *
-   * Not delete: a routine is a grouping over triggers that exist in their own
-   * right, and losing "Workday" should cost you the switch, not the six things
-   * it was switching. They come back as ungrouped, still carrying their own
-   * enabled state — which is the state they had before anyone grouped them.
+   * The triggers go too, and that is the change: they used to be set free
+   * instead, on the reasoning that losing "Workday" should cost you the switch
+   * and not the six things it was switching. But a free trigger is drawn
+   * nowhere, so `adoptTriggers` now picks every one of them straight back up
+   * into a routine — and when the routine being deleted was the one it builds,
+   * it was rebuilt under the same name holding the same triggers in the same
+   * render. Delete did its work and left no trace of having done it.
+   *
+   * So a routine holds its contents rather than merely pointing at them, and
+   * deleting it is a real deletion. The screen says what will go before it
+   * asks; see the footer of `RoutineRow`.
    */
   removeRoutine(routineId: string) {
     commit({
       ...state,
       routines: state.routines.filter((r) => r.id !== routineId),
-      triggers: state.triggers.map((t) =>
-        t.routineId === routineId ? { ...t, routineId: undefined } : t,
-      ),
-      // The blocks go with it. Unlike a trigger, a block has no life outside
+      triggers: state.triggers.filter((t) => t.routineId !== routineId),
+      // The blocks go the same way, and always did. A block has no life outside
       // its routine — it was made on that card, it took that card's days and
       // switch, and left behind it would be a pair of notifications governed
       // by nothing the screen still draws.
@@ -1039,11 +1551,130 @@ export const actions = {
     return routine;
   },
 
+  /**
+   * Puts every trigger that belongs to no routine into one.
+   *
+   * A trigger outside a routine was a moment filed nowhere: nothing in the app
+   * drew it — the Triggers screen lists triggers under the routine that holds
+   * them and has no heading for the rest — while it went on firing. So the one
+   * kind of thing that decides when a question is asked was also the one kind
+   * you could not find to change or switch off.
+   *
+   * The holding routine must be switched on and run every day, and is made
+   * that way if it does not already exist. That is not a preference, it is the
+   * only shape that leaves the triggers firing exactly as they did: a trigger
+   * in no routine answers to itself alone, and one in a routine answers to the
+   * routine too — so adopting them into a routine that was off, or that ran on
+   * weekdays, would silence reminders as a side effect of tidying them up. See
+   * `triggerLive`.
+   *
+   * Runs once — the second call finds nothing ungrouped and returns null — so
+   * it is safe on every mount.
+   */
+  adoptTriggers(label: string): Routine | null {
+    const orphans = state.triggers.filter((t) => !t.routineId);
+    if (orphans.length === 0) return null;
+
+    const usable = state.routines.find(
+      (r) => r.label === label && r.enabled && (r.days === undefined || r.days.length === 7),
+    );
+    const routine: Routine = usable ?? { id: id(), label, enabled: true };
+    const taken = new Set(orphans.map((t) => t.id));
+
+    commit({
+      ...state,
+      routines: usable ? state.routines : [...state.routines, routine],
+      triggers: state.triggers.map((t) =>
+        taken.has(t.id) ? { ...t, routineId: routine.id } : t,
+      ),
+    });
+    return routine;
+  },
+
   /** Moves a trigger into a routine, or out of the one it is in. */
   setTriggerRoutine(triggerId: string, routineId: string | undefined) {
     commit({
       ...state,
       triggers: state.triggers.map((t) => (t.id === triggerId ? { ...t, routineId } : t)),
+    });
+  },
+
+  // ── templates ─────────────────────────────────────────────────────────
+
+  /**
+   * A named interview, made by naming it.
+   *
+   * Empty rather than pre-filled with a question: a template with one blank
+   * step reads as a template with a step, and the list of them is read by the
+   * count. Nothing is scheduled here — see `Template` for why this is not an
+   * `Ask`.
+   */
+  addTemplate(label: string, type: EntryType = 'idea', voice: Voice = DEFAULT_VOICE): Template | null {
+    const name = label.trim();
+    if (!name) return null;
+    const template: Template = { id: id(), label: name, type, questions: [], voice };
+    commit({ ...state, templates: [...state.templates, template] });
+    return template;
+  },
+
+  updateTemplate(templateId: string, patch: Partial<Omit<Template, 'id'>>) {
+    commit({
+      ...state,
+      templates: state.templates.map((t) => (t.id === templateId ? { ...t, ...patch } : t)),
+    });
+  },
+
+  removeTemplate(templateId: string) {
+    commit({ ...state, templates: state.templates.filter((t) => t.id !== templateId) });
+  },
+
+  /** Adds one question to the end of a template's spine. */
+  addTemplateQuestion(templateId: string, question: string) {
+    const asked = question.trim();
+    if (!asked) return;
+    commit({
+      ...state,
+      templates: state.templates.map((t) =>
+        t.id === templateId ? { ...t, questions: [...t.questions, asked] } : t,
+      ),
+    });
+  },
+
+  /**
+   * Rewords one question, or takes it out when the new wording is nothing.
+   *
+   * Clearing a question is how it is deleted: the row is a text field, and a
+   * field you have emptied has been emptied on purpose. A separate ✕ on every
+   * step would be a second control saying the same thing.
+   */
+  setTemplateQuestion(templateId: string, at: number, question: string) {
+    const asked = question.trim();
+    commit({
+      ...state,
+      templates: state.templates.map((t) =>
+        t.id === templateId
+          ? {
+              ...t,
+              questions: asked
+                ? t.questions.map((q, i) => (i === at ? asked : q))
+                : t.questions.filter((_, i) => i !== at),
+            }
+          : t,
+      ),
+    });
+  },
+
+  /** Moves one question up or down its spine — the order is the interview. */
+  moveTemplateQuestion(templateId: string, at: number, by: -1 | 1) {
+    const template = state.templates.find((t) => t.id === templateId);
+    if (!template) return;
+    const to = at + by;
+    if (to < 0 || to >= template.questions.length) return;
+    const questions = [...template.questions];
+    [questions[at], questions[to]] = [questions[to], questions[at]];
+    commit({
+      ...state,
+      templates: state.templates.map((t) => (t.id === templateId ? { ...t, questions } : t)),
     });
   },
 
@@ -1054,10 +1685,25 @@ export const actions = {
    * two tags reading "knowledge" are indistinguishable in a list, and picking
    * the wrong one is a mistake with no visible symptom.
    */
-  addTag(label: string, icon: string, color: string, parentId?: string, kind?: TagKind): Tag | null {
+  addTag(
+    label: string,
+    icon: string,
+    color: string,
+    parentId?: string,
+    kind?: TagKind,
+    scope: TagScope = 'question',
+  ): Tag | null {
     const name = label.trim();
     if (!name) return null;
-    if (state.tags.some((t) => t.label.toLowerCase() === name.toLowerCase())) return null;
+    // Per vocabulary, not across both: a routine called Work and a question
+    // filed under Work are different words about different things, and
+    // refusing the second because the first exists would be the two pools
+    // still being one.
+    if (
+      tagsIn(state.tags, scope).some((t) => t.label.toLowerCase() === name.toLowerCase())
+    ) {
+      return null;
+    }
 
     const tagKind: TagKind = kind ?? (icon === 'box' || icon === 'folder' ? 'category' : 'tag');
     const tag: Tag = {
@@ -1067,6 +1713,7 @@ export const actions = {
       color,
       kind: tagKind,
       ...(parentId ? { parentId } : {}),
+      ...(scope !== 'question' ? { scope } : {}),
     };
     commit({ ...state, tags: [...state.tags, tag] });
     return tag;
@@ -1260,6 +1907,53 @@ export const actions = {
         const { tagIds: _removed, ...withoutTags } = trigger;
         return withoutTags;
       }),
+    });
+  },
+
+  /**
+   * Puts a question on every block of one routine, and on no others.
+   *
+   * Assignment rather than a toggle, because this is what "ask this during my
+   * workday" means: the whole routine, not a block of it picked out by hand.
+   * A routine has no single time of its own — its blocks are its times — so
+   * the only honest reading of putting a question on one is putting it on each
+   * of them.
+   *
+   * Idempotent, and it clears the question off the blocks of every other
+   * routine on the way past: moving a question from Workday to Weekend has to
+   * take it off the Workday blocks too, or it ends up asked by both.
+   *
+   * Passing no routine takes it off every block, which is what choosing a
+   * different way to be asked does to a question that used to run on one.
+   */
+  setAskOnRoutineBlocks(askIdToSet: string, routineId?: string, slotIds?: string[]) {
+    commit({
+      ...state,
+      breaks: {
+        ...state.breaks,
+        slots: state.breaks.slots.map((slot) => {
+          const current = slot.askIds ?? [];
+          // `slotIds` narrows the routine to some of its blocks. Absent means
+          // all of them, which is what this did before a question could belong
+          // to one moment of a routine rather than to the routine itself.
+          const wanted =
+            !!routineId &&
+            slot.routineId === routineId &&
+            (slotIds === undefined || slotIds.includes(slot.id));
+          if (wanted === current.includes(askIdToSet)) return slot;
+          const askIds = wanted
+            ? [...current, askIdToSet]
+            : current.filter((a) => a !== askIdToSet);
+          // Dropped rather than stored empty, matching toggleAskOnBlock: a
+          // block that asks nothing looks like every block written before
+          // blocks could ask anything.
+          if (askIds.length === 0) {
+            const { askIds: _gone, ...without } = slot;
+            return without;
+          }
+          return { ...slot, askIds };
+        }),
+      },
     });
   },
 

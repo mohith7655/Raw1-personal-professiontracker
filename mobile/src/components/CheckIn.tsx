@@ -18,8 +18,9 @@ import { PLACES_SUPPORTED } from '../places';
 import { Prompt, promptsFor, skippedId, SLOT_GREETING, slotOf } from '../lib/prompts';
 import { armFollowUp, cancelFollowUp } from '../notify';
 import { actions, feelFor, getState, useStore } from '../store';
-import { color, hairline, radius, TRANSITION_MS, type } from '../theme';
+import { color, font, hairline, radius, TRANSITION_MS, type } from '../theme';
 import {
+  tagsIn,
   ENERGY_FACES,
   ENERGY_WORDS,
   MOOD_FACES,
@@ -35,6 +36,8 @@ import { joinDraft } from '../voice';
 import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
 import { TagRow } from './TagRow';
+import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
+import { fileEntry as file } from '../lib/fileEntry';
 import { TagManager } from './TagManager';
 import { MicButton } from './MicButton';
 
@@ -65,6 +68,21 @@ type Draft = {
 };
 
 const EMPTY: Draft = { text: '', total: '', deep: '', tags: [], tagIds: [] };
+
+/**
+ * A draft that opens on the filing the question already carries.
+ *
+ * The picker below used to start blank on every answer, so a question filed
+ * under Health · #Tasks when it was written asked for both again at the moment
+ * of answering it — work already done, presented as still to do. Its labels
+ * were quietly merged back in on the way to the journal, which made the
+ * question read as unfiled and file correctly anyway: the worst of both.
+ *
+ * A routine's or a trigger's own labels ride in on `prompt.tagIds` too, so
+ * they are visible here rather than appearing on the record afterwards.
+ */
+const draftFor = (prompt: Prompt, drafts: Record<string, Draft>): Draft =>
+  drafts[prompt.id] ?? { ...EMPTY, tagIds: prompt.tagIds ?? [] };
 
 /**
  * The check-in â€” what the app asks when you open it.
@@ -125,7 +143,7 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
     }).start();
   }, [enter]);
 
-  const slot = slotOf();
+  const slot = slotOf(new Date(), state);
   // Today's queue was frozen by the caller when the sheet opened, so it does
   // not shift under a half-typed answer. A past day is derived here instead:
   // there is no queue to preserve, and it should reflect the journal as it is.
@@ -163,8 +181,16 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
     [step],
   );
 
-  const patch = React.useCallback((id: string, part: Partial<Draft>) => {
-    setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY), ...part } }));
+  /**
+   * The prompt as well as the id, so the first edit starts from the question's
+   * own filing rather than from blank — see `draftFor`. Without it, touching
+   * anything at all silently dropped the labels the picker was showing.
+   */
+  const patch = React.useCallback((prompt: Prompt, part: Partial<Draft>) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [prompt.id]: { ...draftFor(prompt, prev), ...part },
+    }));
   }, []);
 
   // Leaving by any door drops the keyboard first, so the page is not animating
@@ -210,7 +236,7 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
     for (const prompt of shown) {
       if (prompt.personId) continue;
 
-      const draft = drafts[prompt.id] ?? EMPTY;
+      const draft = draftFor(prompt, drafts);
 
       if (prompt.type === 'sleep') {
         const hours = Number(draft.total);
@@ -239,7 +265,10 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
             prompt,
             finalContent || (draft.mood !== undefined ? `Mood: ${draft.mood}/5` : 'Answered'),
             on,
-            withAttached(prompt, draft.tagIds),
+            // What the picker shows, and only that. It opens on the
+            // question's own labels, so merging them in again here would mean
+            // a label taken off on screen came back on the record.
+            draft.tagIds,
           );
         }
       }
@@ -278,7 +307,7 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
             // page is holding one.
             p.type === 'emotion'
             ? feel.mood !== undefined || feel.energy !== undefined
-            : hasAnswer(p, drafts[p.id] ?? EMPTY),
+            : hasAnswer(p, draftFor(p, drafts)),
       )
       .map((p) => p.id),
   );
@@ -311,7 +340,7 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
           >
             <Text style={[styles.stepArrow, !canGoBack && styles.stepArrowOff]}>â€¹</Text>
           </Pressable>
-          <Text style={[type.label, styles.greeting]}>
+          <Text style={[type.eyebrow, styles.greeting]}>
             {back === 0 ? `${SLOT_GREETING[slot]} Â· ${todayLabel()}` : `Filling in Â· ${rowDate(date)}`}
           </Text>
           <Pressable
@@ -372,8 +401,8 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
                   <Answer
                     prompt={prompt}
                     state={state}
-                    draft={drafts[prompt.id] ?? EMPTY}
-                    onChange={(part) => patch(prompt.id, part)}
+                    draft={draftFor(prompt, drafts)}
+                    onChange={(part) => patch(prompt, part)}
                     resolution={resolved[prompt.id]}
                     onResolve={(label) => setResolved((prev) => ({ ...prev, [prompt.id]: label }))}
                     onSkip={() => skip(prompt.id)}
@@ -454,6 +483,8 @@ function Answer({
   feel: DayFeel;
 }) {
   const speak = (spoken: string) => onChange({ text: joinDraft(draft.text, spoken) });
+  /** Which step of a question flow is being answered now. */
+  const [activeFlowIdx, setActiveFlowIdx] = React.useState(0);
 
   // â”€â”€ a due follow-up: three plain outcomes, committed on tap â”€â”€
   if (prompt.type === 'person' && prompt.personId) {
@@ -564,7 +595,7 @@ function Answer({
           }}
         />
         <TagRow
-          tags={state.tags}
+          tags={tagsIn(state.tags, 'question')}
           chosen={feel.tagIds ?? []}
           onToggle={(tagId) => actions.toggleFeelTag(date, tagId)}
         />
@@ -573,51 +604,81 @@ function Answer({
   }
 
   const none = NO_ANSWER[prompt.type];
-  const format = prompt.responseFormat ?? 'text';
+  const formats = prompt.responseFormats && prompt.responseFormats.length > 0
+    ? prompt.responseFormats
+    : [prompt.responseFormat ?? 'text'];
   const customOptions = prompt.options ?? [];
+
+  const hasYesNo = formats.includes('yesno');
+  const hasRating = formats.includes('rating');
+  const hasChoice = formats.includes('choice') || customOptions.length > 0;
+  /**
+   * Whether the answer may carry only one of the choices.
+   *
+   * Absent is `many`, which is what choices have always done — see
+   * `Ask.choiceMode`. Reading it any other way would silently narrow every
+   * question written before the setting existed.
+   */
+  const onlyOne = prompt.choiceMode === 'one';
 
   return (
     <View style={styles.answer}>
       {/* 1. Yes / No Format */}
-      {format === 'yesno' && (
-        <View style={styles.yesNoRow}>
-          <Pressable
-            onPress={() => onChange({ yesno: draft.yesno === 'yes' ? undefined : 'yes' })}
-            style={[
-              styles.yesNoBtn,
-              draft.yesno === 'yes' && styles.yesNoBtnSelected,
-            ]}
-          >
-            <Text
+      {hasYesNo && (
+        <View style={{ marginBottom: 12 }}>
+          <View style={styles.yesNoRow}>
+            <Pressable
+              onPress={() => onChange({ yesno: draft.yesno === 'yes' ? undefined : 'yes' })}
               style={[
-                styles.yesNoBtnText,
-                draft.yesno === 'yes' && styles.yesNoBtnTextSelected,
+                styles.yesNoBtn,
+                draft.yesno === 'yes' && styles.yesNoBtnSelected,
               ]}
             >
-              âœ“ Yes
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => onChange({ yesno: draft.yesno === 'no' ? undefined : 'no' })}
-            style={[
-              styles.yesNoBtn,
-              draft.yesno === 'no' && styles.yesNoBtnSelected,
-            ]}
-          >
-            <Text
+              <Text
+                style={[
+                  styles.yesNoBtnText,
+                  draft.yesno === 'yes' && styles.yesNoBtnTextSelected,
+                ]}
+              >
+                ✓ Yes
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => onChange({ yesno: draft.yesno === 'no' ? undefined : 'no' })}
               style={[
-                styles.yesNoBtnText,
-                draft.yesno === 'no' && styles.yesNoBtnTextSelected,
+                styles.yesNoBtn,
+                draft.yesno === 'no' && styles.yesNoBtnSelected,
               ]}
             >
-              âœ• No
-            </Text>
-          </Pressable>
+              <Text
+                style={[
+                  styles.yesNoBtnText,
+                  draft.yesno === 'no' && styles.yesNoBtnTextSelected,
+                ]}
+              >
+                ✕ No
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Follow-up question if YES */}
+          {draft.yesno === 'yes' && prompt.followUpYes ? (
+            <View style={{ marginTop: 8, padding: 10, borderRadius: radius.sm, backgroundColor: color.surface }}>
+              <Text style={styles.asideLabel}>{prompt.followUpYes}</Text>
+            </View>
+          ) : null}
+
+          {/* Follow-up question if NO */}
+          {draft.yesno === 'no' && prompt.followUpNo ? (
+            <View style={{ marginTop: 8, padding: 10, borderRadius: radius.sm, backgroundColor: color.surface }}>
+              <Text style={styles.asideLabel}>{prompt.followUpNo}</Text>
+            </View>
+          ) : null}
         </View>
       )}
 
-      {/* 2. Rating Format (1â€“5) */}
-      {format === 'rating' && (
+      {/* 2. Rating Format (1–5) */}
+      {hasRating && (
         <View style={styles.ratingSection}>
           <Text style={styles.asideLabel}>Rating (1 to 5)</Text>
           <View style={styles.ratingRow}>
@@ -630,7 +691,7 @@ function Answer({
                   style={[styles.ratingBtn, active && styles.ratingBtnActive]}
                 >
                   <Text style={[styles.ratingBtnText, active && styles.ratingBtnTextActive]}>
-                    {star}â˜…
+                    {star}★
                   </Text>
                 </Pressable>
               );
@@ -640,31 +701,153 @@ function Answer({
       )}
 
       {/* 3. Choice Options (e.g., Ate Out vs Home, Healthy vs Unhealthy) */}
-      {customOptions.length > 0 && (
+      {hasChoice && customOptions.length > 0 && (
         <View style={styles.optionsSection}>
-          <Text style={styles.asideLabel}>Select Options</Text>
+          {/* How many may be taken, said rather than left to be discovered by
+              tapping a second one and watching what happens. It was "Select
+              Options" either way, which answers neither question. */}
+          <Text style={styles.asideLabel}>
+            {onlyOne ? 'Pick one' : 'Select any that apply'}
+          </Text>
           <View style={styles.optionsGrid}>
             {customOptions.map((opt) => {
               const chosen = draft.chosenOptions?.includes(opt) ?? false;
+              const glyph = prompt.optionEmoji?.[opt];
               return (
                 <Pressable
                   key={opt}
                   onPress={() => {
                     const current = draft.chosenOptions ?? [];
+                    /**
+                     * One replaces; many toggles.
+                     *
+                     * Tapping the one already on still clears it either way —
+                     * an answer given by accident needs a way back that is not
+                     * picking a different lie, and on a single-pick row there
+                     * is no other way to un-answer it.
+                     */
                     const next = current.includes(opt)
                       ? current.filter((o) => o !== opt)
-                      : [...current, opt];
+                      : onlyOne
+                        ? [opt]
+                        : [...current, opt];
                     onChange({ chosenOptions: next });
                   }}
+                  accessibilityRole={onlyOne ? 'radio' : 'checkbox'}
+                  accessibilityState={{ checked: chosen }}
+                  accessibilityLabel={opt}
                   style={[styles.optionChip, chosen && styles.optionChipActive]}
                 >
+                  {/* The glyph outside the label, so the tick can join it
+                      without the two colliding into one run of symbols. */}
+                  {!!glyph && <Text style={styles.optionChipGlyph}>{glyph}</Text>}
                   <Text style={[styles.optionChipText, chosen && styles.optionChipTextActive]}>
-                    {chosen ? 'âœ“ ' : ''}{opt}
+                    {chosen ? '✓ ' : ''}{opt}
                   </Text>
                 </Pressable>
               );
             })}
           </View>
+
+          {/* Follow-up question per choice */}
+          {draft.chosenOptions?.map((opt) => {
+            const followUp = prompt.followUpMap?.[opt];
+            if (!followUp) return null;
+            return (
+              <View key={opt} style={{ marginTop: 8, padding: 8, borderRadius: radius.sm, backgroundColor: color.surface }}>
+                <Text style={styles.asideLabel}>{opt}: {followUp}</Text>
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      {/* 4. Question Flow Stacked Sub-Questions (Condition-Based) */}
+      {prompt.flowMode === 'flow' && prompt.flowSteps && prompt.flowSteps.length > 0 && (
+        <View style={{ gap: 10, marginBottom: 12 }}>
+          {prompt.flowSteps.map((step, idx) => {
+            const cond = step.condition ?? 'always';
+            let shouldShow = false;
+            if (cond === 'always') shouldShow = true;
+            else if (cond === 'if_yes' && draft.yesno === 'yes') shouldShow = true;
+            else if (cond === 'if_no' && draft.yesno === 'no') shouldShow = true;
+            else if (draft.chosenOptions?.includes(cond)) shouldShow = true;
+
+            if (!shouldShow || !step.question.trim()) return null;
+
+            const isCurrent = activeFlowIdx === idx;
+
+            return (
+              <Pressable
+                key={step.id || String(idx)}
+                onPress={() => setActiveFlowIdx(idx)}
+                style={{
+                  padding: 12,
+                  borderRadius: radius.md,
+                  backgroundColor: color.surface,
+                  borderWidth: isCurrent ? 1.5 : hairline.borderWidth,
+                  borderColor: isCurrent ? color.primary : color.line,
+                  opacity: isCurrent ? 1 : 0.45,
+                  gap: 6,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  {isCurrent && <Text style={{ ...type.small, fontSize: 12, fontFamily: font.bold, color: color.primary }}>▶ </Text>}
+                  <Text style={{ ...type.small, fontSize: 12, fontFamily: isCurrent ? font.bold : font.semibold, color: isCurrent ? color.primary : color.primaryInk }}>
+                    {step.question}
+                  </Text>
+                </View>
+
+                {/* Sub-step format inputs if yes/no or rating */}
+                {step.responseFormat === 'yesno' && (
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                    <Pressable
+                      onPress={() => {
+                        setActiveFlowIdx(idx);
+                        const prev = draft.text ? draft.text + '\n' : '';
+                        if (!draft.text.includes(step.question)) {
+                          onChange({ text: `${prev}${step.question}: Yes` });
+                        }
+                      }}
+                      style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.sm, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }}
+                    >
+                      <Text style={{ ...type.small, fontSize: 12, color: color.ink }}>✓ Yes</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setActiveFlowIdx(idx);
+                        const prev = draft.text ? draft.text + '\n' : '';
+                        if (!draft.text.includes(step.question)) {
+                          onChange({ text: `${prev}${step.question}: No` });
+                        }
+                      }}
+                      style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.sm, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }}
+                    >
+                      <Text style={{ ...type.small, fontSize: 12, color: color.ink }}>✕ No</Text>
+                    </Pressable>
+                  </View>
+                )}
+
+                {step.responseFormat === 'rating' && (
+                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 4 }}>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <Pressable
+                        key={star}
+                        onPress={() => {
+                          setActiveFlowIdx(idx);
+                          const prev = draft.text ? draft.text + '\n' : '';
+                          onChange({ text: `${prev}${step.question}: ${star}★` });
+                        }}
+                        style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: radius.sm, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }}
+                      >
+                        <Text style={{ ...type.small, fontSize: 12, color: color.ink }}>{star}★</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </Pressable>
+            );
+          })}
         </View>
       )}
 
@@ -673,31 +856,41 @@ function Answer({
         value={draft.text}
         onChangeText={(text) => onChange({ text })}
         placeholder={
-          format === 'yesno'
+          hasYesNo
             ? 'Add details (optional)...'
-            : format === 'rating'
+            : hasRating
               ? 'Notes about this rating...'
               : 'Write or speak your answer...'
         }
-        placeholderTextColor={color.textMuted}
+        placeholderTextColor={color.inkSoft}
         multiline
         style={styles.input}
       />
 
-      {/* Where the answer files, in the two rows it is actually two questions
-          in. This was one row holding every tag in the journal with the
-          categories mixed in among them — a heading and a label drawn
-          identically, so "Social" and "People" read as the same kind of thing
-          when one of them is the shelf the other sits on. The same control the
-          rest of the app files with now: heading first, then the labels under
-          it, and a label can still be made here — the moment you know one is
-          missing is the moment you are writing the answer that wants it. */}
+      {/* Where the answer files — shown, and settled.
+
+          It was live here: the whole rail of headings and every label under
+          them, open, under a question you are in the middle of answering. But
+          the filing is not a decision this page is making. It arrives already
+          made — from the question, from the trigger that raised it and from
+          the routine that trigger is in — and the one thing a live row adds is
+          the chance to undo that by brushing past it while reaching for the
+          answer box, silently, because the word your finger covers is the word
+          that moved.
+
+          So the two lines are read here rather than written. Where a question
+          files is a decision about the question, and it is made where the
+          question is — see `FilingPicker`, which already draws exactly this
+          when it is not being edited.
+
+          `editing` rather than `locked`: locked grows a lock of its own, which
+          is a way back in, and there is not meant to be one on this page. */}
       <FilingPicker
-        categories={categoriesOf(state.tags)}
-        tags={offeredTags(state.tags)}
+        categories={categoriesOf(tagsIn(state.tags, 'question'))}
+        tags={offeredTags(tagsIn(state.tags, 'question'))}
         categoryId={chosenCategory(state, draft.tagIds)}
         tagIds={draft.tagIds}
-        locked={false}
+        editing={false}
         onCategory={(categoryId) =>
           onChange({ tagIds: withCategory(state, draft.tagIds, categoryId) })
         }
@@ -707,17 +900,6 @@ function Answer({
               ? draft.tagIds.filter((id) => id !== tagId)
               : [...draft.tagIds, tagId],
           })
-        }
-        onCreateCategory={(label) =>
-          actions.addTag(label, 'box', TAG_COLORS[state.tags.length % TAG_COLORS.length])
-        }
-        onCreateTag={(label, categoryId) =>
-          actions.addTag(
-            label,
-            'tag',
-            TAG_COLORS[(state.tags.length + 1) % TAG_COLORS.length],
-            categoryId,
-          )
         }
       />
 
@@ -883,27 +1065,8 @@ function PlaceAside() {
  * is found among them. That keeps a check-in answer filed exactly the way a
  * question is, with no second field to disagree with the first.
  */
-/** Every tag that is not itself a heading. */
-function offeredTags(tags: Tag[]): Tag[] {
-  const categories = categoriesOf(tags);
-  return tags.filter((tag) => !categories.some((c) => c.id === tag.id));
-}
-
-function chosenCategory(state: State, tagIds: string[]): string | undefined {
-  const categories = categoriesOf(state.tags);
-  return tagIds.find((id) => categories.some((c) => c.id === id));
-}
-
-/** The same list with one heading on it, and any other heading taken off. */
-function withCategory(state: State, tagIds: string[], categoryId: string | undefined): string[] {
-  const categories = categoriesOf(state.tags);
-  const withoutHeadings = tagIds.filter((id) => !categories.some((c) => c.id === id));
-  return categoryId ? [categoryId, ...withoutHeadings] : withoutHeadings;
-}
-
-function withAttached(prompt: Prompt, chosen: string[]): string[] {
-  return [...new Set([...(prompt.tagIds ?? []), ...chosen])];
-}
+// All three live in `lib/filing` now — the night on the timeline card files
+// the same way, and a third copy of the rule is a third way to disagree.
 
 /**
  * Files the answer as whatever kind of record the question asked for.
@@ -913,26 +1076,15 @@ function withAttached(prompt: Prompt, chosen: string[]): string[] {
  * came out of rather than only by what the answer was about.
  */
 function fileEntry(prompt: Prompt, text: string, on?: string, tagIds?: string[]) {
-  const from = prompt.routineId;
-  switch (prompt.type) {
-    case 'meal':
-      return actions.addMeal(text, prompt.mealKind, on, tagIds, from);
-    case 'person': {
-      // The same two steps Universal Capture takes: file the name, then arm
-      // the nudge that makes it worth having filed.
-      const person = actions.addPerson(text, undefined, on, tagIds, from);
-      void armFollowUp(person);
-      return;
-    }
-    case 'idea':
-      return actions.addIdea(text, on, tagIds, from);
-    case 'task':
-      return actions.addTask(text, on, tagIds, from);
-    case 'meeting':
-      return actions.addMeeting(text, on, tagIds, from);
-    default:
-      return actions.addIdea(text, on, tagIds, from);
-  }
+  // The rule itself lives in `lib/fileEntry` — a template run as an interview
+  // files its answer the same way, and what a kind becomes is a fact about the
+  // journal rather than about this sheet.
+  file(prompt.type, text, {
+    on,
+    tagIds,
+    routineId: prompt.routineId,
+    mealKind: prompt.mealKind,
+  });
 }
 
 /** The eight canonical tags, multi-select. */
@@ -965,7 +1117,7 @@ function NumField({
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor={color.textMuted}
+        placeholderTextColor={color.inkSoft}
         keyboardType="decimal-pad"
         style={styles.numInput}
       />
@@ -994,7 +1146,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: color.background,
+    backgroundColor: color.surface,
     zIndex: 60,
   },
 
@@ -1005,10 +1157,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingBottom: 16,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
-  greeting: { color: color.textMuted },
-  dismiss: { ...type.label, color: color.textMuted },
+  greeting: { color: color.inkSoft },
+  dismiss: { ...type.eyebrow, color: color.inkSoft },
 
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingBottom: 24 },
@@ -1016,7 +1168,7 @@ const styles = StyleSheet.create({
   // One question and its answer. The rule sits on top of every block but the
   // first, so the page reads as a list rather than a run of boxes.
   block: { paddingTop: 32, paddingBottom: 8 },
-  blockRule: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+  blockRule: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
 
   when: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   stepArrow: { ...type.body, fontSize: 22, lineHeight: 24, color: color.inkSoft },
@@ -1027,24 +1179,24 @@ const styles = StyleSheet.create({
     ...type.small,
     fontSize: 12,
     color: color.secondary,
-    fontFamily: 'InterSemiBold',
+    fontFamily: font.semibold,
   },
   scales: { gap: 18 },
   blockSkipped: {
     ...type.small,
     fontSize: 12,
     color: color.inkFaint,
-    fontFamily: 'InterSemiBold',
+    fontFamily: font.semibold,
   },
   question: { ...type.h2 },
-  hint: { ...type.body, color: color.textMuted, marginTop: 10 },
+  hint: { ...type.body, color: color.inkSoft, marginTop: 10 },
 
   answer: { marginTop: 20 },
-  resolved: { ...type.label, color: color.textMuted },
+  resolved: { ...type.eyebrow, color: color.inkSoft },
   input: {
     fontSize: 20,
     lineHeight: 28,
-    color: color.textDark,
+    color: color.ink,
     padding: 0,
     minHeight: 32,
     textAlignVertical: 'top',
@@ -1060,45 +1212,45 @@ const styles = StyleSheet.create({
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
   },
-  noneText: { ...type.small, fontFamily: 'InterSemiBold', color: color.inkSoft },
+  noneText: { ...type.small, fontFamily: font.semibold, color: color.inkSoft },
   // Kept quiet on purpose: it is offered under every question, and anything
   // louder would read as part of the question rather than as a way out to one
   // side of it.
   placeAside: { marginTop: 4 },
   placeToggle: { alignSelf: 'flex-start', paddingVertical: 6 },
-  placeToggleText: { ...type.small, fontFamily: 'InterSemiBold', color: color.inkFaint },
+  placeToggleText: { ...type.small, fontFamily: font.semibold, color: color.inkFaint },
   placeBody: {
     marginTop: 8,
     padding: 12,
     borderRadius: radius.lg,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     backgroundColor: color.surface,
   },
 
   skip: { paddingHorizontal: 10, paddingVertical: 6 },
   skipPressed: { opacity: 0.6 },
-  skipText: { ...type.small, fontFamily: 'InterSemiBold', color: color.inkFaint },
+  skipText: { ...type.small, fontFamily: font.semibold, color: color.inkFaint },
 
   aside: { marginTop: 24 },
-  asideLabel: { ...type.label, color: color.textMuted, marginBottom: 12 },
+  asideLabel: { ...type.eyebrow, color: color.inkSoft, marginBottom: 12 },
 
-  numRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.muted },
-  numDivider: { width: hairline.borderWidth, backgroundColor: color.muted },
+  numRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line },
+  numDivider: { width: hairline.borderWidth, backgroundColor: color.line },
   numField: { flex: 1, paddingHorizontal: 16, paddingVertical: 12 },
-  numLabel: { ...type.label, color: color.textMuted },
-  numInput: { ...type.data, padding: 0, marginTop: 4 },
+  numLabel: { ...type.eyebrow, color: color.inkSoft },
+  numInput: { ...type.metric, padding: 0, marginTop: 4 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tag: {
     paddingVertical: 8,
     paddingHorizontal: 16,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
   },
-  tagOn: { backgroundColor: color.personal, borderColor: color.personal },
-  tagText: { ...type.label, color: color.textMuted },
-  tagTextOn: { color: color.textLight },
+  tagOn: { backgroundColor: color.primary, borderColor: color.primary },
+  tagText: { ...type.eyebrow, color: color.inkSoft },
+  tagTextOn: { color: color.onAccent },
 
   pairRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
   primary: {
@@ -1107,29 +1259,29 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
   },
-  primaryText: { ...type.button, color: color.textLight },
+  primaryText: { ...type.button, color: color.onAccent },
   // `ghost` is half of the follow-up's two-up row, hence the flex; the footer's
   // way out is full width in a column, where that flex would fight the layout.
   ghost: {
     flex: 1,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     borderRadius: radius.sm,
     paddingVertical: 16,
     alignItems: 'center',
   },
-  ghostText: { ...type.button, color: color.textDark },
+  ghostText: { ...type.button, color: color.ink },
 
   stop: {
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     borderRadius: radius.sm,
     paddingVertical: 14,
     alignItems: 'center',
   },
   // Quieter than Done: a way out that is easy to find and hard to hit by
   // accident, which is the whole difference between the two.
-  stopText: { ...type.button, color: color.textMuted },
+  stopText: { ...type.button, color: color.inkSoft },
 
   yesNoRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
   yesNoBtn: {
@@ -1147,8 +1299,8 @@ const styles = StyleSheet.create({
     backgroundColor: color.primaryFixed,
     borderWidth: 2,
   },
-  yesNoBtnText: { ...type.button, fontSize: 15, color: color.textDark },
-  yesNoBtnTextSelected: { color: color.primaryInk, fontFamily: 'InterBold' },
+  yesNoBtnText: { ...type.button, fontSize: 15, color: color.ink },
+  yesNoBtnTextSelected: { color: color.primaryInk, fontFamily: font.bold },
 
   ratingSection: { marginBottom: 14 },
   ratingRow: { flexDirection: 'row', gap: 8 },
@@ -1167,12 +1319,16 @@ const styles = StyleSheet.create({
     backgroundColor: color.primaryFixed,
     borderWidth: 2,
   },
-  ratingBtnText: { ...type.button, fontSize: 14, color: color.textDark },
-  ratingBtnTextActive: { color: color.primaryInk, fontFamily: 'InterBold' },
+  ratingBtnText: { ...type.button, fontSize: 14, color: color.ink },
+  ratingBtnTextActive: { color: color.primaryInk, fontFamily: font.bold },
 
   optionsSection: { marginBottom: 14 },
   optionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   optionChip: {
+    // A row, now that a choice can carry a glyph as well as its words: the
+    // default column would stack the face above the label.
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: radius.full,
@@ -1185,15 +1341,17 @@ const styles = StyleSheet.create({
     backgroundColor: color.primaryFixed,
     borderWidth: 1.5,
   },
-  optionChipText: { ...type.small, fontSize: 13, color: color.textDark },
-  optionChipTextActive: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
+  /** The glyph on a choice — see `Ask.optionEmoji`. */
+  optionChipGlyph: { fontSize: 14, marginRight: 5 },
+  optionChipText: { ...type.small, fontSize: 13, color: color.ink },
+  optionChipTextActive: { color: color.primaryInk, fontFamily: font.semibold },
 
   foot: {
     paddingHorizontal: 16,
     paddingTop: 12,
     gap: 12,
     borderTopWidth: hairline.borderWidth,
-    borderTopColor: color.muted,
+    borderTopColor: color.line,
   },
-  footNote: { ...type.dataXs, color: color.textMuted },
+  footNote: { ...type.small, color: color.inkSoft },
 });

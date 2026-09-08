@@ -18,7 +18,7 @@ import {
   todayPeople,
   useStore,
 } from '../store';
-import { color, radius, type } from '../theme';
+import { color, font, radius, type } from '../theme';
 import { MEAL_LABEL, type Night } from '../types';
 
 type Props = {
@@ -211,7 +211,7 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
       {/* What raises questions, and when. Above "everything else" because it
           is the day's own machinery rather than another screen to visit.
 
-          It leads to Questions rather than to Triggers & Places: a trigger is
+          It leads to Questions rather than to Triggers: a trigger is
           made and attached where the question is written, and this list would
           otherwise offer "Set one up" and open a screen that cannot. */}
       <Triggers onManage={() => onOpen('questions')} />
@@ -404,7 +404,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: '#eef0f2',
+    backgroundColor: color.sunken,
     borderRadius: radius.md,
     paddingVertical: 9,
     paddingHorizontal: 12,
@@ -418,8 +418,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
-  askingText: { ...type.body, fontFamily: 'InterMedium', fontSize: 14 },
-  askingGo: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12, color: color.primary },
+  askingText: { ...type.body, fontFamily: font.medium, fontSize: 14 },
+  askingGo: { ...type.small, fontFamily: font.semibold, fontSize: 12, color: color.primary },
 
   syncText: { ...type.small, fontSize: 12.5 },
 
@@ -427,35 +427,35 @@ const styles = StyleSheet.create({
   metric: { width: '48%', flexGrow: 1, padding: 14, gap: 8, minHeight: 92 },
   metricHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   metricLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  metricText: { ...type.body, fontFamily: 'InterSemiBold', color: color.warn },
+  metricText: { ...type.body, fontFamily: font.semibold, color: color.warn },
   metricQuiet: { color: color.inkFaint },
 
   sleepCard: { padding: 14, gap: 10 },
   sleepHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sleepBody: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
-  sleepHours: { fontFamily: 'InterBold', fontSize: 30, lineHeight: 34, color: color.ink },
+  sleepHours: { fontFamily: font.bold, fontSize: 30, lineHeight: 34, color: color.ink },
   sleepClock: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   sleepDivider: { width: 1, height: 24, backgroundColor: color.line },
   sleepStatLabel: { ...type.small, fontSize: 10.5, color: color.inkFaint },
-  sleepStatValue: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 15 },
+  sleepStatValue: { ...type.body, fontFamily: font.semibold, fontSize: 15 },
   sleepBlank: { ...type.small, color: color.inkFaint, paddingBottom: 4 },
 
   sectionLabel: { ...type.eyebrow, marginTop: 8 },
   destinations: { paddingHorizontal: 16, paddingVertical: 2 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
   personText: { flex: 1 },
-  personName: { ...type.body, fontFamily: 'InterSemiBold' },
-  action: { ...type.body, fontSize: 14, fontFamily: 'InterSemiBold', color: color.primary },
+  personName: { ...type.body, fontFamily: font.semibold },
+  action: { ...type.body, fontSize: 14, fontFamily: font.semibold, color: color.primary },
 
   avatar: {
     width: 40,
     height: 40,
     borderRadius: radius.full,
-    backgroundColor: '#eef0f2',
+    backgroundColor: color.sunken,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarDue: { backgroundColor: '#fee2e2' },
-  avatarText: { fontFamily: 'InterSemiBold', fontSize: 14, color: color.inkSoft },
-  avatarTextDue: { color: '#b91c1c' },
+  avatarDue: { backgroundColor: color.overdueFixed },
+  avatarText: { fontFamily: font.semibold, fontSize: 14, color: color.inkSoft },
+  avatarTextDue: { color: color.dangerInk },
 });

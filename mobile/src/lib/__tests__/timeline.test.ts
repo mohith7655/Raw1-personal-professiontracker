@@ -1,4 +1,4 @@
-import { buildTimeline, isNilAnswer } from '../timeline';
+import { buildTimeline, isNilAnswer, newestFirst, type TimelineEvent } from '../timeline';
 import { actions, answeredOn, getState, unloadStore } from '../../store';
 
 /**
@@ -74,5 +74,57 @@ describe('buildTimeline', () => {
     actions.logSleep(7.5, 1.5);
 
     expect(titles()).toEqual(['7.5h slept']);
+  });
+});
+
+/**
+ * The one list that runs the other way.
+ *
+ * A day is drawn forwards and read backwards, and both orders are wanted at
+ * once — the rail down the side of the timeline is a picture of the day as it
+ * happened, and the entries listed beside it are what you opened the app to
+ * read. The thing you came back for is the one you just wrote.
+ */
+describe('newestFirst', () => {
+  const at = (time: string, title: string): TimelineEvent => ({
+    id: title,
+    rowId: title,
+    date: '2026-09-07',
+    time,
+    domain: 'personal',
+    kind: 'Idea',
+    title,
+  });
+
+  it('puts the latest entry at the top and the day below it', () => {
+    const read = newestFirst([at('05:39', 'Slept'), at('12:05', 'Long day'), at('15:09', 'Energy')]);
+    expect(read.map((e) => e.title)).toEqual(['Energy', 'Long day', 'Slept']);
+  });
+
+  it('still leads with what carries a day rather than a minute', () => {
+    // A mood has no clock. It is not the oldest thing that happened — it is a
+    // fact about the whole day, and reading its blank time as midnight would
+    // bury at the end the one row that heads the list.
+    const read = newestFirst([at('12:05', 'Long day'), at('', 'Mood'), at('15:09', 'Energy')]);
+    expect(read.map((e) => e.title)).toEqual(['Mood', 'Energy', 'Long day']);
+  });
+
+  it('leaves the caller’s own list in the order it was promised', () => {
+    // `buildTimeline` hands the same array to the rail, which draws the day
+    // forwards, and to this list, which reads it backwards. Sorting in place
+    // would have the second reader silently reorder the first one's day.
+    const forwards = [at('05:39', 'Slept'), at('15:09', 'Energy')];
+    newestFirst(forwards);
+    expect(forwards.map((e) => e.title)).toEqual(['Slept', 'Energy']);
+  });
+
+  it('keeps whole days together, newest day first', () => {
+    // The screen hands it one day at a time, which is the input on which a
+    // time-only comparison looks right and is wrong: given two days it would
+    // deal them together into one run of descending clock times.
+    const yesterday = { ...at('15:09', 'Yesterday evening'), date: '2026-09-06' };
+    const read = newestFirst([yesterday, at('05:39', 'This morning')]);
+
+    expect(read.map((e) => e.title)).toEqual(['This morning', 'Yesterday evening']);
   });
 });

@@ -9,7 +9,7 @@ import {
 } from '../places';
 import { syncTriggers } from '../notify';
 import { getState } from '../store';
-import { color, radius, type } from '../theme';
+import { color, font, radius, type } from '../theme';
 
 /**
  * What the app is currently allowed to know about where you are.
@@ -102,6 +102,6 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 4,
   },
-  grantText: { ...type.body, fontFamily: 'InterSemiBold', color: color.primaryInk },
+  grantText: { ...type.body, fontFamily: font.semibold, color: color.primaryInk },
   grantHint: { ...type.small, fontSize: 12 },
 });

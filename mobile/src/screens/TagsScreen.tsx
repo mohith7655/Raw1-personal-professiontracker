@@ -5,13 +5,15 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { TagGlyph } from '../components/TagGlyph';
 import { toast } from '../components/Toast';
 import { Card } from '../components/ui';
+import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { syncAsks } from '../notify';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, lift, radius, type } from '../theme';
 import {
   TAG_COLORS,
   TAG_ICONS,
   categoriesOf,
+  hashed,
   isCategory,
   type EntryType,
   type Tag,
@@ -136,7 +138,6 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
               {['Deep work', 'Meetings'].map((child) => (
                 <View key={child} style={[styles.sampleRow, styles.sampleChild]}>
                   <View style={styles.guideLine} />
-                  <TagGlyph name="tag" color={color.inkSoft} size={14} />
                   <Text style={styles.sampleText}>{child}</Text>
                   <Text style={styles.sampleTagNote}>Tag</Text>
                 </View>
@@ -297,7 +298,11 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
                 </ScrollView>
               </View>
 
-              {/* Icon Swatches */}
+              {/* Icon Swatches — headings only.
+                  A tag is written with a hash and shows no icon anywhere, so
+                  offering one here would be a control that changes nothing a
+                  reader will ever see. */}
+              {!isSubTag && (
               <View style={styles.pickerSection}>
                 <Text style={styles.fieldLabel}>ICON</Text>
                 <ScrollView
@@ -330,6 +335,7 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
                   })}
                 </ScrollView>
               </View>
+              )}
 
               {/* Form Buttons */}
               <View style={styles.formActions}>
@@ -455,7 +461,9 @@ function TagRowItem({
         onPress={onToggle}
       >
         {depth > 0 && <View style={[styles.treeGuideLine, { backgroundColor: tag.color + '60' }]} />}
-        <TagGlyph name={tag.icon} color={tag.color} size={depth > 0 ? 15 : 18} />
+        {/* Only the headings wear one. A tag is written with a hash and needs
+            no second mark saying it is a tag. */}
+        {depth === 0 && <TagGlyph name={tag.icon} color={tag.color} size={18} />}
         <View style={styles.rowBody}>
           <Text
             style={[
@@ -465,7 +473,7 @@ function TagRowItem({
             ]}
             numberOfLines={1}
           >
-            {tag.label}
+            {depth > 0 ? hashed(tag.label) : tag.label}
           </Text>
         </View>
         {summary ? <Text style={styles.rowCountBadge}>{summary}</Text> : null}
@@ -475,9 +483,11 @@ function TagRowItem({
       {/* Expanded Action Bar */}
       {open && (
         <View style={[styles.actionsRow, depth > 0 && styles.actionsChildIndent]}>
-          <Pressable onPress={onEdit} style={styles.actionPill}>
-            <Text style={styles.actionPillText}>✎ Edit</Text>
-          </Pressable>
+          <ThreeDotsMenu
+            size="sm"
+            label={`Options for ${tag.label}`}
+            items={[{ key: 'edit', label: 'Edit', emoji: '✎', onPress: onEdit }]}
+          />
           {category && (
             <Pressable onPress={() => setAdding((was) => !was)} style={styles.actionPill}>
               <Text style={styles.actionPillText}>{adding ? '− Tag' : '+ Tag'}</Text>
@@ -754,7 +764,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   actionPillText: { ...type.small, fontSize: 12, fontFamily: font.medium, color: color.ink },
-  actionPillDanger: { borderColor: '#fecaca', backgroundColor: '#fef2f2' },
+  actionPillDanger: { borderColor: color.overdueFixed, backgroundColor: color.dangerSoft },
   actionDangerText: { ...type.small, fontSize: 12, fontFamily: font.medium, color: color.danger },
 
   // Inline Add Inputs
@@ -824,11 +834,7 @@ const styles = StyleSheet.create({
   },
   segmentActive: {
     backgroundColor: color.card,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-    elevation: 1,
+    ...lift.card,
   },
   segmentText: { ...type.small, fontSize: 13, fontFamily: font.medium, color: color.inkSoft },
   segmentTextActive: { fontFamily: font.semibold, color: color.ink },
@@ -951,11 +957,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.xl,
     paddingVertical: 14,
     paddingHorizontal: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
+    ...lift.card,
   },
   newBtnPlus: { fontSize: 18, color: color.primary, fontFamily: font.bold, marginTop: -2 },
   newBtnLabel: { ...type.button, fontSize: 14, color: color.ink, fontFamily: font.semibold },

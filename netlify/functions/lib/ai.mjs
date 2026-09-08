@@ -60,12 +60,26 @@ export async function transcribe(base64, mime = 'audio/m4a') {
   form.append('file', new Blob([bytes], { type: mime }), `capture.${extensionFor(mime)}`);
   form.append('model', TRANSCRIBE_MODEL);
   form.append('response_format', 'json');
-  // A journal is short phrases, not prose. Naming the domain keeps proper
-  // nouns intact instead of coming back as near-homophones.
-  form.append(
-    'prompt',
-    'Short personal journal note. May mention sleep hours, meals, moods, people met, work tasks, ideas or meetings.',
-  );
+  /**
+   * No `prompt`, deliberately, and no content hint ever again.
+   *
+   * There used to be one: "Short personal journal note. May mention sleep
+   * hours, meals, moods, people met, work tasks, ideas or meetings." It was
+   * meant to keep proper nouns from coming back as near-homophones. What it
+   * actually did was give the model something to say when it could not hear
+   * anything — a quiet clip, a short one, a noisy room — and it said the
+   * prompt back as prose: "Slept poorly last night, only 4 hours. Had a quick
+   * breakfast before an early meeting... Met with Sarah for lunch. Feeling a
+   * bit drained." Every clause of that is an item from the list above,
+   * expanded. The journal then filed it: a person nobody met, a meeting that
+   * never happened, a night's sleep invented by an API.
+   *
+   * A transcription prompt is a continuation, not an instruction — whatever it
+   * describes is exactly what gets hallucinated into silence. A wrong proper
+   * noun is a word the reader can fix; a fabricated day is a journal that
+   * cannot be trusted, which is the whole of what this app is for.
+   */
+  form.append('temperature', '0');
 
   const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
@@ -190,3 +204,135 @@ Do NOT show a note for ordinary, stable, or healthy-looking data. Restating the 
 
 When show is true: one sentence, under 110 characters, plain and factual, no advice, no exclamation marks,
 no second-person cheerleading. When show is false, text must be an empty string.`;
+
+export const SUMMARISE_SYSTEM = `You summarise ONE spoken meeting note for a work journal.
+
+Return ONLY JSON:
+{"title":"...","people":["Juan"],"summary":"...","confidence":0.0-1.0}
+
+title: what the meeting was about, in at most six words, in the speaker's own
+vocabulary. The subject itself, not a sentence and not "Meeting about X" —
+"September game plan". Never a name on its own; who was there is the next field.
+
+people: everyone the speaker says they met or talked with, named exactly as
+spoken. Only names actually in the note. [] when nobody is named — a meeting
+with an unnamed team is a meeting with nobody named.
+
+summary: what was said, as one to four short lines separated by newlines, one
+line per point actually made. Plain sentences: no bullet characters, no
+markdown, no headings, no advice, and no framing ("The speaker said…"). Prefer
+the speaker's own words to a paraphrase of them. If the note holds nothing
+beyond what title already says, summary is "".
+
+Invent nothing. No attendee who was not named, no decision that was not stated,
+no next step that was not said out loud. A journal that adds a fact nobody said
+is worth less than no journal, and the reader cannot tell the two apart later.
+
+Confidence rules — be strict:
+- 0.9+ only when this is clearly one meeting with a clear subject.
+- 0.7-0.85 when it is a meeting but the subject is loosely stated.
+- Below 0.5 when it is fragmentary, or not about a meeting at all.
+Never guess to be helpful. A low score is the correct answer for a note that
+does not hold a meeting.`;
+
+/**
+ * The model that reads a question aloud, and the voices it can read it in.
+ *
+ * The list is checked rather than passed through: `voice` arrives from the
+ * client, and an unknown one is a 400 from OpenAI in the middle of an
+ * interview — a template saved with a voice that has since been retired should
+ * fall back to a working one rather than go silent.
+ */
+const SPEECH_MODEL = process.env.OPENAI_SPEECH_MODEL || 'gpt-4o-mini-tts';
+export const VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
+const FALLBACK_VOICE = 'alloy';
+
+/** The longest thing worth reading out. A question, not an essay. */
+export const MAX_SPEECH_CHARS = 400;
+
+/**
+ * One question, spoken — returns base64 mp3.
+ *
+ * mp3 rather than the smaller formats because it is the one every Android
+ * build plays without a codec question, and a question that arrives as silence
+ * is worse than one that arrives a little larger.
+ */
+export async function speak(text, voice) {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) throw new Error('OPENAI_API_KEY missing');
+
+  const said = String(text || '').trim().slice(0, MAX_SPEECH_CHARS);
+  if (!said) return '';
+
+  const res = await fetch('https://api.openai.com/v1/audio/speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: SPEECH_MODEL,
+      voice: VOICES.includes(voice) ? voice : FALLBACK_VOICE,
+      input: said,
+      response_format: 'mp3',
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`openai ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  }
+  return Buffer.from(await res.arrayBuffer()).toString('base64');
+}
+
+/**
+ * Deciding the next thing to ask.
+ *
+ * The template's own questions are the spine and are never skipped or
+ * reordered — somebody wrote them in that order on purpose, and a template
+ * that asks something else is not the template they saved. What the model adds
+ * is the thing a written list cannot do: one more question when an answer was
+ * thin, or opened something worth staying on for a moment.
+ *
+ * One at a time, because this is read aloud. Two questions in one breath is a
+ * question nobody answers twice.
+ */
+export const INTERVIEW_SYSTEM = `You are running a short spoken interview that will become ONE journal entry.
+
+You receive JSON:
+  subject  - the kind of entry this becomes ("idea", "task", "meeting", ...)
+  spine    - the questions the person wrote for this template, in order
+  asked    - how many of the spine questions have already been asked
+  turns    - [{ q, a }] every question asked so far and what was answered
+
+Decide the single next question, or that the interview is over.
+
+Rules:
+- The spine is in order and is never skipped, reordered or reworded.
+- After an answer you MAY insert one follow-up of your own, when the answer was
+  vague, very short, or raised something worth one more question. Never two
+  follow-ups in a row, and never more than three in the whole interview.
+- A follow-up must be answerable in one sentence.
+- Ask exactly one thing. Never join two questions with "and".
+- Write it to be spoken: short, plain, second person, no preamble.
+- When the spine is exhausted and no follow-up is warranted, the interview is over.
+- Never ask for anything the person has already told you.
+
+Reply as JSON: { "question": string, "follow_up": boolean, "done": boolean }
+When done is true, question must be the empty string.`;
+
+/**
+ * Turning what was said into what gets filed.
+ *
+ * Their words, not the model's. An interview is worth having because the
+ * person said something they would not have typed; a summary that improves on
+ * it files a record of the model's opinion of their idea.
+ */
+export const COMPOSE_SYSTEM = `You turn a short interview into ONE journal entry.
+
+You receive JSON: { subject, turns: [{ q, a }] }
+
+Reply as JSON: { "title": string, "text": string }
+
+- title: a few words naming the thing. If the person named it themselves, use
+  their name for it exactly as they said it. Never invent a clever name.
+- text: what they actually said, in their own words, joined into a short
+  paragraph or a few short lines. Keep their phrasing. Drop the questions.
+- Add nothing. No advice, no next steps, no conclusions they did not reach.
+- If they said almost nothing, return the little they said rather than padding.`;

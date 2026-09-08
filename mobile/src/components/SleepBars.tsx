@@ -37,7 +37,7 @@ export function SleepBars({ nights, height = 200, showMean = true }: Props) {
               x2={width}
               y1={plotH - (mean / max) * plotH}
               y2={plotH - (mean / max) * plotH}
-              stroke={color.muted}
+              stroke={color.line}
               strokeWidth={1}
               strokeDasharray="2 4"
             />
@@ -54,7 +54,7 @@ export function SleepBars({ nights, height = 200, showMean = true }: Props) {
                   y={plotH - totalH + 0.5}
                   width={Math.max(1, barW - 1)}
                   height={Math.max(1, totalH - 1)}
-                  stroke={color.muted}
+                  stroke={color.line}
                   strokeWidth={1}
                   fill="none"
                 />
@@ -64,7 +64,7 @@ export function SleepBars({ nights, height = 200, showMean = true }: Props) {
                     y={plotH - deepH + 0.5}
                     width={Math.max(1, barW - 1)}
                     height={Math.max(1, deepH - 1)}
-                    stroke={color.personal}
+                    stroke={color.primary}
                     strokeWidth={1}
                     fill="none"
                   />
@@ -73,7 +73,7 @@ export function SleepBars({ nights, height = 200, showMean = true }: Props) {
             );
           })}
 
-          <Line x1={0} x2={width} y1={plotH} y2={plotH} stroke={color.muted} strokeWidth={1} />
+          <Line x1={0} x2={width} y1={plotH} y2={plotH} stroke={color.line} strokeWidth={1} />
         </Svg>
       )}
     </View>

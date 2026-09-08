@@ -1,5 +1,5 @@
-import type { Place, State, Trigger } from '../types';
-import { askTimes } from './asks';
+import { daysLabel, type Place, type State, type Trigger } from '../types';
+import { anchorTime } from './asks';
 import { fromMinutes, minutesOfDay } from './date';
 
 /**
@@ -75,15 +75,7 @@ export function describe(state: State, trigger: Trigger): TriggerLine {
     if (anchor) {
       // A trigger anchored to a question borrows that question's resolved time,
       // so "ten minutes after work starts" moves when work does.
-      const times = askTimes(state);
-      const base =
-        anchor.kind === 'ask'
-          ? times[anchor.ref]
-          : anchor.kind === 'reminder'
-            ? anchor.ref === 'morning'
-              ? state.reminders.morning
-              : state.reminders.evening
-            : state.breaks.slots.find((s) => s.id === anchor.ref)?.time;
+      const base = anchorTime(state, anchor);
       if (base) {
         at = fromMinutes(Math.max(0, Math.min(1439, minutesOfDay(base) + anchor.offset)));
       }
@@ -91,7 +83,11 @@ export function describe(state: State, trigger: Trigger): TriggerLine {
     return {
       trigger,
       at,
-      when: `Every day at ${at}`,
+      // The days it actually runs, not the word "Every". `syncTriggers`
+      // schedules one weekly notification per day in `trigger.days`, so a
+      // trigger set to weekdays fired on five and read as seven — the app
+      // describing a schedule it was not keeping.
+      when: `${daysLabel(trigger.days)} at ${at}`,
       count,
       broken: trigger.askIds.length > 0 && count === 0,
     };
@@ -107,6 +103,22 @@ export function describe(state: State, trigger: Trigger): TriggerLine {
     count,
     broken: !place || (trigger.askIds.length > 0 && count === 0),
   };
+}
+
+/**
+ * How a place trigger reads when the place is already named beside it.
+ *
+ * `describe` ends its phrase with the place — "10 min after leaving Club
+ * Studio" — which is right on a line that stands alone and wrong beside a chip
+ * that has just said Club Studio. Null for a time trigger, which has no
+ * crossing to describe.
+ */
+export function crossingLabel(trigger: Trigger): string | null {
+  if (trigger.when.kind !== 'place') return null;
+  const verb = trigger.when.on === 'arrive' ? 'arriving' : 'leaving';
+  return trigger.when.after > 0
+    ? `${spanLabel(trigger.when.after)} after ${verb}`
+    : `on ${verb}`;
 }
 
 /** Every trigger, described, time ones first and in clock order. */

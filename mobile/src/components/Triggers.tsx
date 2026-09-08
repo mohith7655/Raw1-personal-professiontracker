@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { triggerLines } from '../lib/triggers';
 import { useStore } from '../store';
-import { color, hairline, type } from '../theme';
+import { color, font, hairline, type } from '../theme';
 import { ThreeDotsMenu } from './ThreeDotsMenu';
 import { Card } from './ui';
 
@@ -109,7 +109,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 13 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   text: { flex: 1 },
-  label: { ...type.body, fontFamily: 'InterSemiBold' },
+  label: { ...type.body, fontFamily: font.semibold },
   off: { color: color.inkFaint },
   broken: { color: color.warn },
   count: { ...type.small, fontSize: 12 },

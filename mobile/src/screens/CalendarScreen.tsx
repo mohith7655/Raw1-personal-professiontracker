@@ -15,7 +15,7 @@ import {
   WEEKDAYS,
 } from '../lib/month';
 import { entryCountFor, nightFor, personalCompletionFor, useStore } from '../store';
-import { color, hairline, type } from '../theme';
+import { color, font, hairline, type } from '../theme';
 import type { Domain, State } from '../types';
 
 export type MonthCursor = { year: number; month: number };
@@ -61,7 +61,7 @@ export function CalendarScreen({
   const state = useStore();
 
   const weeks = React.useMemo(() => monthGrid(cursor.year, cursor.month), [cursor]);
-  const accent = domain === 'personal' ? color.personal : color.professional;
+  const accent = domain === 'personal' ? color.primary : color.secondary;
   const today = dayKey();
 
   const next = addMonths(cursor.year, cursor.month, 1);
@@ -194,7 +194,7 @@ function Chevron({
     <Svg width={size} height={size} viewBox="0 0 24 24" opacity={faded ? 0.25 : small ? 0.4 : 1}>
       <Path
         d={direction === 'left' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}
-        stroke={color.textDark}
+        stroke={color.ink}
         strokeWidth={small ? 2 : 1.25}
         fill="none"
       />
@@ -203,7 +203,7 @@ function Chevron({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 20 },
 
@@ -219,9 +219,9 @@ const styles = StyleSheet.create({
   week: { flexDirection: 'row', gap: 5, marginBottom: 5 },
   cellSlot: { flex: 1 },
   weekday: {
-    ...type.label,
+    ...type.eyebrow,
     textAlign: 'center',
-    color: color.textMuted,
+    color: color.inkSoft,
     marginBottom: 6,
   },
 
@@ -234,18 +234,18 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
     justifyContent: 'space-between',
   },
-  cellFilled: { borderColor: color.muted, backgroundColor: color.surface },
+  cellFilled: { borderColor: color.line, backgroundColor: color.surface },
   cellFuture: { opacity: 0.35 },
 
-  day: { ...type.dataXs, color: color.textMuted },
-  dayToday: { color: color.primary, fontWeight: '700' },
-  value: { ...type.dataSm, color: color.textDark },
-  valueEmpty: { color: color.textMuted },
+  day: { ...type.small, color: color.inkSoft },
+  dayToday: { color: color.primary, fontFamily: font.bold },
+  value: { ...type.body, color: color.ink },
+  valueEmpty: { color: color.inkSoft },
 
   barTrack: { height: 2, backgroundColor: 'rgba(26,29,32,0.08)' },
   barFill: { height: 2 },
 
-  legend: { ...type.label, color: color.textMuted, marginTop: 14 },
+  legend: { ...type.eyebrow, color: color.inkSoft, marginTop: 14 },
 
   summaryLabel: { marginTop: 36 },
   summaryRow: {
@@ -255,7 +255,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 16,
   },
-  summaryDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
-  summaryKey: { ...type.body, color: color.textMuted, flex: 1 },
-  summaryValue: { ...type.dataSm },
+  summaryDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
+  summaryKey: { ...type.body, color: color.inkSoft, flex: 1 },
+  summaryValue: { ...type.body },
 });

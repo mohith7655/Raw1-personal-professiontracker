@@ -1,6 +1,6 @@
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { radius } from '../theme';
+import { color, radius } from '../theme';
 
 /**
  * One row of chips, drawn as a single control rather than a line of loose
@@ -58,28 +58,33 @@ export function FilterRail({ children }: { children: React.ReactNode }) {
 
 const styles = StyleSheet.create({
   rail: {
+    // The chips sit in the middle of whatever height the track is given. It is
+    // usually its own content's, but where two rails share a row one of them
+    // may be stretched to match the other.
+    justifyContent: 'center',
     borderRadius: radius.full,
-    backgroundColor: '#eef2f7',
+    backgroundColor: color.sunken,
+    paddingHorizontal: 4,
+    paddingVertical: 4,
     overflow: 'hidden',
   },
   strip: {
-    gap: 2,
-    paddingHorizontal: 3,
-    paddingVertical: 3,
+    gap: 6,
+    paddingHorizontal: 2,
     alignItems: 'center',
   },
   bar: {
     height: 2,
-    marginHorizontal: 14,
-    marginBottom: 4,
+    marginHorizontal: 16,
+    marginBottom: 3,
     borderRadius: radius.full,
-    backgroundColor: '#dde5ee',
+    backgroundColor: color.line,
   },
   thumb: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     borderRadius: radius.full,
-    backgroundColor: '#cbd5e1',
+    backgroundColor: color.inkFaint,
   },
 });

@@ -68,11 +68,37 @@ const PERMISSIONS = READ_TYPES.map(
   (recordType) => ({ accessType: 'read', recordType }) as const,
 );
 
-/** `initialize` is idempotent but not free; one result is enough per launch. */
+/**
+ * `initialize` is idempotent but not free; one *successful* result is enough
+ * per launch.
+ *
+ * A failure is deliberately not kept. This used to cache whatever the first
+ * call returned, failures included — and the first call happens at launch,
+ * inside `syncSleep`, which is the least reliable moment to ask: Health Connect
+ * is being woken by the same cold start, and a client that is not up yet
+ * answers by throwing. One such throw and every read for the rest of the
+ * process was answered from the cache instead of the phone. The dashboard
+ * stayed empty, the Account screen's sync button did nothing, foregrounding the
+ * app changed nothing, and every permission in Health Connect was green the
+ * whole time. Only force-quitting cleared it.
+ *
+ * So a failure clears the slot on its way out and the next caller tries again —
+ * and there is always a next caller, because the app re-reads every time it
+ * comes to the foreground.
+ */
 let ready: Promise<boolean> | null = null;
 
 function start(): Promise<boolean> {
-  ready ??= initialize().catch(() => false);
+  ready ??= initialize().then(
+    (ok) => {
+      if (!ok) ready = null;
+      return ok;
+    },
+    () => {
+      ready = null;
+      return false;
+    },
+  );
   return ready;
 }
 
@@ -315,7 +341,10 @@ export async function readDayMetrics(days: number): Promise<DayMetrics[]> {
   // record type — or holding an older install's sleep-only manifest — emptied
   // the other eleven along with it.
   if (!(await available())) return [];
-  const granted = await grantedTypes();
+  // Guarded like every read below it. A throw here is not "no permissions", it
+  // is one call failing — and unguarded it rejected the whole of `readDayMetrics`,
+  // so a stumble reading the grant list cost all thirteen measures at once.
+  const granted = await grantedTypes().catch(() => new Set<string>());
 
   const [
     steps,

@@ -59,7 +59,7 @@ export function SleepChart({ series, meanTotal, height = 120 }: SleepChartProps)
                 x2={width}
                 y1={meanY}
                 y2={meanY}
-                stroke={color.muted}
+                stroke={color.line}
                 strokeWidth={1}
                 strokeDasharray="2 4"
               />
@@ -77,7 +77,7 @@ export function SleepChart({ series, meanTotal, height = 120 }: SleepChartProps)
                     y={plotH - totalH + 0.5}
                     width={Math.max(1, barW - 1)}
                     height={Math.max(1, totalH - 1)}
-                    stroke={color.muted}
+                    stroke={color.line}
                     strokeWidth={1}
                     fill="none"
                   />
@@ -94,7 +94,7 @@ export function SleepChart({ series, meanTotal, height = 120 }: SleepChartProps)
               );
             })}
 
-            <Line x1={0} x2={width} y1={plotH} y2={plotH} stroke={color.muted} strokeWidth={1} />
+            <Line x1={0} x2={width} y1={plotH} y2={plotH} stroke={color.line} strokeWidth={1} />
           </Svg>
         )}
       </View>
@@ -157,7 +157,7 @@ export function MealClock({ points, days }: MealClockProps) {
                 x2={x(hour * 60)}
                 y1={0}
                 y2={plotH}
-                stroke={color.muted}
+                stroke={color.line}
                 strokeWidth={1}
               />
               <SvgText
@@ -165,7 +165,7 @@ export function MealClock({ points, days }: MealClockProps) {
                 y={height - 4}
                 textAnchor="middle"
                 fontSize={13}
-                fill={color.textMuted}
+                fill={color.inkSoft}
               >
                 {fromMinutes(hour * 60)}
               </SvgText>
@@ -196,7 +196,7 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   swatch: { width: 9, height: 9 },
   swatchSolid: { backgroundColor: color.primary },
-  swatchOutline: { borderWidth: hairline.borderWidth, borderColor: color.muted },
-  legendLabel: { ...type.dataXs, color: color.textMuted },
-  legendNote: { ...type.dataXs, color: color.textMuted, marginLeft: 'auto' },
+  swatchOutline: { borderWidth: hairline.borderWidth, borderColor: color.line },
+  legendLabel: { ...type.small, color: color.inkSoft },
+  legendNote: { ...type.small, color: color.inkSoft, marginLeft: 'auto' },
 });

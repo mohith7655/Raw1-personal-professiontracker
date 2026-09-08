@@ -100,14 +100,14 @@ export function MicButton({
       {phase === 'recording' ? (
         <Animated.View style={{ opacity: pulse }}>
           <Svg width={12} height={12} viewBox="0 0 12 12">
-            <Rect x={0} y={0} width={12} height={12} fill={color.textLight} />
+            <Rect x={0} y={0} width={12} height={12} fill={color.onAccent} />
           </Svg>
         </Animated.View>
       ) : (
         <Svg width={14} height={14} viewBox="0 0 24 24">
           <Path
             d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3"
-            stroke={color.textDark}
+            stroke={color.ink}
             strokeWidth={1.25}
             fill="none"
           />
@@ -180,14 +180,14 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     borderRadius: radius.sm,
   },
   btnLive: { backgroundColor: color.primary, borderColor: color.primary },
   btnDim: { opacity: 0.55 },
-  label: { ...type.label, color: color.textMuted },
-  labelLive: { color: color.textLight },
+  label: { ...type.eyebrow, color: color.inkSoft },
+  labelLive: { color: color.onAccent },
 
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  hint: { ...type.dataXs, color: color.textMuted },
+  hint: { ...type.small, color: color.inkSoft },
 });

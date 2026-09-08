@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { color, navBar, navDockPadding, navPill, navTint, type } from '../theme';
+import { color, font, navBar, navDockPadding, navPill, navTint, type } from '../theme';
 
 /** The app's four places. Timeline and Health read across both horizons. */
 export type Tab = 'timeline' | 'personal' | 'professional' | 'health';
@@ -180,5 +180,5 @@ const styles = StyleSheet.create({
   // arrive together, the way Card and the capture button already declare theirs.
   pillOn: { backgroundColor: color.navSurfacePill, borderRadius: navPill.borderRadius },
   label: { ...type.tab, fontSize: 10 },
-  labelOn: { fontFamily: 'InterSemiBold' },
+  labelOn: { fontFamily: font.semibold },
 });

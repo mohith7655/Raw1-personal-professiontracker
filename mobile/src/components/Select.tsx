@@ -2,7 +2,8 @@ import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
+import { Chevron } from './primitives';
 
 /**
  * A labelled row that opens a list to choose from.
@@ -68,7 +69,7 @@ export function Select<T extends string>({
           <Text style={styles.rowValueText} numberOfLines={1}>
             {current?.label ?? '—'}
           </Text>
-          <Chevron />
+          <Chevron tint={color.primary} />
         </View>
       </Pressable>
 
@@ -156,18 +157,6 @@ export function Select<T extends string>({
   );
 }
 
-const Chevron = () => (
-  <Svg width={16} height={16} viewBox="0 0 24 24">
-    <Path
-      d="M6 9l6 6 6-6"
-      stroke={color.primary}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-  </Svg>
-);
 
 const Tick = () => (
   <Svg width={16} height={16} viewBox="0 0 24 24">
@@ -194,7 +183,7 @@ const styles = StyleSheet.create({
   },
   rowLabel: { ...type.body, color: color.ink },
   rowValue: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  rowValueText: { ...type.body, fontFamily: 'InterSemiBold', color: color.primary, flexShrink: 1 },
+  rowValueText: { ...type.body, fontFamily: font.semibold, color: color.primary, flexShrink: 1 },
   pressed: { opacity: 0.6 },
 
   root: { flex: 1, justifyContent: 'flex-end' },
@@ -214,7 +203,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 10,
   },
-  title: { ...type.body, fontFamily: 'InterSemiBold', textAlign: 'center', marginBottom: 8 },
+  title: { ...type.body, fontFamily: font.semibold, textAlign: 'center', marginBottom: 8 },
 
   list: { maxHeight: 340 },
   option: {
@@ -227,7 +216,7 @@ const styles = StyleSheet.create({
   },
   optionOn: { backgroundColor: color.primaryFixed },
   optionText: { ...type.body, flex: 1 },
-  optionTextOn: { fontFamily: 'InterSemiBold', color: color.primaryInk },
+  optionTextOn: { fontFamily: font.semibold, color: color.primaryInk },
   note: { ...type.small, fontSize: 12.5 },
   noteOn: { color: color.primaryInk },
 });

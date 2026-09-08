@@ -22,7 +22,8 @@ import { disableAll, ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '..
 import { syncSleep } from '../sleepSync';
 import { actions, getState, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
-import { MAX_REMINDER_LABEL } from '../types';
+import {
+  tagsIn, MAX_REMINDER_LABEL } from '../types';
 
 type Props = { account: Account; onBack: () => void };
 
@@ -79,11 +80,72 @@ export function AccountScreen({ account, onBack }: Props) {
           </Card>
         )}
 
+        <SectionLabel style={styles.gap}>Testing</SectionLabel>
+        <TestDataCard />
+
         <Pressable onPress={() => signOut()} style={styles.signOut}>
           <Text style={styles.signOutText}>Sign out</Text>
         </Pressable>
       </ScrollView>
     </View>
+  );
+}
+
+/**
+ * Fills the journal with ninety days of test data.
+ *
+ * Here rather than in a script against the database, because the database
+ * cannot hold it. The cloud is a strict mirror of this phone — `pushState`
+ * upserts what the device has and then deletes every row the device did not
+ * send — so anything written straight into Supabase survives only until the
+ * next sync, minutes later. And four of the things most worth testing against
+ * — categories, tags, routines and triggers — have no table in the schema at
+ * all. The journal has to be built here and mirrored up, which is the
+ * direction the sync was designed to run in.
+ *
+ * It replaces rather than adds, and says so twice, because a test journal
+ * mixed into a real one cannot be separated again.
+ */
+function TestDataCard() {
+  const [armed, setArmed] = React.useState(false);
+
+  return (
+    <Card style={styles.card}>
+      <Text style={styles.metaLabel}>Sample journal</Text>
+      <Text style={styles.note}>
+        Ninety days of sleep, meals, moods, steps, ideas, tasks, meetings and people, plus five
+        categories with labels under them, three routines and their blocks, four triggers, three
+        places and fifteen questions. Replaces everything currently in this journal.
+      </Text>
+      <Pressable
+        onPress={() => {
+          if (!armed) {
+            setArmed(true);
+            return;
+          }
+          actions.loadTestJournal();
+          void resyncAll(getState());
+          setArmed(false);
+          toast('Test journal loaded');
+        }}
+        accessibilityRole="button"
+        accessibilityLabel={armed ? 'Confirm replacing this journal' : 'Load the sample journal'}
+        style={({ pressed }) => [
+          styles.seedBtn,
+          armed && styles.seedBtnArmed,
+          pressed && styles.pressed,
+        ]}
+      >
+        <Text style={[styles.seedBtnText, armed && styles.seedBtnTextArmed]}>
+          {armed ? 'Replace this journal for good?' : 'Load sample journal'}
+        </Text>
+      </Pressable>
+      {armed && (
+        <Pressable onPress={() => setArmed(false)} accessibilityRole="button">
+          <Text style={styles.seedCancel}>Cancel</Text>
+        </Pressable>
+      )}
+    </Card>
   );
 }
 
@@ -205,7 +267,7 @@ function SleepSyncCard() {
         );
         return;
       }
-      actions.setSleepSync({ enabled: true });
+      actions.setSleepSync({ enabled: true, off: false });
       const read = await syncSleep();
       toast(read === 0 ? 'Connected. No nights to import yet.' : `Connected. ${read} nights read.`);
     } finally {
@@ -217,7 +279,10 @@ function SleepSyncCard() {
     // App-side only, deliberately: Health Connect does not apply a revoked
     // permission until the process restarts, so revoking from here would look
     // like it had failed. This stops the reading, which is what was asked.
-    actions.setSleepSync({ enabled: false });
+    // `off` as well as `enabled`: the launch sync takes a granted permission
+    // as consent, and without this it would switch the reading straight back
+    // on at the next open.
+    actions.setSleepSync({ enabled: false, off: true });
     toast('Sleep sync off. Revoke access in Health Connect to go further.');
   };
 
@@ -235,7 +300,7 @@ function SleepSyncCard() {
           value={sleepSync.enabled}
           onValueChange={(next) => (next ? void connect() : disconnect())}
           disabled={busy}
-          trackColor={{ true: color.personal, false: color.muted }}
+          trackColor={{ true: color.primary, false: color.line }}
           thumbColor={color.surface}
         />
       </View>
@@ -322,7 +387,7 @@ function CheckInCard() {
         <Switch
           value={autoCheckIn}
           onValueChange={toggle}
-          trackColor={{ true: color.personal, false: color.muted }}
+          trackColor={{ true: color.primary, false: color.line }}
           thumbColor={color.surface}
         />
       </View>
@@ -368,7 +433,7 @@ function RemindersCard() {
         <Switch
           value={reminders.enabled}
           onValueChange={(next) => void toggle(next)}
-          trackColor={{ true: color.personal, false: color.muted }}
+          trackColor={{ true: color.primary, false: color.line }}
           thumbColor={color.surface}
         />
       </View>
@@ -383,7 +448,7 @@ function RemindersCard() {
             onEditTime={() => setPicking('morning')}
           />
           <TagRow
-            tags={state.tags}
+            tags={tagsIn(state.tags, 'question')}
             chosen={reminders.morningTagIds ?? []}
             onToggle={(tagId) => actions.toggleTagOn({ kind: 'reminder', id: 'morning' }, tagId)}
           />
@@ -394,7 +459,7 @@ function RemindersCard() {
             onEditTime={() => setPicking('evening')}
           />
           <TagRow
-            tags={state.tags}
+            tags={tagsIn(state.tags, 'question')}
             chosen={reminders.eveningTagIds ?? []}
             onToggle={(tagId) => actions.toggleTagOn({ kind: 'reminder', id: 'evening' }, tagId)}
           />
@@ -513,18 +578,18 @@ function TimeRow({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 24 },
   card: { padding: 16 },
   gap: { marginTop: 40 },
   rule: { marginVertical: 14 },
-  metaLabel: { ...type.label, color: color.textMuted, marginBottom: 6 },
-  mono: { ...type.dataXs, color: color.textMuted },
-  note: { ...type.body, color: color.textMuted },
+  metaLabel: { ...type.eyebrow, color: color.inkSoft, marginBottom: 6 },
+  mono: { ...type.small, color: color.inkSoft },
+  note: { ...type.body, color: color.inkSoft },
   /** A backup that failed silently is a backup you find out about too late. */
   errorNote: { color: color.danger },
-  warnCard: { marginTop: 16, borderLeftWidth: 2, borderLeftColor: color.professional },
+  warnCard: { marginTop: 16, borderLeftWidth: 2, borderLeftColor: color.secondary },
 
   switchRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
   switchText: { flex: 1 },
@@ -534,10 +599,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 12,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
   timeLabel: { ...type.body },
-  timeValue: { ...type.dataSm, color: color.primary },
+  timeValue: { ...type.body, color: color.primary },
   /**
    * The rename field carries no border or background: it reads as the label it
    * replaced until you tap it, so the row still looks like a setting rather
@@ -545,15 +610,37 @@ const styles = StyleSheet.create({
    * Android's default input padding would otherwise push out of line.
    */
   renameInput: { ...type.body, flex: 1, color: color.ink, padding: 0, marginRight: 12 },
-  footNote: { ...type.dataXs, color: color.textMuted, marginTop: 14 },
+  footNote: { ...type.small, color: color.inkSoft, marginTop: 14 },
+
+  seedBtn: {
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderRadius: radius.md,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.surface,
+    marginTop: 4,
+  },
+  /** Asked once already: the second press is the one that replaces. */
+  seedBtnArmed: { borderColor: color.danger, backgroundColor: color.dangerSoft },
+  seedBtnText: { ...type.button, fontSize: 14, color: color.primaryInk },
+  seedBtnTextArmed: { color: color.dangerInk },
+  seedCancel: {
+    ...type.small,
+    fontSize: 12,
+    color: color.inkSoft,
+    textAlign: 'center',
+    paddingVertical: 8,
+  },
+  pressed: { opacity: 0.7 },
 
   signOut: {
     marginTop: 40,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     borderRadius: radius.sm,
     paddingVertical: 16,
     alignItems: 'center',
   },
-  signOutText: { ...type.button, color: color.textDark },
+  signOutText: { ...type.button, color: color.ink },
 });

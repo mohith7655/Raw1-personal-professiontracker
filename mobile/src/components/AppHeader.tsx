@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { inbox } from '../lib/inbox';
 import { useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 
 /**
  * The bar every screen wears: menu left, wordmark centred, account right.
@@ -53,7 +53,7 @@ export function AppHeader({
         </Svg>
       </Pressable>
 
-      {/* Two faces, one word. RA1 is the app in its own voice — the same Inter
+      {/* Two faces, one word. RA1 is the app in its own voice — the same face
           the rest of the interface is set in — and Life is the part that is
           not an interface at all, so it gets a script and a lean. Read as one
           label by anything that speaks the screen aloud, which is why the
@@ -162,14 +162,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   badgeText: {
-    fontFamily: 'InterBold',
+    fontFamily: font.bold,
     fontSize: 9,
     lineHeight: 11,
     color: color.onAccent,
     includeFontPadding: false,
   },
   wordmark: { flexDirection: 'row', alignItems: 'baseline', gap: 5 },
-  mark: { ...type.h3, fontFamily: 'InterBold', fontSize: 18, color: color.brand },
+  mark: { ...type.h3, fontFamily: font.bold, fontSize: 18, color: color.brand },
   script: {
     fontFamily: 'Script',
     fontSize: 23,

@@ -84,6 +84,17 @@ export type Night = {
   bed: string; // HH:MM
   wake: string; // HH:MM
   source?: NightSource;
+  /**
+   * How the night left you — the same two scales the day is asked on.
+   *
+   * Its own, and not the day's. Seven hours is a measurement and says nothing
+   * about whether you woke up able to face anything; that is the half a watch
+   * cannot report and the only half worth reading back beside it. Kept on the
+   * night rather than in `feels` because a day answered "good" after a night
+   * that wrecked you is two different answers, and one record cannot hold
+   * both.
+   */
+  feel?: DayFeel;
 };
 
 /**
@@ -141,6 +152,19 @@ export type SleepSync = {
   enabled: boolean;
   /** Epoch of the last successful read, or null before the first one. */
   lastAt: number | null;
+  /**
+   * Whether the reading was switched off by hand.
+   *
+   * The difference between "not connected yet" and "connected, then stopped".
+   * Without it the two are the same `enabled: false`, and the app cannot pick
+   * up a permission granted in Health Connect's own settings without also
+   * overriding somebody who deliberately turned the sync off.
+   *
+   * Absent means never asked, which is what every journal written before this
+   * is — and those are exactly the ones that should start reading as soon as
+   * they are allowed to.
+   */
+  off?: boolean;
 };
 
 export const DEFAULT_SLEEP_SYNC: SleepSync = { enabled: false, lastAt: null };
@@ -246,6 +270,14 @@ export type Meeting = {
   time: string;
   title: string;
   attended: boolean;
+  /**
+   * What was said, under the heading `title` gives it.
+   *
+   * Only a spoken meeting kept as its summary has one — see `lib/summary`. A
+   * meeting typed in, or one kept as the transcript, is a title and nothing
+   * else, which is how every meeting filed before this read.
+   */
+  note?: string;
   /** Ids from `state.tags`. */
   tagIds?: string[];
   /**
@@ -276,8 +308,11 @@ export type Project = { id: string; name: string; progress: number };
  * schedule, or another question — everything the day already has a time for.
  */
 export type AskAnchor = {
-  kind: 'reminder' | 'break' | 'ask';
-  /** `morning` or `evening` for a reminder; the slot's or question's id otherwise. */
+  kind: 'reminder' | 'break' | 'ask' | 'part';
+  /**
+   * `morning` or `evening` for a reminder; the id of the part of the day, the
+   * routine's block, or the other question otherwise.
+   */
   ref: string;
   /** Minutes from the anchor. Negative is before it, positive after. */
   offset: number;
@@ -335,6 +370,60 @@ export function daysLabel(days: Days): string {
  */
 export type AskResponseFormat = 'text' | 'yesno' | 'rating' | 'choice';
 
+export type FlowStep = {
+  id: string;
+  question: string;
+  /** 'always', 'if_yes', 'if_no', or matching custom choice option string */
+  condition?: 'always' | 'if_yes' | 'if_no' | string;
+  responseFormat?: AskResponseFormat;
+  responseFormats?: AskResponseFormat[];
+  options?: string[];
+};
+
+/**
+ * The voices a template can be read in.
+ *
+ * Checked on both sides. The name travels to OpenAI as a string, and one that
+ * has been retired is a 400 in the middle of an interview — so the server falls
+ * back rather than going silent, and this list is what the picker may offer.
+ */
+export const VOICES = [
+  'alloy', 'ash', 'ballad', 'coral', 'echo',
+  'fable', 'nova', 'onyx', 'sage', 'shimmer',
+] as const;
+
+export type Voice = (typeof VOICES)[number];
+
+export const DEFAULT_VOICE: Voice = 'alloy';
+
+/**
+ * A named interview, run when you have something to capture.
+ *
+ * Not an `Ask`. A question is scheduled — it has an hour, the days it runs, a
+ * routine it belongs to and triggers that raise it — and none of that is true
+ * of this: a template is run because you have an idea right now. They share
+ * only the shape of "a list of questions", and folding one into the other
+ * would have put every template in the questions list carrying a time it never
+ * uses and a switch that does nothing.
+ *
+ * The questions are the spine. They are asked in the order they are written
+ * and never reordered; what the model adds on top is one more question when an
+ * answer was thin — see `INTERVIEW_SYSTEM`. Where the answers file is decided
+ * at the end of the run, on the entry, not here: filing is about the thing
+ * that was said, and the template does not know it yet.
+ */
+export type Template = {
+  id: string;
+  /** What it is called, and what the list of them is read by. */
+  label: string;
+  /** Which record a finished run becomes — the same set Universal Capture files. */
+  type: EntryType;
+  /** The questions, in the order they are asked. */
+  questions: string[];
+  /** The voice that reads them aloud. */
+  voice: Voice;
+};
+
 export type Ask = {
   id: string;
   /**
@@ -376,12 +465,118 @@ export type Ask = {
   placeId?: string;
   /** Format of the answer: text/voice, yesno, rating scale, or choice options. */
   responseFormat?: AskResponseFormat;
+  /** Multiple formats allowed for a single question. */
+  responseFormats?: AskResponseFormat[];
   /** Whether to attach a mood rating (1-5 scale) to this question. */
   withEmotion?: boolean;
   /** Whether to attach an energy rating (1-5 scale) to this question. */
   withEnergy?: boolean;
   /** Custom options / pills for single or multiple choice questions (e.g. Ate Out, Home Cooked, Healthy). */
   options?: string[];
+  /**
+   * A glyph for a choice, by the choice's own words.
+   *
+   * Answering is a thing done in a hurry, half-looking — the check-in arrives
+   * while you are doing something else — and a row of three same-shaped pills
+   * of grey text has to be read to be used. A face is recognised instead of
+   * read, which is the same reason the two scales are faces and not numbers.
+   *
+   * Keyed by the label rather than held on it, because the label is a key
+   * elsewhere: `followUpMap` is keyed by it and `FlowStep.condition` matches
+   * it, so folding a glyph into the words would make changing an emoji rename
+   * a choice and orphan the branch hanging off it.
+   *
+   * Absent, and any label missing from it, is a choice with no glyph — which
+   * is every question written before this, and stays a legible pill of words.
+   */
+  optionEmoji?: Record<string, string>;
+  /**
+   * How many of `options` an answer may carry.
+   *
+   * Absent is `many`, which is what choices have always done and what every
+   * question written before this expects. `one` is the other real question —
+   * "which meal was this" has exactly one answer, and offering it as a
+   * multi-select invites a record that says breakfast and dinner at once.
+   *
+   * Only meaningful with a `choice` format; ignored everywhere else.
+   */
+  choiceMode?: 'one' | 'many';
+  /** Follow-up question if answered YES */
+  followUpYes?: string;
+  /** Follow-up question if answered NO */
+  followUpNo?: string;
+  /** Follow-up questions mapped per custom choice option */
+  followUpMap?: Record<string, string>;
+  /** 'simple' (default) or 'flow' for condition-based stacked multi-step questions */
+  flowMode?: 'simple' | 'flow';
+  /**
+   * What a detailed question actually opens with.
+   *
+   * A detailed question is several questions — a first one, and the follow-ups
+   * that only some of its answers call for — and the one box at the top of the
+   * form was being asked to be two things at once: the name the journal lists
+   * it under, and the sentence the reader is shown when it comes round. Those
+   * pull in opposite directions. "Work reflection" is what you want to find in
+   * a list of forty questions and a strange thing to be asked; "How was your
+   * work today?" is the right thing to be asked and a poor row in a list.
+   *
+   * So `question` above is the name, and this is the sentence. Only on a
+   * detailed question: a simple one is a single sentence, which is its own
+   * best name, and giving it two boxes would be asking for the same words
+   * twice.
+   *
+   * Absent means the name is the question, which is what every question
+   * written before this is — nothing migrates, and `askText` is the one place
+   * that reads the rule.
+   */
+  startQuestion?: string;
+  /** Stacked condition-based sub-questions for question flow */
+  flowSteps?: FlowStep[];
+  /**
+   * Whether nothing on the clock raises this question.
+   *
+   * A question can be raised by a routine's blocks, by a place fence or by a
+   * trigger, and then the hour stored in `time` above was never chosen by
+   * anybody — it is `FALLBACK_TIME`, kept only so the question still has an
+   * hour to fall back to if whatever raises it is deleted.
+   *
+   * Without this the fallback was a second, silent schedule: a question set to
+   * be asked ten minutes after a nine o'clock block also arrived at eight in
+   * the evening, every day, at an hour nobody had picked. So the clock-driven
+   * queue and the daily reminder both skip a question that says this.
+   *
+   * Absent means false — every question written before this had a time
+   * somebody chose, and keeps it.
+   */
+  noClock?: boolean;
+  /**
+   * Minutes either side of a block of its routine — negative is before it.
+   *
+   * The block equivalent of a place fence's `after`, and there for the same
+   * reason: the moment something starts is rarely the moment worth asking
+   * about it. "How is the focus going?" on the stroke of nine is a question
+   * about sitting down; twenty minutes in, it is a question about the work.
+   *
+   * Applies at every block the question sits on rather than at one of them —
+   * a question put on a routine is put on the whole of it, and a lag that
+   * held for the nine o'clock block but not the two o'clock one would be a
+   * rule nobody could keep in their head.
+   *
+   * Negative is the block anticipated rather than followed: "ask me ten
+   * minutes before lunch" is a real thing to want of something on the clock,
+   * where a place fence has nothing to count back from.
+   *
+   * A block is often a stretch rather than an instant, and the two signs count
+   * from its two edges: positive from the end, negative from the start. That
+   * is what the words mean about a period — ten minutes after a working day
+   * that runs to five is ten past five, not ten past nine — and
+   * `blockLagMinutes` is the one place it is worked out.
+   *
+   * Absent and 0 are the same thing: ask when the block does. Nothing here
+   * touches the question's own clock time, which is what raises it on a day
+   * its routine has no block for.
+   */
+  blockAfter?: number;
 };
 
 /**
@@ -755,6 +950,22 @@ export const MAX_REMINDER_LABEL = 24;
  */
 export type TagKind = 'category' | 'tag';
 
+/**
+ * What a tag is for.
+ *
+ * Questions and routines label different things and the words rarely overlap:
+ * a question is about Sleep or Money, a routine is a Workday or a Weekend.
+ * Sharing one pool meant every heading written for a question had to be
+ * scrolled past to find the one word that describes a part of your day, and
+ * a routine's labels cluttered the filter strip on a page they never applied
+ * to.
+ *
+ * Two vocabularies, one shape — everything else about a tag is identical, so
+ * the categories, the colours and the manager are all reused rather than
+ * duplicated.
+ */
+export type TagScope = 'question' | 'routine' | 'place';
+
 export type Tag = {
   id: string;
   label: string;
@@ -765,7 +976,87 @@ export type Tag = {
   parentId?: string;
   /** Explicitly distinguishes a Category from a Tag. */
   kind?: TagKind;
+  /**
+   * Which vocabulary it belongs to.
+   *
+   * Absent means `question`, so every tag written before the two were told
+   * apart stays exactly where it was rather than vanishing from the page it
+   * was made on.
+   */
+  scope?: TagScope;
 };
+
+/** The tags belonging to one vocabulary. Absent scope reads as `question`. */
+export function tagsIn(tags: Tag[], scope: TagScope): Tag[] {
+  return tags.filter((tag) => (tag.scope ?? 'question') === scope);
+}
+
+/**
+ * When each part of the day begins, as HH:MM.
+ *
+ * The five parts used to be fixed in the code — morning at four, midday at
+ * eleven — which is a claim about the reader's day rather than a fact about
+ * it. Someone who wakes at five and stops at nine was being told their morning
+ * started an hour before they did, and the rail, the check-in queue and every
+ * "missed" mark on the day were all built on that.
+ *
+ * Absent, or absent for one slot, means the hours below. Nothing is migrated:
+ * a journal written before this reads exactly as it did.
+ */
+export type SlotTimes = Partial<Record<SlotName, string>>;
+
+/** The five parts, named here so `State` need not reach into the check-in code. */
+export type SlotName = 'morning' | 'midday' | 'afternoon' | 'evening' | 'night';
+
+/**
+ * One named part of the day: when it begins, and what it is called.
+ *
+ * The five were fixed in the code — morning, midday, afternoon, evening,
+ * night — which is a claim about how everybody's day is shaped. Somebody who
+ * works nights has no use for those five words in that order, and somebody who
+ * wants a sixth had nowhere to put it.
+ *
+ * `id` never changes, because every answered check-in is filed against it —
+ * see `slotSeenId`. Renaming a part keeps its history; deleting one is what
+ * throws it away. The five defaults keep the ids they always had, so a journal
+ * written before any of this reads back unchanged.
+ */
+export type DayPart = {
+  id: string;
+  label: string;
+  /** HH:MM in the device's timezone. */
+  time: string;
+};
+
+/** The most parts worth having. Past this the rail is a ruler with no numbers. */
+export const MAX_DAY_PARTS = 8;
+
+/** What the app assumed before anyone could say otherwise. */
+export const DEFAULT_SLOT_TIMES: Record<SlotName, string> = {
+  morning: '04:00',
+  midday: '11:00',
+  afternoon: '16:00',
+  evening: '19:00',
+  night: '22:00',
+};
+
+/**
+ * How a tag reads on screen: a hash, then the label.
+ *
+ * Only tags, never the categories above them. A category is a heading — the
+ * thing a group of labels is filed under — and the two are told apart on every
+ * screen by being drawn differently. "#Health" alongside "#gym" would flatten
+ * a hierarchy the whole filing model rests on.
+ *
+ * Idempotent, so a label somebody typed with a hash of their own comes back
+ * with one hash rather than two, and an empty label stays empty rather than
+ * becoming a lone "#".
+ */
+export function hashed(label: string): string {
+  const text = label.trim();
+  if (!text) return '';
+  return text.startsWith('#') ? text : `#${text}`;
+}
 
 /**
  * Whether a tag is a category — that is, whether it sits at the top.
@@ -905,6 +1196,105 @@ export type DialSettings = {
    * nothing to clean up, and nothing to go wrong if it is not.
    */
   questionIds: string[];
+  /**
+   * The labels offered when a seat on the inner ring is held down.
+   *
+   * A short press on a seat files what you say as that kind and nothing else.
+   * Holding one opens a second layer under it — the labels chosen here — so
+   * "a work idea" is one gesture rather than a recording you go back and file
+   * afterwards.
+   *
+   * Chosen rather than inferred, and chosen here rather than on the dial:
+   * everybody has a handful of labels they file under constantly and thirty
+   * they do not, and a layer that offered all of them would be the menu the
+   * dial exists to avoid. Empty means holding a seat does nothing, which is
+   * what every dial did before this.
+   */
+  holdTagIds: string[];
+  /**
+   * What the built-in seats are called, where the app's word was the wrong one.
+   *
+   * By key, and only where it differs — an absent entry means the seat still
+   * reads as `DIAL_BASICS` names it. Stored as an override rather than as a
+   * copy of the whole list so that a seat renamed once keeps whatever the app
+   * later learns about it: its kind, its accent, whether the day is still
+   * owed one.
+   *
+   * "Mood" is the app's word for a feeling and "Person" is its word for who
+   * you saw, and neither is anybody's own. The dial is three words under a
+   * thumb; they should be the three the reader would have chosen.
+   */
+  labels: Record<string, string>;
+  /**
+   * Seats the user made, offered alongside the built-in ones.
+   *
+   * The seven the app ships are kinds, not vocabulary: they are the buckets
+   * the journal actually has. A made seat is a *route* into one of them under
+   * a name and a filing of the user's choosing — "Gym" that files a task
+   * under #Health — so the ring can speak the user's language without the
+   * store growing a bucket per phrase.
+   */
+  customSeats: DialSeat[];
+  /**
+   * Where each seat files what is said, by key.
+   *
+   * Kept beside the seats rather than on them because it has to reach the
+   * built-in ones too. Filing was something only a made seat could carry, on
+   * the reasoning that the app's own seats are kinds and a kind has no opinion
+   * about headings — but a heading is exactly what the user has an opinion
+   * about: Mood filed under Health, every time, without saying so per
+   * recording. The kind is the app's; where it lands is not.
+   *
+   * Absent means the seat files nothing of its own, which is what every seat
+   * did before this.
+   */
+  seatFiling: Record<string, { categoryId?: string; tagIds?: string[] }>;
+  /**
+   * The order the seats are arranged in, by key.
+   *
+   * One order, used twice: it is the order they are laid out to be chosen
+   * from, and — read through whichever of them are on the ring — the order the
+   * ring holds them in, which decides what the thumb reaches first.
+   *
+   * Being the same thing is the point. It was two: the list was drawn in the
+   * app's order and the ring in the order you happened to tap them, so the one
+   * fact that matters about the ring was a number you could read in the corner
+   * of a chip and not move. Arranging the chips *is* arranging the ring now.
+   *
+   * Empty means the app's order, which is what every dial started as. Keys not
+   * named here fall in after the ones that are, in their natural order, so a
+   * seat made after the arranging does not have to be arranged before it can
+   * appear.
+   */
+  seatOrder: string[];
+};
+
+/**
+ * One seat the inner ring can offer.
+ *
+ * Built-in seats are `DIAL_BASICS`; made ones live in `DialSettings.customSeats`
+ * under a `seat:` key. Both resolve through `dialSeats` so that nothing
+ * downstream has to know which kind it is holding.
+ */
+export type DialSeat = {
+  /** A built-in's own key, or `seat:<uuid>` for one the user made. */
+  key: string;
+  label: string;
+  /**
+   * What a tap files. Undefined opens the capture sheet instead, which is what
+   * the built-in `custom` seat has always done.
+   */
+  type?: EntryType;
+  /**
+   * Labels filed with whatever is said, from `state.tags`.
+   *
+   * This is what makes a seat worth naming: the kind and the filing are both
+   * settled before a word is said, which is the same bargain the layer under a
+   * held seat offers, moved onto the seat itself.
+   */
+  tagIds?: string[];
+  /** The heading it files under — a top-level tag; see `categoriesOf`. */
+  categoryId?: string;
 };
 
 /**
@@ -917,6 +1307,17 @@ export const DEFAULT_DIAL: DialSettings = {
   seats: 4,
   fill: 'all',
   questionIds: [],
+  // Nothing, so holding a seat does nothing until somebody says what it should
+  // offer. A layer that guessed would put labels under the thumb that were
+  // never asked for.
+  holdTagIds: [],
+  // The app's own words, until somebody says otherwise.
+  labels: {},
+  customSeats: [],
+  // And nothing filed by the seat itself, until somebody says where.
+  seatFiling: {},
+  // The app's order, until it is rearranged.
+  seatOrder: [],
 };
 
 /** What the inner ring may be filled from. Sleep is left out — see `BASICS`. */
@@ -931,6 +1332,69 @@ export const DIAL_BASICS: { key: string; label: string; type?: EntryType }[] = [
 ];
 
 /**
+ * Every seat the ring may be filled from: the built-in ones under whatever
+ * they are called here, then the ones the user made.
+ *
+ * One list, resolved in one place, because two callers read it for different
+ * reasons and neither should have to know a rename from a made seat: the
+ * settings screen offers it, and the dial draws from it. A built-in that has
+ * been renamed is still a built-in — it keeps its kind, so what the day is
+ * owed and which accent it wears go on working.
+ *
+ * Built-ins first so the order the app ships in survives; a made seat is an
+ * addition to the vocabulary, not a reshuffle of it.
+ */
+export function dialSeats(dial: DialSettings): DialSeat[] {
+  const filed = (seat: DialSeat): DialSeat => {
+    const filing = dial.seatFiling?.[seat.key];
+    return {
+      ...seat,
+      categoryId: filing?.categoryId ?? seat.categoryId,
+      // `seat.tagIds` is where a made seat's labels were kept before filing
+      // was a thing any seat could carry; read as the fallback so one saved
+      // then still arrives with its labels on.
+      tagIds: filing?.tagIds ?? seat.tagIds,
+    };
+  };
+
+  const renamed = DIAL_BASICS.map((basic) => ({
+    ...basic,
+    label: dial.labels?.[basic.key]?.trim() || basic.label,
+  }));
+  const all = [...renamed, ...(dial.customSeats ?? [])].map(filed);
+
+  const order = dial.seatOrder ?? [];
+  if (order.length === 0) return all;
+
+  // Arranged first, then everything the arrangement never mentioned, in the
+  // order it would have had anyway. A seat made after the last rearranging
+  // lands at the end rather than at the front, which is where a new thing
+  // belongs and, more to the point, is not where the eye is.
+  const rank = new Map(order.map((key, i) => [key, i]));
+  return all
+    .map((seat, i) => ({ seat, at: rank.get(seat.key) ?? order.length + i }))
+    .sort((a, b) => a.at - b.at)
+    .map((entry) => entry.seat);
+}
+
+/**
+ * The seats on the ring, nearest the thumb first.
+ *
+ * `basics` says which seats are on it; the arrangement says in what order. So
+ * the ring cannot disagree with the list you arranged it from — there is one
+ * order and both read it.
+ */
+export function ringSeats(dial: DialSettings): DialSeat[] {
+  const chosen = new Set(dial.basics);
+  return dialSeats(dial).filter((seat) => chosen.has(seat.key));
+}
+
+/** One seat by key, or undefined once it has been deleted from under a ring. */
+export function dialSeat(dial: DialSettings, key: string): DialSeat | undefined {
+  return dialSeats(dial).find((seat) => seat.key === key);
+}
+
+/**
  * How many seats the inner ring has.
  *
  * Three, and the limit is the arc rather than a preference: the seats are laid
@@ -939,6 +1403,16 @@ export const DIAL_BASICS: { key: string; label: string; type?: EntryType }[] = [
  * button down.
  */
 export const MAX_DIAL_BASICS = 3;
+
+/**
+ * The most labels the hold layer can offer.
+ *
+ * The layer opens on a short arc under one seat, and four is what that arc
+ * holds before two of them meet. It is also about the number anyone reaches
+ * for without reading — past that it is a menu, which is the thing the dial
+ * exists instead of.
+ */
+export const MAX_DIAL_HOLD_TAGS = 4;
 
 /** What the outer ring can be asked to hold. Four is what the arc fits. */
 export const DIAL_SEATS = [1, 2, 3, 4];
@@ -969,8 +1443,20 @@ export type State = {
   hydration: Record<string, number>;
   /** When to stop working and when to start again, by day of the week. */
   breaks: BreakSchedule;
+  /** When each part of the day begins — see `SlotTimes`. */
+  slotTimes?: SlotTimes;
+  /**
+   * The parts of the day, once they have been edited at all.
+   *
+   * Absent means the five the app shipped with, timed by `slotTimes`. The
+   * first edit of any kind writes the whole list out, so from then on this is
+   * the only thing read — see `dayParts`.
+   */
+  dayParts?: DayPart[];
   /** Questions the user set up, in the order they run through the day. */
   asks: Ask[];
+  /** Named interviews, run on demand rather than scheduled — see `Template`. */
+  templates: Template[];
   /** What the two rings hold when the microphone is held — see `DialSettings`. */
   dial: DialSettings;
   /** Places the phone should recognise, for location triggers. */

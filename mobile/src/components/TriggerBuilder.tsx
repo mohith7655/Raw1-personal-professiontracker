@@ -9,7 +9,7 @@ import { toast } from './Toast';
 import { spanLabel } from '../lib/triggers';
 import { PLACES_SUPPORTED, hereNow } from '../places';
 import { actions, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import {
   DEFAULT_PLACE_RADIUS,
   PLACE_FALLBACK,
@@ -182,7 +182,7 @@ export function PlaceFields({
             value={placeName}
             onChangeText={setPlaceName}
             placeholder="What do you call it? “Gym”"
-            placeholderTextColor={color.textMuted}
+            placeholderTextColor={color.inkSoft}
             style={[styles.input, styles.saveInput]}
             accessibilityLabel="Name of the place to save"
           />
@@ -215,7 +215,7 @@ export function PlaceFields({
           }}
           keyboardType="number-pad"
           placeholder={String(DEFAULT_PLACE_RADIUS)}
-          placeholderTextColor={color.textMuted}
+          placeholderTextColor={color.inkSoft}
           style={[styles.input, styles.radiusInput]}
           accessibilityLabel="How close counts, in metres"
         />
@@ -364,7 +364,7 @@ export function TriggerBuilder({
         value={label}
         onChangeText={setLabel}
         placeholder={`Call it — “${kind === 'time' ? 'After work' : 'At the gym'}”`}
-        placeholderTextColor={color.textMuted}
+        placeholderTextColor={color.inkSoft}
         style={styles.input}
         accessibilityLabel="Name for this trigger"
       />
@@ -389,7 +389,12 @@ export function TriggerBuilder({
 /** A name for a trigger the user did not name, read off what it does. */
 export function defaultLabel(when: TriggerWhen, placeName: string | undefined): string {
   if (when.kind === 'time') return `At ${when.time}`;
-  return `${when.on === 'arrive' ? 'At' : 'Leaving'} ${placeName ?? 'a place'}`;
+  const action = when.on === 'arrive' ? 'Arriving at' : 'Leaving';
+  const place = placeName ?? 'a place';
+  if (when.after && when.after > 0) {
+    return `${when.after} min after ${action.toLowerCase()} ${place}`;
+  }
+  return `${action} ${place}`;
 }
 
 /**
@@ -411,9 +416,9 @@ function guessKind(name: string): PlaceKind {
 }
 
 const styles = StyleSheet.create({
-  radiusLabel: { ...type.body, flex: 1, color: color.textDark },
+  radiusLabel: { ...type.body, flex: 1, color: color.ink },
   radiusInput: { width: 84, textAlign: 'center' },
-  radiusUnit: { ...type.dataXs, color: color.textMuted },
+  radiusUnit: { ...type.small, color: color.inkSoft },
   root: {
     marginTop: 8,
     padding: 12,
@@ -423,7 +428,7 @@ const styles = StyleSheet.create({
     borderColor: color.line,
     backgroundColor: color.card,
   },
-  line: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.ink },
+  line: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.ink },
   note: { ...type.small, fontSize: 11, lineHeight: 16 },
 
   kinds: { flexDirection: 'row', gap: 6 },
@@ -437,7 +442,7 @@ const styles = StyleSheet.create({
   },
   kindOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
   kindText: { ...type.small, fontSize: 12, color: color.inkSoft },
-  kindTextOn: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
+  kindTextOn: { color: color.primaryInk, fontFamily: font.semibold },
 
   input: {
     ...type.body,

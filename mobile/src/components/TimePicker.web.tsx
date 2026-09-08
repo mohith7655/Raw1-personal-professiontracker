@@ -2,7 +2,7 @@ import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fromMinutes, minutesOfDay } from '../lib/date';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, lift, radius, type } from '../theme';
 
 /**
  * Interactive Clock Dial Face TimePicker for Web & Mobile Web.
@@ -231,7 +231,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 10,
   },
-  title: { ...type.body, fontFamily: 'InterSemiBold', textAlign: 'center' },
+  title: { ...type.body, fontFamily: font.semibold, textAlign: 'center' },
 
   timeDisplay: {
     flexDirection: 'row',
@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
     marginVertical: 6,
   },
   timeUnit: {
-    fontFamily: 'InterBold',
+    fontFamily: font.bold,
     fontSize: 42,
     color: color.inkSoft,
     paddingHorizontal: 6,
@@ -251,7 +251,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   timeColon: {
-    fontFamily: 'InterBold',
+    fontFamily: font.bold,
     fontSize: 40,
     color: color.inkSoft,
   },
@@ -273,14 +273,10 @@ const styles = StyleSheet.create({
   },
   modeTabActive: {
     backgroundColor: color.card,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-    elevation: 1,
+    ...lift.card,
   },
   modeTabText: { ...type.small, fontSize: 12, color: color.inkSoft },
-  modeTabTextActive: { fontFamily: 'InterSemiBold', color: color.primaryInk },
+  modeTabTextActive: { fontFamily: font.semibold, color: color.primaryInk },
 
   clockContainer: {
     alignItems: 'center',
@@ -298,7 +294,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 8,
     height: 8,
-    borderRadius: 4,
+    borderRadius: radius.xs,
     backgroundColor: color.primary,
     zIndex: 3,
   },
@@ -312,7 +308,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 32,
     height: 32,
-    borderRadius: 16,
+    borderRadius: radius.xl,
     backgroundColor: color.primary,
     zIndex: 2,
     opacity: 0.3,
@@ -321,7 +317,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 32,
     height: 32,
-    borderRadius: 16,
+    borderRadius: radius.xl,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 4,
@@ -329,11 +325,11 @@ const styles = StyleSheet.create({
   clockNumText: {
     ...type.body,
     fontSize: 14,
-    fontFamily: 'InterMedium',
+    fontFamily: font.medium,
     color: color.ink,
   },
   clockNumTextSelected: {
-    fontFamily: 'InterBold',
+    fontFamily: font.bold,
     color: color.primaryInk,
   },
 

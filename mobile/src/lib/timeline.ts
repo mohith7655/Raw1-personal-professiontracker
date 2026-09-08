@@ -5,6 +5,16 @@ export type TimelineKind = 'Sleep' | 'Emotion' | 'Meal' | 'Person' | 'Meeting' |
 
 export type TimelineEvent = {
   id: string;
+  /**
+   * The id in the list this row actually lives in.
+   *
+   * The same as `id` for everything with a record of its own. Sleep and
+   * emotion have none — a night is keyed by its date and a day's moods are a
+   * list under one — so `id` for those is a synthetic `sleep-2026-09-07`, and
+   * anything that wants to act on the row would have to take that string back
+   * apart. This is the key their own list uses, which is the date.
+   */
+  rowId: string;
   date: string;
   /** HH:MM, or '' for an all-day entry that has no recorded clock time. */
   time: string;
@@ -85,6 +95,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
   for (const night of state.nights) {
     events.push({
       id: `sleep-${night.date}`,
+      rowId: night.date,
       date: night.date,
       time: night.wake,
       domain: 'personal',
@@ -99,6 +110,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
     if (!tags.length) continue;
     events.push({
       id: `mood-${date}`,
+      rowId: date,
       date,
       time: '',
       domain: 'personal',
@@ -112,6 +124,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
     if (isNilAnswer(meal.text)) continue;
     events.push({
       id: meal.id,
+      rowId: meal.id,
       date: meal.date,
       time: meal.time,
       domain: 'personal',
@@ -128,6 +141,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
     if (isNilAnswer(person.name)) continue;
     events.push({
       id: person.id,
+      rowId: person.id,
       date: person.date,
       time: person.time,
       domain: 'personal',
@@ -144,12 +158,16 @@ export function buildTimeline(state: State): TimelineEvent[] {
     if (isNilAnswer(meeting.title)) continue;
     events.push({
       id: meeting.id,
+      rowId: meeting.id,
       date: meeting.date,
       time: meeting.time,
       domain: 'professional',
       kind: 'Meeting',
       title: meeting.title,
-      detail: meeting.attended ? 'Attended' : undefined,
+      // What was said outranks the one word saying you turned up: `attended`
+      // is already drawn by `closed`, and a summary is the reason the row is
+      // worth reading at all.
+      detail: meeting.note || (meeting.attended ? 'Attended' : undefined),
       closed: meeting.attended,
       tagIds: meeting.tagIds,
       routineId: meeting.routineId,
@@ -161,6 +179,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
     const when = new Date(task.ts);
     events.push({
       id: task.id,
+      rowId: task.id,
       date: dayOf(when),
       time: clockNow(when),
       domain: 'professional',
@@ -178,6 +197,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
     const when = new Date(idea.ts);
     events.push({
       id: idea.id,
+      rowId: idea.id,
       date: dayOf(when),
       time: clockNow(when),
       domain: 'professional',
@@ -192,6 +212,39 @@ export function buildTimeline(state: State): TimelineEvent[] {
   return events.sort((a, b) =>
     a.date === b.date ? a.time.localeCompare(b.time) : b.date.localeCompare(a.date),
   );
+}
+
+/**
+ * A day's entries, most recent first.
+ *
+ * The opposite of the order above, and both are wanted. A day is *drawn*
+ * forwards — the rail down the side of the timeline, the entries listed under
+ * each point of a check-in — because those are pictures of the day as it
+ * happened, and a picture of a day that runs upwards is a picture of nothing.
+ *
+ * A day is *read* backwards. The thing you open the app for is the one you
+ * just wrote, and forwards it is at the bottom, under everything the day has
+ * already accumulated: the more you record, the further you scroll to find it.
+ *
+ * Entries with no clock still lead. A mood carries a day rather than a minute,
+ * so it is not the oldest thing that happened — it is a fact about the whole
+ * day, and treating its blank time as midnight would bury at the end of the
+ * list the one row that heads it.
+ *
+ * Newest day first, as above — the days are already in that order and this
+ * must not shuffle them together. Callers pass one day at a time today, which
+ * is exactly the input on which a time-only comparison looks correct and stays
+ * wrong.
+ *
+ * Returns a new array. The caller's is usually `buildTimeline`'s own, which
+ * several other readers are holding in the order it promised them.
+ */
+export function newestFirst(events: TimelineEvent[]): TimelineEvent[] {
+  return [...events].sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    if (!a.time || !b.time) return a.time ? 1 : b.time ? -1 : 0;
+    return b.time.localeCompare(a.time);
+  });
 }
 
 function dayOf(d: Date): string {

@@ -3,13 +3,21 @@ import React from 'react';
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { extractEntries, isApiConfigured, transcribe } from '../ai';
+import { extractEntries, isApiConfigured, summariseMeeting, transcribe } from '../ai';
 import { describe, restamp, spokenAs, type SpokenEntry } from '../lib/extract';
+import {
+  headingOf,
+  meetingOf,
+  worthSummarising,
+  type MeetingSummary,
+  type Version,
+} from '../lib/summary';
 import { armFollowUp } from '../notify';
-import { actions } from '../store';
-import { color, hairline, radius, TRANSITION_MS, type } from '../theme';
-import { TYPE_LABEL, type Domain, type EntryType } from '../types';
+import { actions, useStore } from '../store';
+import { color, font, hairline, radius, TRANSITION_MS, type } from '../theme';
+import { categoriesOf, tagsIn, TYPE_LABEL, type Domain, type EntryType } from '../types';
 import { closeMic, MAX_STORY_SECONDS, openMic, readClip } from '../voice';
+import { FilingPicker } from './FilingPicker';
 import { toast } from './Toast';
 
 type Phase =
@@ -17,9 +25,16 @@ type Phase =
   | 'recording'
   | 'transcribing'
   | 'sorting'
+  /** A spoken meeting, being given a heading — see `lib/summary`. */
+  | 'summarising'
+  /** The two versions of that meeting, waiting to be chosen between. */
+  | 'review'
   | 'saved'
   /** Mic refused or unavailable — the only state with nothing to show for it. */
   | 'blocked';
+
+/** The meeting held back for a decision: both versions of it, and its slot. */
+type Review = { summary: MeetingSummary; at: { date: string; time: string } };
 
 type Props = {
   onClose: () => void;
@@ -46,6 +61,8 @@ type Props = {
      * `spokenAs`. Absent for a live capture.
      */
     at?: { date: string; time: string };
+    /** Labels chosen on the dial before speaking — see `DialSettings.holdTagIds`. */
+    tagIds?: string[];
   };
 };
 
@@ -70,6 +87,36 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   const [phase, setPhase] = React.useState<Phase>('arming');
   const [saved, setSaved] = React.useState<SpokenEntry[]>([]);
   const [transcript, setTranscript] = React.useState('');
+  const [review, setReview] = React.useState<Review | null>(null);
+  /** Which version files. The summary leads, because it is why you are asked. */
+  const [version, setVersion] = React.useState<Version>('summary');
+
+  // ── where a reviewed meeting files ────────────────────────────────────
+  // Only the review step asks. Everywhere else the dial has already answered
+  // it, or nobody has been given a chance to — and a capture that promises
+  // speaking is enough cannot end in a form for the sake of one.
+  const store = useStore();
+  const vocabulary = React.useMemo(() => tagsIn(store.tags, 'question'), [store.tags]);
+  const categories = React.useMemo(() => categoriesOf(vocabulary), [vocabulary]);
+  const offered = React.useMemo(() => {
+    const heads = new Set(categories.map((tag) => tag.id));
+    return vocabulary.filter((tag) => !heads.has(tag.id));
+  }, [vocabulary, categories]);
+
+  /**
+   * Whatever was held down on the dial, split across the two rows.
+   *
+   * The picker keeps the heading apart from the labels under it, and the dial
+   * offers both in one list — so a capture that arrived already filed under
+   * "Work" opens with Work chosen rather than with Work sitting in the tag row
+   * as a label that is really a heading.
+   */
+  const [categoryId, setCategoryId] = React.useState<string | undefined>(() =>
+    (intent?.tagIds ?? []).find((id) => categories.some((tag) => tag.id === id)),
+  );
+  const [tagIds, setTagIds] = React.useState<string[]>(() =>
+    (intent?.tagIds ?? []).filter((id) => !categories.some((tag) => tag.id === id)),
+  );
 
   const seconds = Math.floor((status.durationMillis ?? 0) / 1000);
   const pulse = usePulse(phase === 'recording');
@@ -128,6 +175,27 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * Writes the entries and shows the receipt.
+   *
+   * Shared by the two ways out of a recording — filed straight through, or
+   * filed after the meeting review — so both end on the same list of what
+   * landed where. A save that outlives the screen still lands, and says so in
+   * a toast: the words were spoken, and losing them to a back gesture is the
+   * one outcome this screen must never have.
+   */
+  const file = React.useCallback((entries: SpokenEntry[], worn?: string[]) => {
+    const met = actions.saveSpoken(entries, worn?.length ? worn : undefined);
+    for (const person of met) void armFollowUp(person);
+
+    if (alive.current) {
+      setSaved(entries);
+      setPhase('saved');
+    } else {
+      toast(`${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} saved`);
+    }
   }, []);
 
   // ── stop, transcribe, split, file ─────────────────────────────────────
@@ -199,23 +267,95 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
       return;
     }
 
-    const met = actions.saveSpoken(entries);
-    for (const person of met) void armFollowUp(person);
-
-    if (alive.current) {
-      setSaved(entries);
-      setPhase('saved');
-    } else {
-      toast(`${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} saved`);
+    /**
+     * A meeting long enough to be unreadable is worth a heading first.
+     *
+     * The only capture that stops to ask. Everything else here is filed on the
+     * way past, and that is the right trade for a sentence — but a meeting
+     * spoken into the phone runs for a paragraph, and a paragraph filed whole
+     * is a row of the day nobody reads back. So the model is asked for a
+     * heading and a few lines, both versions are shown, and the choice is the
+     * user's: see `lib/summary`.
+     *
+     * Only when the recording is one meeting and nothing else. A clip that
+     * also held a meal and a mood is a day being filed, not a meeting being
+     * written up, and stopping it to ask about one of its parts would put a
+     * form in front of the fastest thing the app does.
+     */
+    const only = entries.length === 1 ? entries[0] : null;
+    if (only?.type === 'meeting' && worthSummarising(words)) {
+      if (alive.current) setPhase('summarising');
+      const summary = await summariseMeeting(words);
+      if (summary && alive.current) {
+        setReview({ summary, at: { date: only.date, time: only.time } });
+        setVersion('summary');
+        setPhase('review');
+        return;
+      }
+      // No summary — offline, unsure, or the screen is already gone. The words
+      // file as spoken, which is exactly what happened before any of this.
     }
-  }, [intent, onClose, onType, recorder]);
+
+    file(entries, intent?.tagIds);
+  }, [file, intent, onClose, onType, recorder]);
 
   // A clip that runs to the ceiling files itself rather than being lost.
   React.useEffect(() => {
     if (phase === 'recording' && seconds >= MAX_STORY_SECONDS) void finish();
   }, [finish, phase, seconds]);
 
-  const working = phase === 'transcribing' || phase === 'sorting';
+  /** The heading and the labels under it, as one list — see `saveSpoken`. */
+  const filing = React.useMemo(
+    () => (categoryId ? [categoryId, ...tagIds] : tagIds),
+    [categoryId, tagIds],
+  );
+
+  /**
+   * Whether the review has already been answered, one way or another.
+   *
+   * Read at call time by `abandon` below, because the two are racing: filing
+   * the meeting and handing it to the typed sheet both unmount this screen,
+   * and a render that would have disarmed the fallback is not guaranteed to
+   * happen in between. A flag the closure checks when it runs cannot be stale.
+   */
+  const handled = React.useRef(false);
+
+  /** Files the version that was chosen, filed where the picker says. */
+  const keep = React.useCallback(() => {
+    if (!review || handled.current) return;
+    handled.current = true;
+    file([meetingOf(version, review.summary, transcript, review.at)], filing);
+  }, [file, filing, review, transcript, version]);
+
+  /**
+   * A review nobody answered still files, as spoken.
+   *
+   * Left over the recording itself, which is discarded when you back out of
+   * it: a clip abandoned mid-sentence is a decision not to say the thing, but
+   * by this point the words exist, the user waited through two calls for them,
+   * and the only question left open is which of two versions to keep. Dropping
+   * the record over an unanswered question would answer it the worst way
+   * available. The transcript is what lands, because it is the one version the
+   * user certainly said.
+   *
+   * Assigned during render rather than kept in state — the unmount below is
+   * the only reader, and it runs exactly once.
+   */
+  const abandon = React.useRef<(() => void) | null>(null);
+  abandon.current = review
+    ? () => {
+        if (handled.current) return;
+        handled.current = true;
+        actions.saveSpoken(
+          [meetingOf('transcript', review.summary, transcript, review.at)],
+          filing.length ? filing : undefined,
+        );
+        toast('Meeting filed as spoken');
+      }
+    : null;
+  React.useEffect(() => () => abandon.current?.(), []);
+
+  const working = phase === 'transcribing' || phase === 'sorting' || phase === 'summarising';
 
   return (
     <Animated.View
@@ -232,15 +372,17 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
       ]}
     >
       <View style={styles.head}>
-        <Text style={[type.label, styles.eyebrow]}>
+        <Text style={[type.eyebrow, styles.eyebrow]}>
           {phase === 'saved'
             ? 'Filed'
-            : intent
-              ? `Speak · ${TYPE_LABEL[intent.type]}`
-              : 'Speak an entry'}
+            : phase === 'review'
+              ? 'Meeting · before it files'
+              : intent
+                ? `Speak · ${TYPE_LABEL[intent.type]}`
+                : 'Speak an entry'}
         </Text>
         {/* Nothing to dismiss once it is filed — the foot carries Done there. */}
-        {!working && phase !== 'saved' && (
+        {!working && phase !== 'saved' && phase !== 'review' && (
           <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close voice capture">
             <Text style={styles.dismiss}>Not now</Text>
           </Pressable>
@@ -271,6 +413,55 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
             </View>
             <Text style={styles.transcript}>{transcript}</Text>
           </>
+        ) : phase === 'review' && review ? (
+          <>
+            <Text style={styles.headline}>Keep which one?</Text>
+            <Text style={styles.note}>
+              The summary was written from what you said. As spoken is your words, unchanged.
+              Whichever you pick is the meeting the day will show.
+            </Text>
+
+            <View style={styles.choices}>
+              <Choice
+                label="Summary"
+                on={version === 'summary'}
+                onPress={() => setVersion('summary')}
+                heading={headingOf(review.summary, review.at.date)}
+                body={review.summary.summary}
+              />
+              <Choice
+                label="As spoken"
+                on={version === 'transcript'}
+                onPress={() => setVersion('transcript')}
+                body={transcript}
+              />
+            </View>
+
+            {/* Optional, and said so. The heading and its labels are the one
+                thing here the model is not asked to guess at: where a meeting
+                belongs is a fact about how this person files, and a wrong
+                guess is a record filed under someone else's word for it. */}
+            {vocabulary.length > 0 && (
+              <>
+                <Text style={[type.eyebrow, styles.filingLabel]}>File it under · optional</Text>
+                <FilingPicker
+                  categories={categories}
+                  tags={offered}
+                  categoryId={categoryId}
+                  tagIds={tagIds}
+                  onCategory={setCategoryId}
+                  onToggleTag={(tagId) =>
+                    setTagIds((current) =>
+                      current.includes(tagId)
+                        ? current.filter((id) => id !== tagId)
+                        : [...current, tagId],
+                    )
+                  }
+                  locked={false}
+                />
+              </>
+            )}
+          </>
         ) : (
           <>
             <Text style={styles.headline}>
@@ -280,9 +471,11 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
                   ? 'Writing it down…'
                   : phase === 'sorting'
                     ? 'Sorting it into entries…'
-                    : intent
-                      ? PROMPT[intent.type]
-                      : 'Tell me about your day.'}
+                    : phase === 'summarising'
+                      ? 'Reading the meeting back…'
+                      : intent
+                        ? PROMPT[intent.type]
+                        : 'Tell me about your day.'}
             </Text>
             {/* The open microphone explains itself, because it has to say that
                 one clip can hold a whole day. A picked kind does not: the
@@ -293,7 +486,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
                 needs doing. Each part is filed on its own.
               </Text>
             )}
-            {phase === 'sorting' && !!transcript && (
+            {(phase === 'sorting' || phase === 'summarising') && !!transcript && (
               <Text style={styles.transcript}>{transcript}</Text>
             )}
           </>
@@ -310,7 +503,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
           >
             <Animated.View style={{ opacity: pulse }}>
               <Svg width={12} height={12} viewBox="0 0 12 12">
-                <Rect x={0} y={0} width={12} height={12} fill={color.textLight} />
+                <Rect x={0} y={0} width={12} height={12} fill={color.onAccent} />
               </Svg>
             </Animated.View>
             <Text style={styles.stopText}>{countdown(seconds)} · Stop and save</Text>
@@ -320,9 +513,21 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
         {working && (
           <View style={styles.waitBar}>
             <Text style={styles.waitText}>
-              {phase === 'transcribing' ? 'Transcribing' : 'Filing'}
+              {phase === 'transcribing'
+                ? 'Transcribing'
+                : phase === 'summarising'
+                  ? 'Summarising'
+                  : 'Filing'}
             </Text>
           </View>
+        )}
+
+        {phase === 'review' && (
+          <Pressable onPress={keep} style={styles.stop} accessibilityRole="button">
+            <Text style={styles.stopText}>
+              {version === 'summary' ? 'File the summary' : 'File it as spoken'}
+            </Text>
+          </Pressable>
         )}
 
         {phase === 'saved' && (
@@ -331,9 +536,21 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
           </Pressable>
         )}
 
-        {(phase === 'arming' || phase === 'blocked' || phase === 'recording') && (
+        {(phase === 'arming' ||
+          phase === 'blocked' ||
+          phase === 'recording' ||
+          phase === 'review') && (
           <Pressable
-            onPress={() => onType('')}
+            // The words survive the way out. Before there are any it opens an
+            // empty sheet; after the review it hands over the transcript, so
+            // "neither of these, let me write it" costs nothing that was said.
+            onPress={() => {
+              // Answering the review by leaving it: the sheet now holds the
+              // words, and the fallback filing them as well would make two
+              // records of one meeting.
+              if (phase === 'review') handled.current = true;
+              onType(phase === 'review' ? transcript : '');
+            }}
             hitSlop={10}
             accessibilityRole="button"
             style={styles.typeLink}
@@ -341,7 +558,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
             <Svg width={14} height={14} viewBox="0 0 24 24">
               <Path
                 d="M4 20h16M6 16l10-10 2 2-10 10H6v-2z"
-                stroke={color.textDark}
+                stroke={color.ink}
                 strokeWidth={1.25}
                 fill="none"
               />
@@ -354,12 +571,52 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   );
 }
 
+/**
+ * One of the two versions, shown as the record it would become.
+ *
+ * Not a label and a preview of it — the block *is* the entry, heading and all,
+ * so choosing is reading the two days side by side rather than trusting a name
+ * for what each one does. The transcript is given the same room as the summary
+ * for the same reason: the choice is only real if the longer answer is legible.
+ */
+function Choice({
+  label,
+  on,
+  onPress,
+  heading,
+  body,
+}: {
+  label: string;
+  on: boolean;
+  onPress: () => void;
+  /** The line that becomes the title. Absent where the body is the whole of it. */
+  heading?: string;
+  body: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ selected: on }}
+      accessibilityLabel={`${label}: ${heading ? `${heading}. ` : ''}${body}`}
+      style={[styles.choice, on && styles.choiceOn]}
+    >
+      <View style={styles.choiceHead}>
+        <View style={[styles.pip, on && styles.pipOn]} />
+        <Text style={[type.eyebrow, styles.choiceLabel, on && styles.choiceLabelOn]}>{label}</Text>
+      </View>
+      {!!heading && <Text style={styles.choiceHeading}>{heading}</Text>}
+      {!!body && <Text style={styles.choiceBody}>{body}</Text>}
+    </Pressable>
+  );
+}
+
 /** One filed entry: what it is, what it says, and which day it landed on. */
 function Row({ entry }: { entry: SpokenEntry }) {
   const { label, detail, when } = describe(entry);
   return (
     <View style={styles.row}>
-      <Text style={[type.label, styles.rowLabel]}>{label}</Text>
+      <Text style={[type.eyebrow, styles.rowLabel]}>{label}</Text>
       <Text style={styles.rowDetail} numberOfLines={2}>
         {detail}
       </Text>
@@ -412,44 +669,69 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: color.background,
+    backgroundColor: color.surface,
     paddingHorizontal: 24,
     zIndex: 60,
   },
 
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  eyebrow: { ...type.label, color: color.textMuted },
-  dismiss: { ...type.label, color: color.textMuted },
+  eyebrow: { ...type.eyebrow, color: color.inkSoft },
+  dismiss: { ...type.eyebrow, color: color.inkSoft },
 
   scroll: { flex: 1 },
   content: { paddingTop: 48, paddingBottom: 24 },
   headline: { ...type.h2 },
   note: {
     ...type.body,
-    color: color.textMuted,
+    color: color.inkSoft,
     marginTop: 18,
   },
   transcript: {
-    ...type.dataXs,
-    color: color.textMuted,
+    ...type.small,
+    color: color.inkSoft,
     marginTop: 24,
     borderLeftWidth: 1,
-    borderLeftColor: color.muted,
+    borderLeftColor: color.line,
     paddingLeft: 12,
   },
 
-  list: { marginTop: 28, borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+  choices: { marginTop: 28, gap: 12 },
+  choice: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.sm,
+    padding: 14,
+    gap: 8,
+  },
+  choiceOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
+  choiceHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  pip: {
+    width: 14,
+    height: 14,
+    borderRadius: radius.full,
+    borderWidth: 1.5,
+    borderColor: color.line,
+  },
+  pipOn: { borderColor: color.primary, borderWidth: 4.5 },
+  choiceLabel: { ...type.eyebrow, color: color.inkSoft },
+  choiceLabelOn: { color: color.primaryInk },
+  choiceHeading: { ...type.body, fontFamily: font.semibold },
+  choiceBody: { ...type.small, color: color.inkSoft },
+
+  filingLabel: { ...type.eyebrow, color: color.inkSoft, marginTop: 28, marginBottom: 4 },
+
+  list: { marginTop: 28, borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   row: {
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 12,
     paddingVertical: 14,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
-  rowLabel: { ...type.label, width: 74, color: color.textMuted },
+  rowLabel: { ...type.eyebrow, width: 74, color: color.inkSoft },
   rowDetail: { ...type.body, flex: 1 },
-  rowWhen: { ...type.dataXs, color: color.textMuted },
+  rowWhen: { ...type.small, color: color.inkSoft },
 
   foot: { gap: 16, alignItems: 'center' },
   stop: {
@@ -462,20 +744,20 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingVertical: 18,
   },
-  stopText: { ...type.button, color: color.textLight },
+  stopText: { ...type.button, color: color.onAccent },
 
   waitBar: {
     alignSelf: 'stretch',
     alignItems: 'center',
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     borderRadius: radius.sm,
     paddingVertical: 18,
   },
-  waitText: { ...type.label, color: color.textMuted },
+  waitText: { ...type.eyebrow, color: color.inkSoft },
 
   typeLink: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  typeLinkText: { ...type.label, color: color.textMuted },
+  typeLinkText: { ...type.eyebrow, color: color.inkSoft },
 });
 
 /**

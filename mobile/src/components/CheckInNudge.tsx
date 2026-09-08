@@ -2,9 +2,9 @@ import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dayKey } from '../lib/date';
-import { SLOT_LABEL, pendingPrompts, shouldAutoOpen, slotOf } from '../lib/prompts';
+import { partLabel, pendingPrompts, shouldAutoOpen, slotOf } from '../lib/prompts';
 import { useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, lift, radius, type } from '../theme';
 
 /**
  * A line saying the check-in is waiting, instead of the check-in itself.
@@ -45,7 +45,7 @@ export function CheckInNudge({
   const [waved, setWaved] = React.useState<string | null>(null);
 
   const now = new Date();
-  const slot = slotOf(now);
+  const slot = slotOf(now, state);
   const here = `${dayKey(now)}:${slot}`;
   const due = shouldAutoOpen(state, now) ? pendingPrompts(state, now).length : 0;
 
@@ -73,7 +73,7 @@ export function CheckInNudge({
             {due} {due === 1 ? 'question' : 'questions'} waiting
           </Text>
           <Text style={styles.hint} numberOfLines={1}>
-            {SLOT_LABEL[slot]} check-in
+            {partLabel(state, slot)} check-in
           </Text>
         </View>
         <Text style={styles.answer}>Answer →</Text>
@@ -113,17 +113,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     // The same lift the microphone has: both float over the page rather than
     // sitting in it.
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
+    ...lift.raised,
   },
   main: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 2 },
   text: { flex: 1, minWidth: 0 },
-  title: { ...type.small, fontSize: 13, fontFamily: 'InterSemiBold', color: color.ink },
+  title: { ...type.small, fontSize: 13, fontFamily: font.semibold, color: color.ink },
   hint: { ...type.small, fontSize: 11, color: color.inkFaint },
-  answer: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.primary },
+  answer: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.primary },
   close: { paddingHorizontal: 10, paddingVertical: 6 },
   closeMark: { ...type.small, fontSize: 13, color: color.inkFaint },
   pressed: { opacity: 0.7 },

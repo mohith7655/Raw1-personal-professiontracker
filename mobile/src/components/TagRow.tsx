@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { color, hairline, radius, type } from '../theme';
-import type { Tag } from '../types';
+import { color, font, hairline, radius, type } from '../theme';
+import { hashed, type Tag } from '../types';
 import { TagGlyph } from './TagGlyph';
 
 /**
@@ -126,12 +126,11 @@ export function TagRow({
                   there, a two-line card down here. The heading a tag lives
                   under is still read out, and is still what the row above is
                   narrowed by. */}
-              <TagGlyph name={tag.icon} color={on ? tag.color : color.inkFaint} size={13} />
               <Text
                 style={[styles.text, { color: on ? tag.color : color.inkSoft }, on && styles.on]}
                 numberOfLines={1}
               >
-                {tag.label}
+                {hashed(tag.label)}
               </Text>
               {counts && (
                 <Text style={[styles.count, on && { color: tag.color }]}>
@@ -259,10 +258,10 @@ const styles = StyleSheet.create({
   text: { ...type.small, fontSize: 12 },
   // The same weight the filter chips give their count: a number beside the
   // name, not a second thing to read.
-  count: { ...type.small, fontSize: 11, color: color.inkFaint, fontFamily: 'InterSemiBold' },
-  on: { fontFamily: 'InterSemiBold' },
+  count: { ...type.small, fontSize: 11, color: color.inkFaint, fontFamily: font.semibold },
+  on: { fontFamily: font.semibold },
   newChip: { borderColor: color.primary },
-  newChipText: { ...type.small, fontSize: 12, color: color.primaryInk, fontFamily: 'InterSemiBold' },
+  newChipText: { ...type.small, fontSize: 12, color: color.primaryInk, fontFamily: font.semibold },
   namingSection: { gap: 6, marginTop: 6 },
   catPickerLabel: { ...type.eyebrow, fontSize: 9, color: color.inkFaint },
   namingRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 4 },

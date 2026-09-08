@@ -3,22 +3,24 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card } from '../components/primitives';
 import { DayPicker } from '../components/DayPicker';
+import { FilterRail } from '../components/FilterRail';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { SegmentedTabs } from '../components/SegmentedTabs';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
-import { TagManager } from '../components/TagManager';
 import { TagRow } from '../components/TagRow';
-import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { TimeField } from '../components/TimeField';
 import { toast } from '../components/Toast';
 
+import { describe as describeTrigger } from '../lib/triggers';
 import { syncAsks, syncBreaks, syncTriggers } from '../notify';
 // Both live in `components/NewPlace` now: the check-in offers the same card,
 // and one screen owning a control two screens draw is how they drift apart.
 import { KindStrip, NewPlace } from '../components/NewPlace';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, nav, navDockPadding, radius, type } from '../theme';
+import { color, font, hairline, nav, radius, type } from '../theme';
 import {
+  tagsIn,
+  categoriesOf,
+  TAG_COLORS,
   DEFAULT_PLACE_RADIUS,
   PLACE_FALLBACK,
   daysLabel,
@@ -34,8 +36,14 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
-  const [activeTab, setActiveTab] = React.useState<'routines' | 'places'>('routines');
-  const [tagManagerOpen, setTagManagerOpen] = React.useState(false);
+  /**
+   * Which half of the page is showing. `all` is the default and the point:
+   * a routine and a place are both things that raise a question, so the page
+   * they are read on is one page. The filter narrows it; it does not split it.
+   */
+  const [activeTab, setActiveTab] = React.useState<'all' | 'routines' | 'places'>('all');
+  /** Which creator the ⊕ opened, if either. Nothing is created uninvited. */
+  const [adding, setAdding] = React.useState<'routine' | 'place' | null>(null);
 
   const resync = React.useCallback(() => {
     void syncTriggers(getState());
@@ -43,150 +51,109 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
     void syncBreaks(getState());
   }, []);
 
-  const headerMenuItems = React.useMemo(
+  const speedDialActions = React.useMemo(
     () => [
       {
-        key: 'tags',
-        label: 'Manage Tags & Categories',
-        emoji: '🏷️',
-        onPress: () => setTagManagerOpen(true),
-      },
-      {
-        key: 'resync',
-        label: 'Resync Triggers & Fences',
+        key: 'routine',
+        label: 'Add Routine',
         emoji: '🔄',
         onPress: () => {
-          resync();
-          toast('Triggers and geofences re-synced.');
+          setActiveTab('all');
+          setAdding('routine');
+        },
+      },
+      {
+        key: 'place',
+        label: 'Add Place',
+        emoji: '📍',
+        onPress: () => {
+          setActiveTab('all');
+          setAdding('place');
         },
       },
     ],
-    [resync],
+    [],
   );
-
-  const speedDialActions = React.useMemo(() => {
-    if (activeTab === 'routines') {
-      return [
-        {
-          key: 'routine',
-          label: 'Add Routine Block',
-          emoji: '🎯',
-          onPress: () => {
-            const made = actions.addRoutine('New Routine');
-            if (made) toast(`Created ${made.label}`);
-          },
-        },
-        {
-          key: 'break',
-          label: 'Add Break / Schedule Slot',
-          emoji: '☕',
-          onPress: () => {
-            // addBreakSlot(time, minutes, label, routineId?, kind?)
-            actions.addBreakSlot('15:30', 30, 'Coffee Break', undefined, 'break');
-            toast('Added Coffee Break slot');
-          },
-        },
-        {
-          key: 'tags',
-          label: 'Manage Tags & Categories',
-          emoji: '🏷️',
-          onPress: () => setTagManagerOpen(true),
-        },
-      ];
-    }
-    return [
-      {
-        key: 'place',
-        label: 'Add New Place',
-        emoji: '📍',
-        onPress: () => {
-          // addPlace(name, address, latitude, longitude, radius, kind). A place
-          // made from a menu has no coordinates yet — it is named here and
-          // given its position from the place editor, so 0,0 stands for
-          // "not located" rather than for the Atlantic.
-          const made = actions.addPlace(
-            'New Location',
-            '',
-            0,
-            0,
-            DEFAULT_PLACE_RADIUS,
-            PLACE_FALLBACK,
-          );
-          toast(`Added ${made.name}`);
-        },
-      },
-      {
-        key: 'tags',
-        label: 'Manage Tags & Categories',
-        emoji: '🏷️',
-        onPress: () => setTagManagerOpen(true),
-      },
-    ];
-  }, [activeTab]);
 
   return (
     <View style={styles.root}>
-      <ScreenHeader
-        title="Triggers & Places"
-        onBack={onBack}
-        compact
-        right={<ThreeDotsMenu items={headerMenuItems} />}
-      />
+      {/* No menu of its own. Tags are managed where questions are written,
+          and the resync it used to offer runs on its own whenever a trigger,
+          a place or a routine changes — a button for it was asking the reader
+          to know when the app had failed to do its own bookkeeping. */}
+      <ScreenHeader title="Triggers" onBack={onBack} compact />
+
+      <View style={styles.topFilterWrapper}>
+        <View style={styles.filterContainer}>
+          <FilterRail>
+            {[
+              { key: 'all', label: 'All', count: state.routines.length + state.places.length },
+              { key: 'routines', label: 'Routines', count: state.routines.length },
+              { key: 'places', label: 'Places', count: state.places.length },
+            ].map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <Pressable
+                  key={tab.key}
+                  onPress={() => setActiveTab(tab.key as 'all' | 'routines' | 'places')}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${tab.label}, ${tab.count}`}
+                  style={({ pressed }) => [
+                    styles.filterChip,
+                    active && styles.filterChipActive,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    {tab.label}
+                  </Text>
+                  <Text style={[styles.chipCount, active && styles.chipCountActive]}>
+                    {tab.count}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </FilterRail>
+        </View>
+      </View>
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + nav.scrollClearance + 60 }]}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 90 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-
-        {/* ── TAB 2: ROUTINES ── */}
-        {activeTab === 'routines' && (
+        {activeTab !== 'places' && (
           <View style={styles.tabContent}>
-            <Text style={styles.tabSubtext}>
-              Routines represent parts of your day (e.g. Work Time, Meals, Exercise) so you can toggle a whole schedule block on or off.
-            </Text>
-            <Routines />
+            <Text style={styles.sectionHeader}>ROUTINES</Text>
+            <Routines
+              adding={adding === 'routine'}
+              onDone={() => setAdding(null)}
+            />
           </View>
         )}
 
-        {/* ── TAB 3: PLACES ── */}
-        {activeTab === 'places' && (
+        {/* Directly under the routines when 'all' is selected */}
+        {activeTab !== 'routines' && (
           <View style={styles.tabContent}>
-            <Text style={styles.tabSubtext}>
-              Saved locations (e.g. Home, Office, Gym). A question set to be raised at a place watches the ones kept here.
-            </Text>
-            <Places onChanged={resync} />
+            <Text style={styles.sectionHeader}>PLACES</Text>
+            <Places
+              onChanged={resync}
+              adding={adding === 'place'}
+              onDone={() => setAdding(null)}
+            />
           </View>
         )}
       </ScrollView>
 
       <SpeedDialFAB actions={speedDialActions} />
 
-      {/* Floating Bottom Menu Dock */}
-      <View
-        style={[styles.bottomMenuDock, { paddingBottom: navDockPadding(insets.bottom) }]}
-        pointerEvents="box-none"
-      >
-        <SegmentedTabs
-          tabs={[
-            { key: 'routines', label: 'Routines', count: state.routines.length },
-            { key: 'places', label: 'Places', count: state.places.length },
-          ]}
-          value={activeTab}
-          onChange={setActiveTab}
-          variant="floating"
-        />
-      </View>
-
-      {tagManagerOpen && (
-        <TagManager onClose={() => setTagManagerOpen(false)} />
-      )}
     </View>
   );
 }
 
-function Routines() {
+function Routines({ adding, onDone }: { adding: boolean; onDone: () => void }) {
   const state = useStore();
   const [draft, setDraft] = React.useState('');
 
@@ -203,10 +170,28 @@ function Routines() {
     if (actions.adoptBlocks('My day')) resync();
   }, [orphans, resync]);
 
+  /**
+   * And the triggers, which this screen only ever drew under a routine.
+   *
+   * One outside every routine was firing and invisible — there is no heading
+   * here for the ungrouped, so the moment deciding when a question is asked
+   * was the one thing you could not find to change. Its own routine rather
+   * than the blocks' "My day", because that one inherits the breaks' switch
+   * and is usually off, and a trigger in a switched-off routine is a silenced
+   * trigger. See `adoptTriggers`.
+   */
+  const looseTriggers = state.triggers.filter((t) => !t.routineId).length;
+  React.useEffect(() => {
+    if (looseTriggers === 0) return;
+    if (actions.adoptTriggers('My triggers')) resync();
+  }, [looseTriggers, resync]);
+
   const add = () => {
+    // The field was summoned for one routine; it goes when that is made.
     const made = actions.addRoutine(draft);
     if (!made) return;
     setDraft('');
+    onDone();
     toast(`${made.label} added. Give it times, and put triggers in it from their own rows.`);
   };
 
@@ -216,30 +201,40 @@ function Routines() {
         <RoutineRow key={routine.id} routine={routine} onChanged={resync} />
       ))}
 
-      <Card style={styles.formCard}>
-        <View style={styles.formTitleRow}>
-          <Text style={styles.formIcon}>🔄</Text>
-          <Text style={styles.formTitle}>Create Routine Block</Text>
-        </View>
-        <View style={styles.newQuestion}>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="e.g. Workday, Weekend, Exercise Routine"
-            placeholderTextColor={color.inkFaint}
-            onSubmitEditing={add}
-            returnKeyType="done"
-            style={[styles.nameInput, styles.newQuestionInput]}
-          />
-          <Pressable
-            onPress={add}
-            disabled={!draft.trim()}
-            style={[styles.smallButton, !draft.trim() && styles.smallButtonOff]}
-          >
-            <Text style={styles.smallButtonText}>Add Routine</Text>
-          </Pressable>
-        </View>
-      </Card>
+      {/* Only when the dial asked for one. A routine is made by naming it —
+          there is nowhere to rename one afterwards, so creating it unnamed
+          and leaving "New Routine" on the list is not the same thing. */}
+      {adding && (
+        <Card style={styles.formCard}>
+          <View style={styles.newQuestion}>
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="e.g. Workday, Weekend, Exercise Routine"
+              placeholderTextColor={color.inkFaint}
+              onSubmitEditing={add}
+              returnKeyType="done"
+              autoFocus
+              style={[styles.nameInput, styles.newQuestionInput]}
+            />
+            <Pressable
+              onPress={add}
+              disabled={!draft.trim()}
+              accessibilityRole="button"
+              accessibilityLabel="Add this routine"
+              style={[styles.smallButton, !draft.trim() && styles.smallButtonOff]}
+            >
+              <Text style={styles.smallButtonText}>Add</Text>
+            </Pressable>
+          </View>
+        </Card>
+      )}
+
+      {state.routines.length === 0 && !adding && (
+        <Card style={styles.listCard}>
+          <Text style={styles.emptyText}>No routines yet — add one with ⊕.</Text>
+        </Card>
+      )}
     </View>
   );
 }
@@ -285,6 +280,19 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
         ]
           .filter(Boolean)
           .join(' · ');
+
+  /**
+   * What the delete takes with it, named rather than counted in the abstract.
+   *
+   * The questions are not on this list: a question filed to a routine outlives
+   * it and goes back to being asked by the clock — see `routineSilences`. The
+   * triggers and the time slots do not outlive it, and a control that says
+   * "Delete Routine" while deleting seven triggers has to say so first.
+   */
+  const going = [
+    held.length > 0 ? `${held.length} ${held.length === 1 ? 'trigger' : 'triggers'}` : null,
+    times.length > 0 ? `${times.length} ${times.length === 1 ? 'time slot' : 'time slots'}` : null,
+  ].filter((part): part is string => !!part);
 
   const nextName = () => {
     const taken = new Set(times.map((slot) => slot.label.toLowerCase()));
@@ -343,38 +351,52 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
             }}
           />
 
-          {state.tags.length > 0 && (
-            <View style={styles.routineTags}>
-              {/* Opt-in, like the same controls on a question. A routine works
-                  perfectly well carrying no labels at all, and this sat open
-                  above the thing people actually come here for — what the
-                  routine asks. */}
-              <Pressable
-                onPress={() => setTagging((was) => !was)}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: tagging }}
-                accessibilityLabel="Tags on everything it raises, optional"
-                style={({ pressed }) => [styles.optionalHead, pressed && styles.pressed]}
-              >
-                <Text style={styles.sectionHeader}>TAGS ON EVERYTHING IT RAISES</Text>
-                <Text style={styles.optionalNote} numberOfLines={1}>
-                  {worn.length > 0 ? worn.join(' · ') : 'Optional'}
-                </Text>
-                <Text style={styles.optionalChevron}>{tagging ? '⌃' : '⌄'}</Text>
-              </Pressable>
+          <View style={styles.routineTags}>
+            {/* Opt-in, like the same controls on a question. A routine works
+                perfectly well carrying no labels at all, and this sat open
+                above the thing people actually come here for — what the
+                routine asks. */}
+            <Pressable
+              onPress={() => setTagging((was) => !was)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: tagging }}
+              accessibilityLabel="Tags on everything it raises, optional"
+              style={({ pressed }) => [styles.optionalHead, pressed && styles.pressed]}
+            >
+              <Text style={styles.sectionHeader}>TAGS ON EVERYTHING IT RAISES</Text>
+              <Text style={styles.optionalNote} numberOfLines={1}>
+                {worn.length > 0 ? worn.join(' · ') : 'Optional'}
+              </Text>
+              <Text style={styles.optionalChevron}>{tagging ? '⌃' : '⌄'}</Text>
+            </Pressable>
 
-              {tagging && (
-                <TagRow
-                  tags={state.tags}
-                  chosen={routine.tagIds ?? []}
-                  onToggle={(tagId) => {
-                    actions.toggleTagOn({ kind: 'routine', id: routine.id }, tagId);
-                    onChanged();
-                  }}
-                />
-              )}
-            </View>
-          )}
+            {/* A routine's own vocabulary, not the questions' — see
+                `TagScope`. A part of your day is a Workday or a Weekend; the
+                headings a question is filed under are about something else,
+                and scrolling past all of them to find one word was the cost
+                of keeping the two in one pool. */}
+            {tagging && (
+              <TagRow
+                tags={tagsIn(state.tags, 'routine')}
+                categories={categoriesOf(tagsIn(state.tags, 'routine'))}
+                chosen={routine.tagIds ?? []}
+                onToggle={(tagId) => {
+                  actions.toggleTagOn({ kind: 'routine', id: routine.id }, tagId);
+                  onChanged();
+                }}
+                onCreate={(label, categoryId) =>
+                  actions.addTag(
+                    label,
+                    'tag',
+                    TAG_COLORS[state.tags.length % TAG_COLORS.length],
+                    categoryId,
+                    'tag',
+                    'routine',
+                  )
+                }
+              />
+            )}
+          </View>
 
           <View style={styles.routineTags}>
             <Text style={styles.sectionHeader}>QUESTIONS IT ASKS</Text>
@@ -404,11 +426,54 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
                 </View>
               ))
             )}
+          </View>
 
+          {/* The largest thing in most routines, and until now the only one
+              of its three kinds of contents with no section of its own. Eight
+              of them were a comma-joined line in the footer — clipped at the
+              card's edge, and pressed up against the delete control, which is
+              how a confirmation you cannot read ends up next to a button you
+              cannot miss. The header counts them; this is where they are. */}
+          <View style={styles.routineTags}>
+            <Text style={styles.sectionHeader}>TRIGGERS IN IT</Text>
+            {held.length === 0 ? (
+              <Text style={styles.emptyText}>
+                None in it. A trigger is a moment — an hour, or arriving somewhere — and one
+                in here only fires while the routine is on.
+              </Text>
+            ) : (
+              held.map((trigger) => {
+                // The same line the dashboard's list reads, from the same
+                // place, so a trigger does not describe itself two ways.
+                const line = describeTrigger(state, trigger);
+                return (
+                  <View key={trigger.id} style={styles.routineQuestion}>
+                    <View style={styles.routineTriggerBody}>
+                      <Text
+                        style={[styles.routineTriggerName, !trigger.enabled && styles.off]}
+                        numberOfLines={1}
+                      >
+                        {trigger.label}
+                      </Text>
+                      <Text
+                        style={[styles.routineTriggerWhen, line.broken && styles.routineTriggerBroken]}
+                        numberOfLines={1}
+                      >
+                        {line.broken ? 'Its questions are gone' : line.when}
+                        {trigger.enabled ? '' : ' · switched off'}
+                      </Text>
+                    </View>
+                    <Text style={styles.routineQuestionDrop}>
+                      {line.count} {line.count === 1 ? 'question' : 'questions'}
+                    </Text>
+                  </View>
+                );
+              })
+            )}
           </View>
 
           {times.length > 0 && (
-            <Text style={[type.label, styles.blockLabel]}>
+            <Text style={[type.eyebrow, styles.blockLabel]}>
               {times.length === 1 ? 'Time Slot' : 'Time Slots'}
             </Text>
           )}
@@ -434,25 +499,43 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
             </Pressable>
           </View>
 
+          {/* Nothing but the delete control. It used to share this row with
+              every trigger's name, and a `Text` with no width in a
+              space-between row grows to its content — so the list pushed
+              "Keep" and "Delete Routine" off the edge of the card, leaving a
+              confirmation whose safe answer could not be reached.
+
+              The confirmation names what goes with it, because the triggers
+              and time slots inside now go too — see `removeRoutine`. A count
+              read off the card the reader is already looking at is the only
+              honest version of a control that deletes more than its label. */}
           <View style={styles.rowFoot}>
-            <Text style={styles.rowCount} numberOfLines={1}>
-              {held.map((t) => t.label).join(', ') || 'No triggers in it'}
-            </Text>
             {confirming ? (
-              <View style={styles.confirm}>
-                <Pressable onPress={() => setConfirming(false)} hitSlop={8}>
-                  <Text style={styles.keep}>Keep</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    actions.removeRoutine(routine.id);
-                    onChanged();
-                    toast(`${routine.label} removed.`);
-                  }}
-                  hitSlop={8}
-                >
-                  <Text style={styles.delete}>Delete Routine</Text>
-                </Pressable>
+              <View style={styles.confirmBlock}>
+                {going.length > 0 && (
+                  <Text style={styles.confirmNote}>
+                    {going.join(' and ')} in it will go too.
+                  </Text>
+                )}
+                <View style={styles.confirm}>
+                  <Pressable onPress={() => setConfirming(false)} hitSlop={8}>
+                    <Text style={styles.keep}>Keep</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      actions.removeRoutine(routine.id);
+                      onChanged();
+                      toast(
+                        going.length > 0
+                          ? `${routine.label} removed, with ${going.join(' and ')} in it.`
+                          : `${routine.label} removed.`,
+                      );
+                    }}
+                    hitSlop={8}
+                  >
+                    <Text style={styles.delete}>Delete Routine</Text>
+                  </Pressable>
+                </View>
               </View>
             ) : (
               <Pressable onPress={() => setConfirming(true)} hitSlop={8}>
@@ -587,21 +670,38 @@ function BlockRow({ slot, onChanged }: { slot: BreakSlot; onChanged: () => void 
   );
 }
 
-function Places({ onChanged }: { onChanged: () => void }) {
+function Places({
+  onChanged,
+  adding,
+  onDone,
+}: {
+  onChanged: () => void;
+  adding: boolean;
+  onDone: () => void;
+}) {
   const state = useStore();
   return (
     <View style={styles.placesSection}>
+      {/* The full editor, not a stub row: a place is an address and a radius,
+          and one created without them is a fence around the Atlantic. */}
+      {adding && (
+        <NewPlace
+          onSaved={() => {
+            onChanged();
+            onDone();
+          }}
+        />
+      )}
+
       <Card style={styles.listCard}>
         {state.places.length === 0 ? (
-          <Text style={styles.emptyText}>No saved places yet.</Text>
+          <Text style={styles.emptyText}>No saved places yet — add one with ⊕.</Text>
         ) : (
           state.places.map((place, i) => (
             <PlaceRow key={place.id} place={place} first={i === 0} onChanged={onChanged} />
           ))
         )}
       </Card>
-      <Text style={styles.sectionHeader}>ADD NEW PLACE</Text>
-      <NewPlace onSaved={() => onChanged()} />
     </View>
   );
 }
@@ -615,8 +715,14 @@ function PlaceRow({
   first: boolean;
   onChanged: () => void;
 }) {
+  const state = useStore();
   const [confirming, setConfirming] = React.useState(false);
   const [open, setOpen] = React.useState(false);
+  const [tagging, setTagging] = React.useState(false);
+
+  const worn = (place.tagIds ?? [])
+    .map((id) => state.tags.find((t) => t.id === id)?.label)
+    .filter((label): label is string => !!label);
 
   return (
     <View style={!first && styles.divided}>
@@ -633,6 +739,7 @@ function PlaceRow({
           </Text>
           <Text style={type.small} numberOfLines={1}>
             {place.address || `${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)}`}
+            {worn.length > 0 ? ` · ${worn.join(' · ')}` : ''}
           </Text>
         </Pressable>
 
@@ -665,9 +772,47 @@ function PlaceRow({
             value={place.kind ?? PLACE_FALLBACK}
             onChange={(kind) => {
               actions.updatePlace(place.id, { kind });
-              setOpen(false);
+              onChanged();
             }}
           />
+
+          <View style={styles.routineTags}>
+            <Pressable
+              onPress={() => setTagging((was) => !was)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: tagging }}
+              accessibilityLabel="Tags on this place, optional"
+              style={({ pressed }) => [styles.optionalHead, pressed && styles.pressed]}
+            >
+              <Text style={styles.sectionHeader}>TAGS ON THIS PLACE</Text>
+              <Text style={styles.optionalNote} numberOfLines={1}>
+                {worn.length > 0 ? worn.join(' · ') : 'Optional'}
+              </Text>
+              <Text style={styles.optionalChevron}>{tagging ? '⌃' : '⌄'}</Text>
+            </Pressable>
+
+            {tagging && (
+              <TagRow
+                tags={tagsIn(state.tags, 'place')}
+                categories={categoriesOf(tagsIn(state.tags, 'place'))}
+                chosen={place.tagIds ?? []}
+                onToggle={(tagId) => {
+                  actions.toggleTagOnEntry({ kind: 'place', id: place.id }, tagId);
+                  onChanged();
+                }}
+                onCreate={(label, categoryId) =>
+                  actions.addTag(
+                    label,
+                    'tag',
+                    TAG_COLORS[state.tags.length % TAG_COLORS.length],
+                    categoryId,
+                    'tag',
+                    'place',
+                  )
+                }
+              />
+            )}
+          </View>
         </View>
       )}
     </View>
@@ -676,18 +821,52 @@ function PlaceRow({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
-  // The same dock the root BottomNav uses — centred, transparent, and clear of
-  // taps either side of the capsule. Only the pinning is this screen's own.
-  bottomMenuDock: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    paddingHorizontal: 12,
+  topFilterWrapper: {
+    paddingHorizontal: 16,
     paddingTop: 8,
+    paddingBottom: 8,
+    backgroundColor: color.surface,
+  },
+  filterContainer: {
+    backgroundColor: color.sunken,
+    borderRadius: radius.full,
+    padding: 4,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: 'transparent',
     backgroundColor: 'transparent',
-    zIndex: 100,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  filterChipActive: {
+    borderColor: color.primary,
+    backgroundColor: color.primary,
+  },
+  filterChipText: {
+    ...type.small,
+    fontSize: 12,
+    fontFamily: font.medium,
+    color: color.inkSoft,
+  },
+  filterChipTextActive: {
+    fontFamily: font.semibold,
+    color: color.onAccent,
+  },
+  chipCount: {
+    ...type.small,
+    fontSize: 10,
+    fontFamily: font.semibold,
+    color: color.inkFaint,
+  },
+  chipCountActive: {
+    color: color.primaryFixed,
   },
   scroll: { flex: 1 },
   // flexGrow, not flex: the container still grows past the viewport when the
@@ -697,16 +876,12 @@ const styles = StyleSheet.create({
 
   tabContent: { gap: 16, flexGrow: 1 },
   routineTags: { gap: 8, marginTop: 4 },
-  tabSubtext: { ...type.small, color: color.inkSoft, paddingHorizontal: 4, lineHeight: 18 },
 
   // Empty State
   emptyText: { ...type.bodyMuted, fontSize: 13, textAlign: 'center', lineHeight: 18 },
 
   // Forms
   formCard: { padding: 18, gap: 16, borderRadius: radius.xl, backgroundColor: color.card },
-  formTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  formIcon: { fontSize: 18 },
-  formTitle: { ...type.h3, fontSize: 16 },
 
   sectionHeader: { ...type.eyebrow, fontSize: 10, color: color.inkSoft, letterSpacing: 0.8 },
 
@@ -743,7 +918,7 @@ const styles = StyleSheet.create({
   routineBadge: {
     width: 34,
     height: 34,
-    borderRadius: 10,
+    borderRadius: radius.md,
     backgroundColor: color.secondaryFixed ?? color.surface,
     alignItems: 'center',
     justifyContent: 'center',
@@ -752,7 +927,7 @@ const styles = StyleSheet.create({
   placeBadge: {
     width: 32,
     height: 32,
-    borderRadius: 8,
+    borderRadius: radius.md,
     backgroundColor: color.surface,
     alignItems: 'center',
     justifyContent: 'center',
@@ -762,9 +937,15 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, gap: 2 },
   rowLabel: { ...type.body, fontFamily: font.semibold, color: color.ink },
   off: { color: color.inkFaint },
-  rowFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
-  rowCount: { ...type.small, fontSize: 12, color: color.inkSoft },
+  // Right-aligned rather than spread: the only thing on it is the delete
+  // control, and space-between over one child is a rule with nothing to space.
+  rowFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 8 },
   confirm: { flexDirection: 'row', gap: 12 },
+  // The warning above the pair rather than beside it: the two answers sit at
+  // the right edge of the card, and a sentence sharing that row is a sentence
+  // competing with them for the same few points of width.
+  confirmBlock: { alignItems: 'flex-end', gap: 6, flex: 1 },
+  confirmNote: { ...type.small, fontSize: 11, color: color.inkSoft, textAlign: 'right' },
   keep: { ...type.small, fontFamily: font.semibold, color: color.ink },
   delete: { ...type.small, fontFamily: font.semibold, color: color.danger },
 
@@ -773,7 +954,7 @@ const styles = StyleSheet.create({
   pick: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
 
-  // Triggers & Places
+  // Triggers
   routinesSection: { gap: 16 },
   placesSection: { gap: 16 },
   blockLabel: { marginTop: 8 },
@@ -809,7 +990,19 @@ const styles = StyleSheet.create({
     borderTopColor: color.line,
   },
   routineQuestionText: { ...type.small, fontSize: 12, flex: 1, color: color.ink },
-  routineQuestionDrop: { ...type.small, fontSize: 11, color: color.textMuted },
+  routineQuestionDrop: { ...type.small, fontSize: 11, color: color.inkSoft },
+  /**
+   * A trigger's two lines: what it is called, and what it does.
+   *
+   * `flex: 1` on the wrapper rather than on the text inside it — a `Text` that
+   * flexes inside a column stretches down the row instead of along it, and the
+   * width is what has to be claimed here so the count on the right cannot be
+   * pushed off the card.
+   */
+  routineTriggerBody: { flex: 1, gap: 1 },
+  routineTriggerName: { ...type.small, fontSize: 12, color: color.ink, fontFamily: font.semibold },
+  routineTriggerWhen: { ...type.small, fontSize: 11, color: color.inkSoft },
+  routineTriggerBroken: { color: color.warn },
   routineAdd: {
     marginTop: 8,
     alignItems: 'center',

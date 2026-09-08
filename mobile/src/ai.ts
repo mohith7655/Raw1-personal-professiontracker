@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { normaliseExtraction, type SpokenEntry } from './lib/extract';
+import { normaliseSummary, worthSummarising, type MeetingSummary, type RawSummary } from './lib/summary';
 import type { Domain, EntryType, Night } from './types';
 
 /**
@@ -18,6 +19,18 @@ const TIMEOUT_MS = 3500;
 const VOICE_TIMEOUT_MS = 20000;
 /** Splitting a spoken day is text-only, but the user is still watching it. */
 const EXTRACT_TIMEOUT_MS = 15000;
+/** Writing a heading and a few lines is the longest of the text calls. */
+const SUMMARISE_TIMEOUT_MS = 20000;
+/**
+ * Deciding the next question, and reading one out.
+ *
+ * Both are the user sitting in silence waiting for the app to say something,
+ * which is the one place in the app where a spinner is honest — so they get
+ * room to answer rather than the 3.5s a background suggestion gets. Speech is
+ * the longer of the two: it is a model call and an audio download.
+ */
+const INTERVIEW_TIMEOUT_MS = 15000;
+const SPEAK_TIMEOUT_MS = 20000;
 
 /**
  * Where the proxy lives, or null when nothing can serve it.
@@ -150,4 +163,93 @@ export async function extractEntries(text: string): Promise<SpokenEntry[]> {
   if (text.trim().length < 4) return [];
   const out = await post<{ entries: unknown }>('/api/extract', { text }, EXTRACT_TIMEOUT_MS);
   return normaliseExtraction(out?.entries);
+}
+
+/**
+ * A spoken meeting, as a heading and a few lines.
+ *
+ * Null for a note too short to be worth it, for a model that is unsure, and
+ * for every failure in between — the caller then files the words as spoken,
+ * which is what it did before this existed. Nothing about a meeting capture
+ * depends on this call succeeding.
+ */
+export async function summariseMeeting(text: string): Promise<MeetingSummary | null> {
+  if (!worthSummarising(text)) return null;
+  const out = await post<RawSummary>('/api/summarise', { text }, SUMMARISE_TIMEOUT_MS);
+  return normaliseSummary(out, text);
+}
+
+/**
+ * One turn of an interview: what was asked, and what was said back.
+ *
+ * The transcript is the whole of the conversation's memory. Nothing is kept on
+ * the server between calls — every request carries the turns so far — so an
+ * interview survives the app being backgrounded, the network dropping in the
+ * middle of it, and the proxy restarting under it.
+ */
+export type Turn = { q: string; a: string };
+
+/**
+ * The next thing to ask, or that there is nothing left.
+ *
+ * `null` is the failure case and is deliberately not the same as `done`: the
+ * proxy being unreachable must not read as an interview that finished, or a
+ * run would file half an idea and call it complete. The caller falls back to
+ * the template's own next question, which is the one thing it can always ask
+ * without help — see `InterviewScreen`.
+ */
+export async function nextQuestion(input: {
+  subject: EntryType;
+  spine: string[];
+  asked: number;
+  turns: Turn[];
+}): Promise<{ question: string; done: boolean } | null> {
+  const out = await post<{ question: string; done: boolean }>(
+    '/api/interview',
+    { mode: 'next', ...input },
+    INTERVIEW_TIMEOUT_MS,
+  );
+  if (!out) return null;
+  return { question: out.question ?? '', done: out.done === true || !out.question };
+}
+
+/**
+ * What the interview was about, in the words it was said in.
+ *
+ * Null when there is nothing to tidy or nothing to tidy it with. The caller
+ * keeps the raw answers either way: a failed compose costs the tidying, never
+ * the conversation.
+ */
+export async function composeEntry(input: {
+  subject: EntryType;
+  turns: Turn[];
+}): Promise<{ title: string; text: string } | null> {
+  if (input.turns.length === 0) return null;
+  const out = await post<{ title: string; text: string }>(
+    '/api/interview',
+    { mode: 'compose', ...input },
+    SUMMARISE_TIMEOUT_MS,
+  );
+  return out?.text ? { title: out.title ?? '', text: out.text } : null;
+}
+
+/**
+ * A question, spoken — base64 mp3, or null.
+ *
+ * Null is silence and nothing more: a question that cannot be read aloud is
+ * still on screen as text, and an interview that stops because the voice
+ * failed would be the app losing your idea over a codec.
+ */
+export async function speakQuestion(
+  text: string,
+  voice: string,
+): Promise<{ audio: string; mime: string } | null> {
+  const said = text.trim();
+  if (!said) return null;
+  const out = await post<{ audio: string; mime: string }>(
+    '/api/speak',
+    { text: said, voice },
+    SPEAK_TIMEOUT_MS,
+  );
+  return out?.audio ? { audio: out.audio, mime: out.mime || 'audio/mpeg' } : null;
 }

@@ -21,10 +21,10 @@ export function Gauge({ value, size = 180 }: { value: number; size?: number }) {
   return (
     <View style={styles.wrap}>
       <Svg width={size} height={height}>
-        <Path d={track} stroke={color.muted} strokeWidth={1} fill="none" />
-        {pct > 0 && <Path d={progress} stroke={color.professional} strokeWidth={1} fill="none" />}
-        <Circle cx={px} cy={py} r={2.5} stroke={color.professional} strokeWidth={1} fill={color.background} />
-        <Line x1={cx - r} y1={cy} x2={cx + r} y2={cy} stroke={color.muted} strokeWidth={1} />
+        <Path d={track} stroke={color.line} strokeWidth={1} fill="none" />
+        {pct > 0 && <Path d={progress} stroke={color.secondary} strokeWidth={1} fill="none" />}
+        <Circle cx={px} cy={py} r={2.5} stroke={color.secondary} strokeWidth={1} fill={color.surface} />
+        <Line x1={cx - r} y1={cy} x2={cx + r} y2={cy} stroke={color.line} strokeWidth={1} />
       </Svg>
 
       <View style={[styles.readout, { width: size, top: cy - 44 }]}>
@@ -43,6 +43,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     justifyContent: 'center',
   },
-  value: { ...type.data, fontSize: 36, lineHeight: 40 },
-  unit: { ...type.dataXs, color: color.textMuted, marginTop: 6, marginLeft: 2 },
+  value: { ...type.metric, fontSize: 36, lineHeight: 40 },
+  unit: { ...type.small, color: color.inkSoft, marginTop: 6, marginLeft: 2 },
 });

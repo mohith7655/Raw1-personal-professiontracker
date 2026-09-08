@@ -54,10 +54,10 @@ export function AuthScreen() {
       >
         {/* Masthead */}
         <View style={styles.marks}>
-          <View style={[styles.mark, { backgroundColor: color.personal }]} />
-          <View style={[styles.mark, { backgroundColor: color.professional }]} />
+          <View style={[styles.mark, { backgroundColor: color.primary }]} />
+          <View style={[styles.mark, { backgroundColor: color.secondary }]} />
         </View>
-        <Text style={[type.label, styles.kicker]}>Two horizons, one record</Text>
+        <Text style={[type.eyebrow, styles.kicker]}>Two horizons, one record</Text>
         <Text style={[type.h1, styles.title]}>Personal Tracker</Text>
 
         <Rule style={styles.rule} />
@@ -91,7 +91,7 @@ export function AuthScreen() {
               style={[styles.primary, (!valid || busy) && styles.primaryOff]}
             >
               {busy ? (
-                <ActivityIndicator color={color.textLight} size="small" />
+                <ActivityIndicator color={color.onAccent} size="small" />
               ) : (
                 <Text style={styles.primaryText}>
                   {mode === 'signIn' ? 'Sign in' : 'Create account'}
@@ -165,7 +165,7 @@ function Field({
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor={color.textMuted}
+        placeholderTextColor={color.inkSoft}
         secureTextEntry={secure}
         keyboardType={keyboardType}
         autoComplete={autoComplete}
@@ -178,27 +178,27 @@ function Field({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   content: { paddingHorizontal: 24 },
 
   marks: { flexDirection: 'row', gap: 4, marginBottom: 28 },
   mark: { width: 28, height: 4 },
-  kicker: { color: color.textMuted },
+  kicker: { color: color.inkSoft },
   title: { marginTop: 10 },
   rule: { marginVertical: 36 },
 
   field: { marginBottom: 20 },
-  fieldLabel: { ...type.label, color: color.textMuted, marginBottom: 8 },
+  fieldLabel: { ...type.eyebrow, color: color.inkSoft, marginBottom: 8 },
   input: {
     ...type.body,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     backgroundColor: color.surface,
     paddingHorizontal: 14,
     paddingVertical: 14,
   },
 
-  error: { ...type.dataXs, color: '#8C3B3B', marginBottom: 16, lineHeight: 22 },
+  error: { ...type.small, color: color.danger, marginBottom: 16, lineHeight: 22 },
 
   primary: {
     backgroundColor: color.primary,
@@ -207,26 +207,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 8,
   },
-  primaryOff: { backgroundColor: color.disabled },
-  primaryText: { ...type.button, color: color.textLight },
+  primaryOff: { backgroundColor: color.inkFaint },
+  primaryText: { ...type.button, color: color.onAccent },
 
   switchBtn: { paddingVertical: 16, alignItems: 'center' },
-  switchText: { ...type.button, color: color.textMuted },
+  switchText: { ...type.button, color: color.inkSoft },
 
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 8 },
-  dividerLine: { flex: 1, height: hairline.borderWidth, backgroundColor: color.muted },
-  dividerLabel: { ...type.label, color: color.textMuted },
+  dividerLine: { flex: 1, height: hairline.borderWidth, backgroundColor: color.line },
+  dividerLabel: { ...type.eyebrow, color: color.inkSoft },
 
   secondary: {
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     borderRadius: radius.sm,
     paddingVertical: 16,
     alignItems: 'center',
     marginTop: 8,
   },
-  secondaryText: { ...type.button, color: color.textDark },
+  secondaryText: { ...type.button, color: color.ink },
 
-  notice: { ...type.body, color: color.textMuted, marginBottom: 12 },
-  noticeHint: { ...type.dataXs, color: color.textMuted, lineHeight: 22, marginBottom: 28 },
+  notice: { ...type.body, color: color.inkSoft, marginBottom: 12 },
+  noticeHint: { ...type.small, color: color.inkSoft, lineHeight: 22, marginBottom: 28 },
 });

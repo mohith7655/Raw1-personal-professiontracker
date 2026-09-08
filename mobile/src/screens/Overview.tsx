@@ -21,7 +21,7 @@ import {
   todayPeople,
   useStore,
 } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import type { Domain } from '../types';
 
 type Props = {
@@ -405,32 +405,32 @@ function Action({ label, onPress, lead }: { label: string; onPress: () => void; 
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16 },
 
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  stamp: { ...type.label, color: color.textMuted },
-  headLink: { ...type.dataXs, color: color.textMuted },
+  stamp: { ...type.eyebrow, color: color.inkSoft },
+  headLink: { ...type.small, color: color.inkSoft },
 
   actions: { flexDirection: 'row', gap: 10, marginTop: 16 },
   action: {
     flex: 1,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     borderRadius: radius.sm,
     paddingVertical: 16,
     alignItems: 'center',
   },
   actionLead: { backgroundColor: color.primary, borderColor: color.primary },
-  actionText: { ...type.button, color: color.textDark },
-  actionTextLead: { color: color.textLight },
+  actionText: { ...type.button, color: color.ink },
+  actionTextLead: { color: color.onAccent },
 
   section: {
     marginTop: 32,
     paddingBottom: 8,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
   sectionText: { ...type.h3, flex: 1 },
 
@@ -442,52 +442,52 @@ const styles = StyleSheet.create({
     marginTop: 32,
     paddingBottom: 8,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
   toggle: { flexDirection: 'row' },
   toggleBtn: {
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     paddingVertical: 8,
     paddingHorizontal: 16,
     marginLeft: -1,
   },
   toggleBtnOn: { backgroundColor: color.primary, borderColor: color.primary },
-  toggleText: { ...type.label, color: color.textMuted },
-  toggleTextOn: { color: color.textLight },
+  toggleText: { ...type.eyebrow, color: color.inkSoft },
+  toggleTextOn: { color: color.onAccent },
 
   block: {
     paddingVertical: 14,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
   blockHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  blockLabel: { ...type.label },
-  blockCount: { ...type.label },
+  blockLabel: { ...type.eyebrow },
+  blockCount: { ...type.eyebrow },
 
   statRow: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginTop: 10 },
   stat: { width: '33.33%' },
-  statValue: { ...type.body, fontWeight: '600' },
-  statLabel: { ...type.dataXs, marginTop: 2 },
+  statValue: { ...type.body, fontFamily: font.semibold },
+  statLabel: { ...type.small, marginTop: 2 },
 
   value: { ...type.body, marginTop: 6 },
-  sub: { ...type.dataXs, marginTop: 6 },
-  none: { ...type.body, color: color.textMuted, marginTop: 6 },
+  sub: { ...type.small, marginTop: 6 },
+  none: { ...type.body, color: color.inkSoft, marginTop: 6 },
 
   // One entry: a time or a tick, then the text. The padding and the line
   // height add up to a real tap target without a box drawn round it.
   line: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 8 },
-  time: { ...type.dataXs, width: 46, paddingTop: 2 },
-  tick: { ...type.body, color: color.textMuted, width: 46 },
+  time: { ...type.small, width: 46, paddingTop: 2 },
+  tick: { ...type.body, color: color.inkSoft, width: 46 },
   lineText: { ...type.body, flex: 1 },
-  lineDone: { color: color.textMuted, textDecorationLine: 'line-through' },
-  hint: { ...type.dataXs, paddingTop: 2 },
+  lineDone: { color: color.inkSoft, textDecorationLine: 'line-through' },
+  hint: { ...type.small, paddingTop: 2 },
 
   chartTitle: { ...type.h3, marginTop: 24 },
   chartGap: { marginTop: 36 },
   chartLead: { ...type.body, marginTop: 8 },
-  chartNote: { ...type.body, color: color.textMuted, marginTop: 4, marginBottom: 14 },
-  empty: { ...type.body, color: color.textMuted, marginTop: 12 },
+  chartNote: { ...type.body, color: color.inkSoft, marginTop: 4, marginBottom: 14 },
+  empty: { ...type.body, color: color.inkSoft, marginTop: 12 },
 
   link: {
     flexDirection: 'row',
@@ -495,8 +495,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 16,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
   linkText: { ...type.body },
-  linkArrow: { ...type.body, color: color.textMuted },
+  linkArrow: { ...type.body, color: color.inkSoft },
 });

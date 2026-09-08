@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import type { Tag } from '../types';
 import { TagGlyph } from './TagGlyph';
 import { ThreeDotsMenu } from './ThreeDotsMenu';
@@ -43,7 +43,7 @@ export function CategoryPicker({
    * store refuses rather than merging. The caller says so; this only has to
    * keep the field open so the name can be changed.
    */
-  onCreate: (label: string) => Tag | null;
+  onCreate?: (label: string) => Tag | null;
   /** Optional callback to open category/tag manager */
   onEdit?: () => void;
 }) {
@@ -96,7 +96,12 @@ export function CategoryPicker({
               accessibilityLabel={`Category ${category.label}`}
               style={({ pressed }) => [
                 styles.chip,
-                on && { borderColor: category.color, backgroundColor: color.surface },
+                // The heading's own colour, washed out behind the word rather
+                // than only drawn around it: a category is the drawer things
+                // go in, and the chosen one should read as filled without
+                // taking the colour off the label — see the tag chips, which
+                // are outlined for the same reason at a lighter weight.
+                on && { borderColor: category.color, backgroundColor: category.color + '1f' },
                 pressed && styles.pressed,
               ]}
             >
@@ -117,18 +122,20 @@ export function CategoryPicker({
 
         {/* Last, and quieter than the categories themselves — this is the way
             to make one, not one of the things being chosen between. */}
-        <Pressable
-          onPress={() => setNaming((open) => !open)}
-          accessibilityRole="button"
-          accessibilityLabel="Make a new category"
-          accessibilityState={{ expanded: naming }}
-          style={({ pressed }) => [styles.chip, styles.newChip, pressed && styles.pressed]}
-        >
-          <Text style={styles.newChipText}>{naming ? '− New' : '+ New'}</Text>
-        </Pressable>
+        {onCreate && (
+          <Pressable
+            onPress={() => setNaming((open) => !open)}
+            accessibilityRole="button"
+            accessibilityLabel="Make a new category"
+            accessibilityState={{ expanded: naming }}
+            style={({ pressed }) => [styles.chip, styles.newChip, pressed && styles.pressed]}
+          >
+            <Text style={styles.newChipText}>{naming ? '− New' : '+ New'}</Text>
+          </Pressable>
+        )}
       </ScrollView>
 
-      {naming && (
+      {onCreate && naming && (
         <View style={styles.namingRow}>
           <TextInput
             value={draft}
@@ -179,10 +186,10 @@ const styles = StyleSheet.create({
     maxWidth: 200,
   },
   chipText: { ...type.small, fontSize: 12 },
-  chipTextOn: { fontFamily: 'InterSemiBold' },
+  chipTextOn: { fontFamily: font.semibold },
 
   newChip: { borderColor: color.primary },
-  newChipText: { ...type.small, fontSize: 12, color: color.primaryInk, fontFamily: 'InterSemiBold' },
+  newChipText: { ...type.small, fontSize: 12, color: color.primaryInk, fontFamily: font.semibold },
 
   namingRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 4 },
   namingInput: {

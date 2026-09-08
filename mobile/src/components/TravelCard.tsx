@@ -2,7 +2,7 @@ import React from 'react';
 import * as FileSystem from 'expo-file-system';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { apiBase } from '../ai';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import type { State, Trip, Visit } from '../types';
 import { actions, tripsFor, visitsFor } from '../store';
 import { parseTimeline } from '../lib/timelineImport';
@@ -243,14 +243,14 @@ const styles = StyleSheet.create({
   empty: { ...type.small, color: color.inkSoft },
 
   import: { paddingVertical: 4 },
-  importText: { ...type.small, fontSize: 11, fontFamily: 'InterSemiBold', color: color.primaryInk },
+  importText: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primaryInk },
   pressed: { opacity: 0.6 },
-  leg: { ...type.small, fontSize: 13, color: color.inkSoft, fontFamily: 'InterMedium' },
+  leg: { ...type.small, fontSize: 13, color: color.inkSoft, fontFamily: font.medium },
 
   stop: { flexDirection: 'row', gap: 10, paddingTop: 10 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   when: { ...type.small, fontSize: 11, color: color.inkFaint, width: 40, paddingTop: 2 },
   stopBody: { flex: 1, gap: 1 },
-  name: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 14 },
+  name: { ...type.body, fontFamily: font.semibold, fontSize: 14 },
   span: { ...type.small, fontSize: 11, color: color.inkSoft },
 });

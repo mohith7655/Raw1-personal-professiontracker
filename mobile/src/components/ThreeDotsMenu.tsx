@@ -2,7 +2,7 @@ import React from 'react';
 import { Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, lift, radius, type } from '../theme';
 
 export type MenuItem = {
   key: string;
@@ -79,9 +79,9 @@ export function ThreeDotsMenu({
         ]}
       >
         <Svg width={dots} height={dots} viewBox="0 0 24 24">
-          <Circle cx="12" cy="5" r="2.2" fill={color.textDark} />
-          <Circle cx="12" cy="12" r="2.2" fill={color.textDark} />
-          <Circle cx="12" cy="19" r="2.2" fill={color.textDark} />
+          <Circle cx="12" cy="5" r="2.2" fill={color.ink} />
+          <Circle cx="12" cy="12" r="2.2" fill={color.ink} />
+          <Circle cx="12" cy="19" r="2.2" fill={color.ink} />
         </Svg>
       </Pressable>
 
@@ -169,7 +169,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderColor: 'transparent',
-    backgroundColor: '#eef2f7',
+    backgroundColor: color.sunken,
   },
   pressed: {
     opacity: 0.7,
@@ -184,11 +184,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.card,
     borderRadius: radius.lg,
     paddingVertical: 6,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 8,
+    ...lift.raised,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
   },

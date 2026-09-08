@@ -19,7 +19,8 @@ export type SpokenEntry =
   | { type: 'person'; date: string; time: string; text: string }
   | { type: 'idea'; date: string; ts: number; text: string }
   | { type: 'task'; date: string; ts: number; text: string }
-  | { type: 'meeting'; date: string; time: string; text: string };
+  /** `note` is the summary body, when one was kept — see `lib/summary`. */
+  | { type: 'meeting'; date: string; time: string; text: string; note?: string };
 
 /**
  * Lower than the 0.7 Smart Tags uses, deliberately.

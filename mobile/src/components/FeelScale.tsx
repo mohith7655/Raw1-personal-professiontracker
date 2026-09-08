@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import { FEEL_SCALE } from '../types';
 
 /**
@@ -70,7 +70,7 @@ const styles = StyleSheet.create({
   root: { gap: 8 },
   head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   label: { ...type.eyebrow, color: color.inkFaint },
-  word: { ...type.small, fontFamily: 'InterSemiBold', color: color.primaryInk },
+  word: { ...type.small, fontFamily: font.semibold, color: color.primaryInk },
 
   row: { flexDirection: 'row', gap: 6 },
   face: {

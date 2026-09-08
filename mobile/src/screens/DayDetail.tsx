@@ -67,7 +67,7 @@ function PersonalDay({ state, date }: { state: ReturnType<typeof useStore>; date
         <Card style={styles.card}>
           <View style={styles.headRow}>
             <View>
-              <Text style={type.data}>{night.total.toFixed(1)}h</Text>
+              <Text style={type.metric}>{night.total.toFixed(1)}h</Text>
               <Text style={styles.caption}>
                 {night.bed} → {night.wake}
               </Text>
@@ -210,39 +210,39 @@ function ProfessionalDay({ state, date }: { state: ReturnType<typeof useStore>; 
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 24 },
   card: { padding: 16 },
   pad: { padding: 16 },
   gap: { marginTop: 36 },
-  divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+  divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
 
   headRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   alignEnd: { alignItems: 'flex-end' },
   chartWrap: { marginTop: 20 },
-  caption: { ...type.dataXs, color: color.textMuted, marginTop: 4 },
-  statValue: { ...type.dataSm },
+  caption: { ...type.small, color: color.inkSoft, marginTop: 4 },
+  statValue: { ...type.body },
 
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tag: {
     paddingVertical: 8,
     paddingHorizontal: 16,
-    backgroundColor: color.personal,
+    backgroundColor: color.primary,
     borderWidth: hairline.borderWidth,
-    borderColor: color.personal,
+    borderColor: color.primary,
   },
-  tagText: { ...type.label, color: color.textLight },
+  tagText: { ...type.eyebrow, color: color.onAccent },
 
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, padding: 16 },
   rowStack: { flex: 1 },
-  rowTime: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
+  rowTime: { ...type.small, color: color.inkSoft, marginTop: 3 },
   rowBody: { ...type.body, flex: 1 },
-  mono: { ...type.dataSm, lineHeight: 22 },
-  faded: { color: color.textMuted },
-  struck: { color: color.textMuted, textDecorationLine: 'line-through' },
-  check: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
+  mono: { ...type.body, lineHeight: 22 },
+  faded: { color: color.inkSoft },
+  struck: { color: color.inkSoft, textDecorationLine: 'line-through' },
+  check: { ...type.small, color: color.inkSoft, marginTop: 3 },
 
   footRule: { marginTop: 36 },
-  total: { ...type.label, color: color.textMuted, marginTop: 14 },
+  total: { ...type.eyebrow, color: color.inkSoft, marginTop: 14 },
 });

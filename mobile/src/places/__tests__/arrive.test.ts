@@ -55,6 +55,7 @@ const EMPTY: State = {
   hydration: {},
   breaks: DEFAULT_BREAKS,
   asks: [],
+  templates: [],
   dial: DEFAULT_DIAL,
   places: [GYM],
   triggers: [],
@@ -163,5 +164,46 @@ describe('crossing a fence', () => {
 
     await onArrival('somewhere-else', 'arrive');
     expect(scheduled).not.toHaveBeenCalled();
+  });
+
+  it('suppresses duplicate leave exit events until arriving again', async () => {
+    await savePlan(withTriggers([fence('t1', 'leave')]));
+
+    // First leave event fires
+    await onArrival(GYM.id, 'leave');
+    expect(scheduled).toHaveBeenCalledTimes(1);
+
+    // Repeated leave event while staying outside is suppressed
+    scheduled.mockClear();
+    await onArrival(GYM.id, 'leave');
+    expect(scheduled).not.toHaveBeenCalled();
+
+    // Arriving at place resets presence
+    await onArrival(GYM.id, 'arrive');
+
+    // Leaving again now fires
+    scheduled.mockClear();
+    await onArrival(GYM.id, 'leave');
+    expect(scheduled).toHaveBeenCalledTimes(1);
+  });
+
+  it('includes time spent at place when leaving after an arrival', async () => {
+    await savePlan(withTriggers([fence('t1', 'leave')]));
+
+    // Mock time progression
+    const startTime = new Date('2026-09-02T10:00:00Z');
+    const leaveTime = new Date('2026-09-02T10:45:00Z');
+
+    jest.useFakeTimers().setSystemTime(startTime);
+    await onArrival(GYM.id, 'arrive');
+
+    jest.setSystemTime(leaveTime);
+    scheduled.mockClear();
+    await onArrival(GYM.id, 'leave');
+
+    expect(scheduled).toHaveBeenCalledTimes(1);
+    expect(scheduled.mock.calls[0][0].content.body).toContain("You've left Gym (stayed 45 mins)");
+
+    jest.useRealTimers();
   });
 });

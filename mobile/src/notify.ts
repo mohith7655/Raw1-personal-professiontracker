@@ -1,6 +1,8 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import { askTimes } from './lib/asks';
+import { clockRaised } from './lib/askClock';
+import { askTextAt } from './lib/askText';
+import { askTimes, blockLagMinutes } from './lib/asks';
 import { agoLabel, minutesOfDay } from './lib/date';
 import { SLOT_GREETING } from './lib/prompts';
 import { describe, triggerLive } from './lib/triggers';
@@ -27,7 +29,7 @@ import { BLOCK_VERB, type BreakSlot, type Person, type Reminders, type State } f
 export const REMINDERS_SUPPORTED = Platform.OS !== 'web';
 
 /** Tags our own notifications so cancelling never touches anyone else's. */
-type Payload =
+export type Payload =
   | { kind: 'check-in'; slot: 'morning' | 'evening' }
   | { kind: 'follow-up'; personId: string }
   | { kind: 'ask'; askId: string }
@@ -100,6 +102,39 @@ export async function ensurePermission(): Promise<boolean> {
   }
 }
 
+/**
+ * One rewrite at a time.
+ *
+ * Every sync below is cancel-then-rebuild — read what is queued, cancel ours,
+ * schedule the new set — and each of those steps awaits the platform. Nothing
+ * held them apart, and they are called from twenty-odd places that fire and
+ * forget: every toggle on the Questions screen kicks off three of them without
+ * waiting, so two rebuilds of the same kind routinely overlapped.
+ *
+ * Interleaved, they corrupt each other in both directions. A second run's
+ * cancel sweeps up notifications the first run has already created, leaving
+ * questions with nothing scheduled; and when the state changed between the two
+ * — which is the whole reason the second run exists — the first run's set
+ * survives beside the second's, so the old time and the new one both stay
+ * armed. That is a notification arriving at an hour the app no longer thinks
+ * it should, which is indistinguishable from the app simply getting it wrong.
+ *
+ * A promise chain rather than a lock: these are idempotent rewrites, so the
+ * only requirement is that they do not overlap. A failure is swallowed so one
+ * bad rewrite cannot wedge the queue for the rest of the session.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+
+function serialised<A extends unknown[]>(
+  run: (...args: A) => Promise<void>,
+): (...args: A) => Promise<void> {
+  return (...args: A) => {
+    const next = queue.then(() => run(...args)).catch(() => {});
+    queue = next;
+    return next;
+  };
+}
+
 // ── daily check-ins ─────────────────────────────────────────────────────
 
 /**
@@ -109,7 +144,7 @@ export async function ensurePermission(): Promise<boolean> {
  * re-created every time. Two notifications is cheap, and it means a changed
  * time can never leave a stale one behind.
  */
-export async function syncDailyReminders(reminders: Reminders): Promise<void> {
+async function runDailyReminders(reminders: Reminders): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   try {
     await cancelKind('check-in');
@@ -188,7 +223,7 @@ function repeatsFor(
  * be read off the question by itself. It also means moving lunch reschedules
  * everything hanging off lunch, since the rewrite reads the times fresh.
  */
-export async function syncAsks(state: State): Promise<void> {
+async function runAsks(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   try {
     await cancelKind('ask');
@@ -204,7 +239,13 @@ export async function syncAsks(state: State): Promise<void> {
      * see `speaksFor`. One question, one reminder, at the time it was given.
      */
     const live = state.asks.filter(
-      (ask) => ask.enabled && ask.question.trim().length > 0,
+      (ask) =>
+        ask.enabled &&
+        ask.question.trim().length > 0 &&
+        // A question with no clock of its own is announced by whatever does
+        // raise it — its routine's block, or its trigger. Scheduling the hour
+        // it falls back to would be a daily reminder at a time nobody picked.
+        clockRaised(ask),
     );
     if (live.length === 0) return;
     if (!(await ensurePermission())) return;
@@ -215,7 +256,10 @@ export async function syncAsks(state: State): Promise<void> {
       for (const repeat of repeatsFor(times[ask.id] ?? ask.time, ask.days)) {
         await schedule(
           { kind: 'ask', askId: ask.id },
-          ask.question.slice(0, 60),
+          // What it asks, not what it is filed as: a notification is the
+          // question arriving, and "Work reflection" on the lock screen is a
+          // label where a sentence should be. See `askTextAt`.
+          askTextAt(state, ask).slice(0, 60),
           'Tap to answer.',
           repeat,
         );
@@ -241,7 +285,7 @@ export async function syncAsks(state: State): Promise<void> {
  * module already knows it is on a browser and does nothing, and gating it here
  * would mean two places deciding the same thing.
  */
-export async function syncTriggers(state: State): Promise<void> {
+async function runTriggers(state: State): Promise<void> {
   await syncGeofences(state);
   if (!REMINDERS_SUPPORTED) return;
 
@@ -280,7 +324,7 @@ export async function syncTriggers(state: State): Promise<void> {
           { kind: 'trigger', triggerId: trigger.id },
           trigger.label || 'Time to answer',
           only
-            ? only.question.slice(0, 80)
+            ? askTextAt(state, only).slice(0, 80)
             : mine.length === 0
               ? 'Tap to open your check-in.'
               : `${mine.length} questions waiting.`,
@@ -335,15 +379,31 @@ function blockDays(state: State, slot: BreakSlot): number[] | null {
  * The questions a moment has to announce, because they cannot announce
  * themselves.
  *
- * A question of the user's own always carries a clock time — `addAsk` requires
- * one — so it schedules its own reminder and keeps it wherever it is attached.
- * One of the app's own carries none: it is asked by slot, and the only clock it
- * has is the moment it was hung on. So a trigger or a block speaks for the
- * second kind and stays quiet about the first, which is what makes one question
- * mean one notification however many places point at it.
+ * A question that carries a clock time of its own schedules its own reminder
+ * and keeps it wherever it is attached — so the moment it hangs on stays quiet
+ * about it, and one question means one notification however many places point
+ * at it.
+ *
+ * Two kinds have no clock of their own and so must be spoken for: one marked
+ * `noClock`, whose hour is only a fallback nobody chose, and an id that no
+ * longer resolves to a question at all. The first is the ordinary case now —
+ * a question raised by a routine is raised by its blocks, and if the block
+ * said nothing the question would arrive silently or not at all.
+ *
+ * A lag disqualifies it too, and that omission was the bug. "Fifteen minutes
+ * after each Work block" has a moment of its own and a nudge of its own at it
+ * — see the lag pass in `blockNudges` — but it was also read out here, in the
+ * nudge that fires when the block *opens*. So the phone asked at nine for
+ * something the form had promised at a quarter past five, and then asked again
+ * at a quarter past five: the projection was right and the reminder was early,
+ * which is the worst of the two ways round.
  */
 function speaksFor(state: State, askIds: string[]): string[] {
-  return askIds.filter((id) => !state.asks.some((ask) => ask.id === id));
+  return askIds.filter((id) => {
+    const own = state.asks.find((ask) => ask.id === id);
+    if (!own) return true;
+    return !clockRaised(own) && (own.blockAfter ?? 0) === 0;
+  });
 }
 
 /**
@@ -356,54 +416,104 @@ function speaksFor(state: State, askIds: string[]): string[] {
 function questionText(state: State, id: string): string {
   const own = state.asks.find((a) => a.id === id);
   if (!own) return '';
-  return own.enabled ? own.question : '';
+  return own.enabled ? askTextAt(state, own) : '';
 }
 
-export async function syncBreaks(state: State): Promise<void> {
+/** One thing a block puts on the clock: a minute of the day, and what it says. */
+type Nudge = { at: number; body: string };
+
+/**
+ * Everything one block is due to say: its opening nudge, and one more for each
+ * lag its questions carry.
+ *
+ * The opening nudge is unchanged from before lags existed — see the rule
+ * below. What is new is the second kind: a question with a `blockAfter` lands
+ * at a minute nothing else announces, because its own reminder sits at its own
+ * clock time and that is a different moment. Nothing would tell you about it,
+ * so the block does.
+ *
+ * Grouped by lag rather than one notification per question: a block with three
+ * questions all twenty minutes in is one nudge at twenty past, not three.
+ */
+function blockNudges(state: State, slot: BreakSlot): Nudge[] {
+  const start = minutesOfDay(slot.time);
+  const ids = slot.askIds ?? [];
+  const out: Nudge[] = [];
+
+  /**
+   * What the opening nudge says.
+   *
+   * The question on the block, when there is one — a reminder for a block
+   * that asks "What did you have for dinner?" should say so, rather than
+   * "Time to start" and leave you to open the app to find out what it
+   * wanted. A block with nothing on it is still just a nudge, and falls
+   * back to the words for its kind; absent is `break`, which is what every
+   * block saved before kinds existed actually was.
+   *
+   * A block whose questions all carry their own clock has nothing to add:
+   * each of them is already arriving at the time it was given, and a fourth
+   * nudge saying "Dinner" beside them is the noise this rule exists to stop.
+   * The same holds for a block whose questions are all late — each has its own
+   * minute below, and none of them is this one. One with no questions at all
+   * is still a plain block reminder, which is what a block was before it could
+   * ask anything.
+   */
+  const mine = speaksFor(state, ids);
+  if (ids.length === 0 || mine.length > 0) {
+    const asked = mine.map((id) => questionText(state, id)).filter(Boolean);
+    out.push({
+      at: start,
+      body: asked.length ? asked.join(' · ') : BLOCK_VERB[slot.kind ?? 'break'].start,
+    });
+  }
+
+  const byLag = new Map<number, string[]>();
+  for (const id of ids) {
+    const ask = state.asks.find((a) => a.id === id);
+    if (!ask?.enabled) continue;
+    const lag = ask.blockAfter ?? 0;
+    if (lag === 0) continue;
+    byLag.set(lag, [...(byLag.get(lag) ?? []), askTextAt(state, ask)]);
+  }
+
+  for (const [lag, questions] of [...byLag].sort(([a], [b]) => a - b)) {
+    // Which edge of the block the lag counts from — the end for an "after" on
+    // a block that has one — and held inside the day, both in one place so the
+    // nudge arrives at the minute the form promised. See `blockLagMinutes`.
+    out.push({
+      at: blockLagMinutes(slot, lag),
+      body: questions.join(' · '),
+    });
+  }
+
+  return out;
+}
+
+async function runBreaks(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   try {
     await cancelKind('break');
     if (state.breaks.slots.length === 0) return;
 
     const due = state.breaks.slots
-      .map((slot) => ({ slot, days: blockDays(state, slot) }))
-      .filter((row): row is { slot: BreakSlot; days: number[] } => row.days !== null)
-      // A block whose questions all carry their own clock has nothing to add:
-      // each of them is already arriving at the time it was given, and a
-      // fourth nudge saying "Dinner" beside them is the noise this rule
-      // exists to stop. One with no questions at all is still a plain block
-      // reminder, which is what a block was before it could ask anything.
+      .map((slot) => ({ slot, days: blockDays(state, slot), nudges: blockNudges(state, slot) }))
       .filter(
-        ({ slot }) =>
-          (slot.askIds ?? []).length === 0 || speaksFor(state, slot.askIds ?? []).length > 0,
+        (row): row is { slot: BreakSlot; days: number[]; nudges: Nudge[] } =>
+          row.days !== null && row.nudges.length > 0,
       );
     if (due.length === 0) return;
     if (!(await ensurePermission())) return;
 
-    for (const { slot, days } of due) {
-      const start = minutesOfDay(slot.time);
-
-      /**
-       * What the nudge says.
-       *
-       * The question on the block, when there is one — a reminder for a block
-       * that asks "What did you have for dinner?" should say so, rather than
-       * "Time to start" and leave you to open the app to find out what it
-       * wanted. A block with nothing on it is still just a nudge, and falls
-       * back to the words for its kind; absent is `break`, which is what every
-       * block saved before kinds existed actually was.
-       */
-      const mine = speaksFor(state, slot.askIds ?? []);
-      const asked = mine.map((id) => questionText(state, id)).filter(Boolean);
-      const body = asked.length ? asked.join(' · ') : BLOCK_VERB[slot.kind ?? 'break'].start;
-
+    for (const { slot, days, nudges } of due) {
       for (const day of days) {
-        await schedule(
-          { kind: 'break', slotId: slot.id, phase: 'start' },
-          slot.label,
-          body,
-          weeklyTrigger(day, start),
-        );
+        for (const nudge of nudges) {
+          await schedule(
+            { kind: 'break', slotId: slot.id, phase: 'start' },
+            slot.label,
+            nudge.body,
+            weeklyTrigger(day, nudge.at),
+          );
+        }
 
         /**
          * There is no second nudge at the end any more.
@@ -477,13 +587,15 @@ export async function cancelFollowUp(reminderId: string | null | undefined): Pro
  * reinstalled, or an account whose notifications were never granted, has state
  * describing follow-ups that nothing is scheduled for.
  */
-export async function resyncAll(state: State): Promise<void> {
+async function runResyncAll(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   await configureNotifications();
-  await syncDailyReminders(state.reminders);
-  await syncAsks(state);
-  await syncTriggers(state);
-  await syncBreaks(state);
+  // The private forms: this function already holds the queue slot, and going
+  // through the exported ones would have it waiting on itself.
+  await runDailyReminders(state.reminders);
+  await runAsks(state);
+  await runTriggers(state);
+  await runBreaks(state);
   if (!state.reminders.enabled) {
     await cancelKind('follow-up');
     return;
@@ -501,7 +613,7 @@ export async function resyncAll(state: State): Promise<void> {
 }
 
 /** Turns reminders off completely, including anything already queued. */
-export async function disableAll(): Promise<void> {
+async function runDisableAll(): Promise<void> {
   // Before the support test: a fence posts its own notification from the
   // background task, so leaving fences armed would keep one channel of
   // reminders alive after the user turned reminders off.
@@ -517,6 +629,20 @@ export async function disableAll(): Promise<void> {
     /* nothing to undo */
   }
 }
+
+/**
+ * The scheduler's public surface: the same rewrites, one at a time.
+ *
+ * Callers stay fire-and-forget — `void syncAsks(getState())` reads the same as
+ * it always did — and the queue makes that safe.
+ */
+export const syncDailyReminders = serialised(runDailyReminders);
+export const syncAsks = serialised(runAsks);
+export const syncTriggers = serialised(runTriggers);
+export const syncBreaks = serialised(runBreaks);
+export const resyncAll = serialised(runResyncAll);
+/** Queued with the rest, so a rewrite in flight cannot re-arm what this cleared. */
+export const disableAll = serialised(runDisableAll);
 
 // ── plumbing ────────────────────────────────────────────────────────────
 

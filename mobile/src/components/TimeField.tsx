@@ -1,7 +1,8 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
+import { Chevron } from './primitives';
 import { TimePicker } from './TimePicker';
 
 /**
@@ -74,7 +75,7 @@ export function TimeField({
           <Text style={styles.rowLabel}>{label}</Text>
           <View style={styles.rowValue}>
             <Text style={[styles.rowValueText, unset && styles.unset]}>{shown}</Text>
-            <Chevron />
+            <Chevron tint={color.primary} />
           </View>
         </Pressable>
       )}
@@ -94,19 +95,6 @@ export function TimeField({
   );
 }
 
-// The same chevron the Select rows wear, so the two read as one kind of thing.
-const Chevron = () => (
-  <Svg width={16} height={16} viewBox="0 0 24 24">
-    <Path
-      d="M6 9l6 6 6-6"
-      stroke={color.primary}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-  </Svg>
-);
 
 const styles = StyleSheet.create({
   // Waiting, not answered — the same weight the placeholder in a text
@@ -123,7 +111,7 @@ const styles = StyleSheet.create({
   },
   rowLabel: { ...type.body, color: color.ink },
   rowValue: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  rowValueText: { ...type.body, fontFamily: 'InterSemiBold', color: color.primary },
+  rowValueText: { ...type.body, fontFamily: font.semibold, color: color.primary },
 
   button: {
     borderWidth: hairline.borderWidth,
@@ -132,7 +120,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
-  buttonText: { ...type.small, fontFamily: 'InterSemiBold', color: color.ink },
+  buttonText: { ...type.small, fontFamily: font.semibold, color: color.ink },
 
   pressed: { opacity: 0.6 },
 });

@@ -1,10 +1,10 @@
 // Deep imports: the package root re-exports every weight and italic, which
 // drags megabytes of unused .ttf into the bundle.
 import { DancingScript_600SemiBold } from '@expo-google-fonts/dancing-script/600SemiBold';
-import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
-import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
-import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
-import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
+import { Poppins_400Regular } from '@expo-google-fonts/poppins/400Regular';
+import { Poppins_500Medium } from '@expo-google-fonts/poppins/500Medium';
+import { Poppins_600SemiBold } from '@expo-google-fonts/poppins/600SemiBold';
+import { Poppins_700Bold } from '@expo-google-fonts/poppins/700Bold';
 import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
@@ -45,7 +45,13 @@ import {
   blockPrompts,
   triggerPrompts,
 } from './src/lib/prompts';
-import { payloadOf, payloadOfNotification, REMINDERS_SUPPORTED, resyncAll } from './src/notify';
+import {
+  payloadOf,
+  payloadOfNotification,
+  REMINDERS_SUPPORTED,
+  resyncAll,
+  type Payload,
+} from './src/notify';
 import { applyCrossings } from './src/places';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
@@ -63,11 +69,13 @@ import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
 import { TagsScreen } from './src/screens/TagsScreen';
 import { TriggersScreen } from './src/screens/TriggersScreen';
+import { TemplatesScreen } from './src/screens/TemplatesScreen';
+import { InterviewScreen } from './src/screens/InterviewScreen';
 import { syncSleep } from './src/sleepSync';
 import { applyPulled, actions, getState, hydrate, isEmptyJournal, subscribeStore, unloadStore } from './src/store';
 import { cancelPush, pullState, resetSync, schedulePush } from './src/cloud';
 import { color, TRANSITION_MS, type } from './src/theme';
-import { PERSONAL_TYPES, type Domain, type EntryType } from './src/types';
+import { PERSONAL_TYPES, type Domain, type EntryType, type Template } from './src/types';
 
 type Screen =
   | 'dashboard'
@@ -81,6 +89,7 @@ type Screen =
   | 'timeline'
   | 'questions'
   | 'triggers'
+  | 'templates'
   | 'tags'
   | 'dial';
 
@@ -129,18 +138,24 @@ const NAV_PIN: ViewStyle | null =
 type CheckInAt = { at: number; date: string };
 
 export default function App() {
-  // Inter at four weights — the design system's only face, and the weights are
-  // what carries its hierarchy, so all four have to be present before paint.
+  // Poppins at four weights — the design system's only face, and the weights
+  // are what carries its hierarchy, so all four have to be present before
+  // paint.
   //
   // Dancing Script is the exception and appears in exactly one place: the
   // second half of the wordmark. A script face is a logo, not a typeface for
   // reading, and letting it anywhere else would make the app look like two
   // apps.
+  // Registered under the weight-neutral names the theme uses, not under the
+  // family's own — every `fontFamily` in the app comes from `font` in
+  // theme.ts, so the face can be changed here and in that one object without
+  // touching a screen. React Native picks a face by name rather than by
+  // family + weight, so each weight has to be its own entry.
   const [fontsLoaded] = useFonts({
-    Inter: Inter_400Regular,
-    InterMedium: Inter_500Medium,
-    InterSemiBold: Inter_600SemiBold,
-    InterBold: Inter_700Bold,
+    Sans: Poppins_400Regular,
+    SansMedium: Poppins_500Medium,
+    SansSemiBold: Poppins_600SemiBold,
+    SansBold: Poppins_700Bold,
     Script: DancingScript_600SemiBold,
   });
 
@@ -163,6 +178,16 @@ export default function App() {
   const [tab, setTab] = React.useState<Tab>('timeline');
   // The hamburger's sheet: everything the four tabs do not hold.
   const [menuOpen, setMenuOpen] = React.useState(false);
+  /**
+   * The template being run, if one is.
+   *
+   * Held here rather than as a screen because an interview is a task with a
+   * beginning and an end, like the check-in it sits beside: it covers whatever
+   * raised it and hands that back when it is done. A template is also run from
+   * more than one place, and a screen would mean each of them navigating
+   * somewhere rather than simply starting it.
+   */
+  const [interview, setInterview] = React.useState<Template | null>(null);
   /** The bell's sheet: what was asked and never answered. */
   const [noticesOpen, setNoticesOpen] = React.useState(false);
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
@@ -178,7 +203,13 @@ export default function App() {
    * component's own cleanup.
    */
   const [speaking, setSpeaking] = React.useState<
-    { type?: EntryType; domain?: Domain; at?: { date: string; time: string } } | null
+    {
+      type?: EntryType;
+      domain?: Domain;
+      at?: { date: string; time: string };
+      /** Labels picked by holding a seat on the dial, filed with what is said. */
+      tagIds?: string[];
+    } | null
   >(null);
   /** The microphone held down: every kind of entry, on an arc around it. */
   const [dialOpen, setDialOpen] = React.useState(false);
@@ -474,6 +505,11 @@ export default function App() {
   // Android hardware back mirrors the on-screen hierarchy: sheet, then screen.
   React.useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      // The topmost layer, and the one holding the speaker.
+      if (interview) {
+        setInterview(null);
+        return true;
+      }
       if (menuOpen) {
         setMenuOpen(false);
         return true;
@@ -533,6 +569,7 @@ export default function App() {
     focus,
     go,
     intent,
+    interview,
     menuOpen,
     noticesOpen,
     screen,
@@ -590,12 +627,9 @@ export default function App() {
     return () => sub.remove();
   }, [hydrated, intent, openCheckIn, speaking]);
 
-  // A tapped reminder lands on the question it was about.
-  React.useEffect(() => {
-    if (!REMINDERS_SUPPORTED || !hydrated) return;
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const payload = payloadOf(response);
-      if (!payload) return;
+  /** Where a tapped reminder lands. */
+  const answerTapped = React.useCallback(
+    (payload: Payload) => {
       // A block with no questions on it is still just a nudge, and tapping it
       // should land on the journal rather than open a page of questions. One
       // that does carry questions is a moment like any other, and asks them.
@@ -613,9 +647,57 @@ export default function App() {
       setSpeaking(null);
       go('dashboard');
       openCheckIn(true, payload.kind === 'trigger' ? payload.triggerId : undefined);
+    },
+    [go, openCheckIn],
+  );
+
+  // A reminder tapped while the app is already running.
+  React.useEffect(() => {
+    if (!REMINDERS_SUPPORTED || !hydrated) return;
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const payload = payloadOf(response);
+      if (payload) answerTapped(payload);
     });
     return () => sub.remove();
-  }, [go, hydrated, openCheckIn]);
+  }, [answerTapped, hydrated]);
+
+  /**
+   * And the tap that started it, which is most of them.
+   *
+   * `addNotificationResponseReceivedListener` is an ordinary subscription: it
+   * hears taps from the moment it is registered and knows nothing about the one
+   * that happened before that. Launching the app *is* before that — the OS
+   * delivers the response while React is still starting, and this listener is
+   * further held back until the journal has finished loading off disk. So the
+   * common case, tapping a reminder hours later on a phone where the app is not
+   * already running, did exactly nothing: the app opened on the dashboard and
+   * the question that was asked went unmentioned.
+   *
+   * The platform keeps that response for exactly this, and it is cleared once
+   * read — it survives for the life of the process otherwise, and this effect
+   * re-runs whenever the callback above is rebuilt, which would reopen the
+   * check-in every time.
+   */
+  React.useEffect(() => {
+    if (!REMINDERS_SUPPORTED || !hydrated) return;
+    let launched: Notifications.NotificationResponse | null = null;
+    try {
+      launched = Notifications.getLastNotificationResponse();
+    } catch {
+      // Not available on this platform; the listener above is all there is.
+      return;
+    }
+    if (!launched) return;
+    const payload = payloadOf(launched);
+    // Cleared whether or not it was one of ours, so a notification from
+    // somewhere else is not re-examined on every pass either.
+    try {
+      Notifications.clearLastNotificationResponse();
+    } catch {
+      /* nothing to clear is not a failure */
+    }
+    if (payload) answerTapped(payload);
+  }, [answerTapped, hydrated]);
 
   if (!fontsLoaded || auth.status === 'loading') return null;
 
@@ -752,9 +834,19 @@ export default function App() {
              empty text field asked the user to start again in another mode,
              with a keyboard, having just told the app exactly what they
              wanted. The kind travels with the recording instead. */
-          onPick={(type, domain) => {
+          /* A seat held rather than tapped arrives with labels on it — the
+             kind and the filing both settled before a word is said. */
+          onPick={(type, domain, tagIds) => {
             setDialOpen(false);
-            setSpeaking({ type, domain });
+            setSpeaking({ type, domain, tagIds });
+          }}
+          /* Which kinds the ring offers, changed from the ring. The screen
+             behind this has always existed and nothing led to it, so the three
+             words under the thumb read as the app's choice rather than one
+             the reader had already been given. */
+          onEdit={() => {
+            setDialOpen(false);
+            go('dial');
           }}
         />
 
@@ -845,11 +937,30 @@ export default function App() {
             {screen === 'triggers' && (
               <TriggersScreen onBack={() => go('dashboard')} />
             )}
-            {screen === 'dial' && <SpeakDialScreen onBack={() => go('dashboard')} />}
+            {screen === 'templates' && (
+              <TemplatesScreen onBack={() => go('dashboard')} onRun={setInterview} />
+            )}
+            {screen === 'dial' && (
+              <SpeakDialScreen
+                onBack={() => go('dashboard')}
+                onOpenTriggers={() => go('triggers')}
+                onOpenQuestions={() => go('questions')}
+              />
+            )}
             {screen === 'account' && (
               <AccountScreen account={account} onBack={() => go('dashboard')} />
             )}
           </Animated.View>
+        )}
+
+        {/* Over everything, because it is talking. An interview holds the
+            microphone and the speaker for as long as it runs, and a sheet
+            opening across it would leave a voice asking questions of a screen
+            nobody is looking at. */}
+        {interview && (
+          <View style={styles.interview}>
+            <InterviewScreen template={interview} onDone={() => setInterview(null)} />
+          </View>
         )}
 
         {/* Above the horizons, below the capture sheet: a question can send you
@@ -869,7 +980,12 @@ export default function App() {
           <VoiceEntry
             intent={
               speaking.type && speaking.domain
-                ? { type: speaking.type, domain: speaking.domain, at: speaking.at }
+                ? {
+                    type: speaking.type,
+                    domain: speaking.domain,
+                    at: speaking.at,
+                    tagIds: speaking.tagIds,
+                  }
                 : undefined
             }
             onClose={() => setSpeaking(null)}
@@ -908,5 +1024,21 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: color.surface,
+  },
+  /**
+   * The interview, over the whole app including the tab bar.
+   *
+   * A tab reachable mid-question would leave the voice asking the rest of the
+   * interview from behind a screen nobody is on — an ordinary overlay stops at
+   * the nav, and this one must not.
+   */
+  interview: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: color.surface,
+    zIndex: 30,
   },
 });

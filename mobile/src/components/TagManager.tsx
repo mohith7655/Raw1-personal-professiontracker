@@ -7,7 +7,8 @@ import { toast } from './Toast';
 import { questionCounts, usageLabel } from '../lib/tagUse';
 import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
-import { categoriesOf, TAG_COLORS, type Tag } from '../types';
+import {
+  tagsIn, categoriesOf, hashed, TAG_COLORS, type Tag } from '../types';
 
 /**
  * Every tag and category at once, with what each is actually used on.
@@ -27,7 +28,10 @@ export function TagManager({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
-  const categories = React.useMemo(() => categoriesOf(state.tags), [state.tags]);
+  // The questions' vocabulary. A routine's labels are managed on the screen
+  // they are used on — see `TagScope`.
+  const pool = React.useMemo(() => tagsIn(state.tags, 'question'), [state.tags]);
+  const categories = React.useMemo(() => categoriesOf(pool), [pool]);
   const counts = React.useMemo(() => questionCounts(state), [state]);
 
   /** Which row is open for renaming, and the name being typed into it. */
@@ -216,9 +220,8 @@ export function TagManager({ onClose }: { onClose: () => void }) {
           accessibilityLabel={`Edit tag ${tag.label} — ${usageLabel(used)}`}
           style={({ pressed }) => [styles.tagRow, pressed && styles.pressed]}
         >
-          <TagGlyph name={tag.icon} color={tag.color} size={13} />
           <Text style={[styles.tagLabel, { color: tag.color }]} numberOfLines={1}>
-            {tag.label}
+            {hashed(tag.label)}
           </Text>
           <Text style={[styles.count, used === 0 && styles.countNone]}>{usageLabel(used)}</Text>
           {rowMenu(tag, 'tag')}
@@ -394,7 +397,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   scrim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.35)' },
   sheet: {
-    backgroundColor: color.background,
+    backgroundColor: color.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
     paddingHorizontal: 16,
@@ -416,11 +419,11 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   title: { ...type.h2, fontSize: 17 },
-  done: { ...type.label, color: color.primary },
+  done: { ...type.eyebrow, color: color.primary },
 
   list: { marginTop: 4 },
   listContent: { paddingBottom: 16, gap: 14 },
-  empty: { ...type.small, color: color.textMuted, paddingVertical: 20, textAlign: 'center' },
+  empty: { ...type.small, color: color.inkSoft, paddingVertical: 20, textAlign: 'center' },
 
   group: {
     borderWidth: hairline.borderWidth,
@@ -499,8 +502,8 @@ const styles = StyleSheet.create({
   },
   saveOff: { backgroundColor: color.inkFaint },
   saveText: { ...type.button, fontSize: 13, color: color.onAccent },
-  cancel: { ...type.label, color: color.textMuted },
-  delete: { ...type.label, color: color.danger },
+  cancel: { ...type.eyebrow, color: color.inkSoft },
+  delete: { ...type.eyebrow, color: color.danger },
 
   newCategory: {
     alignItems: 'center',
@@ -510,7 +513,7 @@ const styles = StyleSheet.create({
     borderColor: color.primary,
     backgroundColor: color.card,
   },
-  newCategoryText: { ...type.label, color: color.primary },
+  newCategoryText: { ...type.eyebrow, color: color.primary },
 
   pressed: { opacity: 0.6 },
 });

@@ -1,4 +1,9 @@
-import { readDayMetrics, readRecentNights, SLEEP_SYNC_SUPPORTED } from './health';
+import {
+  readDayMetrics,
+  readRecentNights,
+  sleepSyncStatus,
+  SLEEP_SYNC_SUPPORTED,
+} from './health';
 import { actions, getState } from './store';
 
 /**
@@ -29,7 +34,26 @@ const WINDOW_DAYS = 14;
  */
 export async function syncSleep(): Promise<number> {
   if (!SLEEP_SYNC_SUPPORTED) return 0;
-  if (!getState().sleepSync.enabled) return 0;
+
+  /**
+   * Permission is the consent; the switch in Account only records it.
+   *
+   * Granting access in Health Connect's own settings — or on an install whose
+   * flag never got written — used to leave the app reading nothing, forever,
+   * with every toggle in Health Connect showing green and no way to tell from
+   * the dashboard that anything was wrong. So a journal that has never been
+   * asked catches up the moment it is allowed to.
+   *
+   * `off` is the exception, and the reason it exists: somebody who turned the
+   * sync off by hand meant it, and is not overruled by a permission they left
+   * granted.
+   */
+  const sync = getState().sleepSync;
+  if (!sync.enabled) {
+    if (sync.off) return 0;
+    if ((await sleepSyncStatus()) !== 'ready') return 0;
+    actions.setSleepSync({ enabled: true });
+  }
 
   try {
     // Settled rather than all: steps and sleep are separate grants, and a

@@ -54,7 +54,7 @@ export function Chronogram({ night, height = 220 }: { night: Night; height?: num
                 x2={width}
                 y1={y(level)}
                 y2={y(level)}
-                stroke={color.muted}
+                stroke={color.line}
                 strokeWidth={1}
                 strokeOpacity={0.5}
                 strokeDasharray="1 5"
@@ -62,7 +62,7 @@ export function Chronogram({ night, height = 220 }: { night: Night; height?: num
               <SvgText
                 x={0}
                 y={y(level) + 3}
-                fill={color.textMuted}
+                fill={color.inkSoft}
                 fontSize={13}
               >
                 {label}
@@ -80,16 +80,16 @@ export function Chronogram({ night, height = 220 }: { night: Night; height?: num
                 y={y(DEEP) - rowH / 2 + 2}
                 width={Math.max(1, x(s.end) - x(s.start))}
                 height={rowH - 4}
-                stroke={color.personal}
+                stroke={color.primary}
                 strokeWidth={1}
                 fill="none"
               />
             ))}
 
-          <Path d={trace} stroke={color.professional} strokeWidth={1} fill="none" />
+          <Path d={trace} stroke={color.secondary} strokeWidth={1} fill="none" />
 
           {/* Time axis */}
-          <Line x1={GUTTER} x2={width} y1={plotH} y2={plotH} stroke={color.muted} strokeWidth={1} />
+          <Line x1={GUTTER} x2={width} y1={plotH} y2={plotH} stroke={color.line} strokeWidth={1} />
           {ticks.map((m) => (
             <React.Fragment key={m}>
               <Line
@@ -97,13 +97,13 @@ export function Chronogram({ night, height = 220 }: { night: Night; height?: num
                 x2={x(m)}
                 y1={plotH}
                 y2={plotH + 4}
-                stroke={color.muted}
+                stroke={color.line}
                 strokeWidth={1}
               />
               <SvgText
                 x={x(m)}
                 y={plotH + 16}
-                fill={color.textMuted}
+                fill={color.inkSoft}
                 fontSize={13}
                 textAnchor={m === 0 ? 'start' : 'middle'}
               >

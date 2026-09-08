@@ -202,6 +202,177 @@ async function extract(body) {
 }
 
 /**
+ * Spoken meeting -> a heading and a few lines. The one call that writes prose
+ * rather than picking a label, so the prompt spends most of its length saying
+ * what must not be invented: an attendee, a decision, a next step.
+ *
+ * Nothing here is trusted by the caller. The client re-trims the title,
+ * re-shapes the summary and checks every name back against the transcript, so
+ * a model that answers with a meeting nobody had costs a heading rather than a
+ * record. `show: false` means "file the words as they were spoken".
+ */
+const SUMMARISE_SYSTEM = `You summarise ONE spoken meeting note for a work journal.
+
+Return ONLY JSON:
+{"title":"...","people":["Juan"],"summary":"...","confidence":0.0-1.0}
+
+title: what the meeting was about, in at most six words, in the speaker's own
+vocabulary. The subject itself, not a sentence and not "Meeting about X" —
+"September game plan". Never a name on its own; who was there is the next field.
+
+people: everyone the speaker says they met or talked with, named exactly as
+spoken. Only names actually in the note. [] when nobody is named — a meeting
+with an unnamed team is a meeting with nobody named.
+
+summary: what was said, as one to four short lines separated by newlines, one
+line per point actually made. Plain sentences: no bullet characters, no
+markdown, no headings, no advice, and no framing ("The speaker said…"). Prefer
+the speaker's own words to a paraphrase of them. If the note holds nothing
+beyond what title already says, summary is "".
+
+Invent nothing. No attendee who was not named, no decision that was not stated,
+no next step that was not said out loud. A journal that adds a fact nobody said
+is worth less than no journal, and the reader cannot tell the two apart later.
+
+Confidence rules — be strict:
+- 0.9+ only when this is clearly one meeting with a clear subject.
+- 0.7-0.85 when it is a meeting but the subject is loosely stated.
+- Below 0.5 when it is fragmentary, or not about a meeting at all.
+Never guess to be helpful. A low score is the correct answer for a note that
+does not hold a meeting.`;
+
+/** A note shorter than this is already its own summary. */
+const MIN_SUMMARY_CHARS = 180;
+
+async function summarise(body) {
+  const text = String(body.text || '').slice(0, 4000).trim();
+  if (text.length < MIN_SUMMARY_CHARS) return { ok: true, show: false };
+
+  const out = await askJSON(SUMMARISE_SYSTEM, text, 400);
+  const title = String(out.title || '').trim();
+  if (!title) return { ok: true, show: false };
+
+  return {
+    ok: true,
+    show: true,
+    title,
+    people: (Array.isArray(out.people) ? out.people : [])
+      .map((name) => String(name || '').trim())
+      .filter(Boolean)
+      .slice(0, 6),
+    summary: String(out.summary || '').trim(),
+    confidence: Number(out.confidence) || 0,
+  };
+}
+
+/**
+ * The interview, and the voice that reads it out.
+ *
+ * Mirrors netlify/functions/interview.mjs and speak.mjs, prompts included, so
+ * a template behaves the same against the local proxy as against the deployed
+ * one. The prompts are the long half and they live there; this file keeps its
+ * own copies for the same reason every other endpoint here does — the two
+ * servers have no shared module between them.
+ */
+const SPEECH_MODEL = process.env.OPENAI_SPEECH_MODEL || 'gpt-4o-mini-tts';
+const VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer'];
+const MAX_SPEECH_CHARS = 400;
+const MAX_QUESTION = 200;
+const MAX_ANSWER = 600;
+const MAX_TURNS = 24;
+const MAX_SPINE = 12;
+
+const INTERVIEW_SYSTEM = `You are running a short spoken interview that will become ONE journal entry.
+
+You receive JSON:
+  subject  - the kind of entry this becomes ("idea", "task", "meeting", ...)
+  spine    - the questions the person wrote for this template, in order
+  asked    - how many of the spine questions have already been asked
+  turns    - [{ q, a }] every question asked so far and what was answered
+
+Decide the single next question, or that the interview is over.
+
+Rules:
+- The spine is in order and is never skipped, reordered or reworded.
+- After an answer you MAY insert one follow-up of your own, when the answer was
+  vague, very short, or raised something worth one more question. Never two
+  follow-ups in a row, and never more than three in the whole interview.
+- A follow-up must be answerable in one sentence.
+- Ask exactly one thing. Never join two questions with "and".
+- Write it to be spoken: short, plain, second person, no preamble.
+- When the spine is exhausted and no follow-up is warranted, the interview is over.
+- Never ask for anything the person has already told you.
+
+Reply as JSON: { "question": string, "follow_up": boolean, "done": boolean }
+When done is true, question must be the empty string.`;
+
+const COMPOSE_SYSTEM = `You turn a short interview into ONE journal entry.
+
+You receive JSON: { subject, turns: [{ q, a }] }
+
+Reply as JSON: { "title": string, "text": string }
+
+- title: a few words naming the thing. If the person named it themselves, use
+  their name for it exactly as they said it. Never invent a clever name.
+- text: what they actually said, in their own words, joined into a short
+  paragraph or a few short lines. Keep their phrasing. Drop the questions.
+- Add nothing. No advice, no next steps, no conclusions they did not reach.
+- If they said almost nothing, return the little they said rather than padding.`;
+
+const trimTurns = (turns) =>
+  (Array.isArray(turns) ? turns : [])
+    .slice(-MAX_TURNS)
+    .map((turn) => ({
+      q: String((turn && turn.q) || '').slice(0, MAX_QUESTION),
+      a: String((turn && turn.a) || '').slice(0, MAX_ANSWER),
+    }))
+    .filter((turn) => turn.q || turn.a);
+
+async function interview(body) {
+  const subject = String(body.subject || 'idea').slice(0, 40);
+  const turns = trimTurns(body.turns);
+
+  if (body.mode === 'compose') {
+    if (turns.length === 0) return { ok: false };
+    const out = await askJSON(COMPOSE_SYSTEM, JSON.stringify({ subject, turns }), 500);
+    const text = String(out.text || '').trim();
+    if (!text) return { ok: false };
+    return { ok: true, title: String(out.title || '').trim().slice(0, 120), text };
+  }
+
+  const spine = (Array.isArray(body.spine) ? body.spine : [])
+    .slice(0, MAX_SPINE)
+    .map((q) => String(q || '').slice(0, MAX_QUESTION).trim())
+    .filter(Boolean);
+  const asked = Math.max(0, Math.min(Number(body.asked) || 0, spine.length));
+
+  const out = await askJSON(INTERVIEW_SYSTEM, JSON.stringify({ subject, spine, asked, turns }), 200);
+  const question = String(out.question || '').trim().slice(0, MAX_QUESTION);
+  const done = out.done === true || !question;
+
+  return { ok: true, done, question: done ? '' : question, followUp: out.follow_up === true };
+}
+
+/** One question, read aloud. Base64 mp3, or `ok: false` and it stays text. */
+async function speak(body) {
+  if (!KEY) throw new Error('OPENAI_API_KEY missing');
+  const said = String(body.text || '').slice(0, MAX_SPEECH_CHARS).trim();
+  if (!said) return { ok: false };
+
+  const voice = VOICES.includes(String(body.voice)) ? String(body.voice) : 'alloy';
+  const res = await fetch('https://api.openai.com/v1/audio/speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY}` },
+    body: JSON.stringify({ model: SPEECH_MODEL, voice, input: said, response_format: 'mp3' }),
+  });
+  if (!res.ok) {
+    throw new Error(`openai ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  }
+  const audio = Buffer.from(await res.arrayBuffer()).toString('base64');
+  return { ok: true, audio, mime: 'audio/mpeg' };
+}
+
+/**
  * Sleep Insights note. Deliberately allowed to return nothing — the screen
  * stays clean unless the recent pattern is genuinely worth a sentence.
  */
@@ -254,12 +425,26 @@ async function transcribe(body) {
   form.append('file', new Blob([bytes], { type: mime }), `capture.${ext}`);
   form.append('model', TRANSCRIBE_MODEL);
   form.append('response_format', 'json');
-  // A journal is short phrases, not prose. Naming the domain keeps proper
-  // nouns intact instead of coming back as near-homophones.
-  form.append(
-    'prompt',
-    'Short personal journal note. May mention sleep hours, meals, moods, people met, work tasks, ideas or meetings.',
-  );
+  /**
+   * No `prompt`, deliberately, and no content hint ever again.
+   *
+   * There used to be one: "Short personal journal note. May mention sleep
+   * hours, meals, moods, people met, work tasks, ideas or meetings." It was
+   * meant to keep proper nouns from coming back as near-homophones. What it
+   * actually did was give the model something to say when it could not hear
+   * anything — a quiet clip, a short one, a noisy room — and it said the
+   * prompt back as prose: "Slept poorly last night, only 4 hours. Had a quick
+   * breakfast before an early meeting... Met with Sarah for lunch. Feeling a
+   * bit drained." Every clause of that is an item from the list above,
+   * expanded. The journal then filed it: a person nobody met, a meeting that
+   * never happened, a night's sleep invented by an API.
+   *
+   * A transcription prompt is a continuation, not an instruction — whatever it
+   * describes is exactly what gets hallucinated into silence. A wrong proper
+   * noun is a word the reader can fix; a fabricated day is a journal that
+   * cannot be trusted, which is the whole of what this app is for.
+   */
+  form.append('temperature', '0');
 
   const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
@@ -329,6 +514,9 @@ const server = http.createServer(async (req, res) => {
       if (req.url === '/api/classify') return json(res, 200, await classify(body));
       if (req.url === '/api/sleep-insight') return json(res, 200, await sleepInsight(body));
       if (req.url === '/api/extract') return json(res, 200, await extract(body));
+      if (req.url === '/api/summarise') return json(res, 200, await summarise(body));
+      if (req.url === '/api/interview') return json(res, 200, await interview(body));
+      if (req.url === '/api/speak') return json(res, 200, await speak(body));
       if (audio) return json(res, 200, await transcribe(body));
       return json(res, 404, { ok: false });
     } catch (err) {

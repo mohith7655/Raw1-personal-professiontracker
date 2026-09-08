@@ -5,7 +5,7 @@ import Svg, { Path } from 'react-native-svg';
 import { inbox, INBOX_MAX, type InboxItem } from '../lib/inbox';
 import { dayKey, rowDate } from '../lib/date';
 import { actions, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 
 /**
  * The bell's list: what was asked, and never answered.
@@ -44,15 +44,6 @@ export function NotificationsSheet({
   const all = React.useMemo(() => inbox(state), [state]);
   const items = all.slice(0, INBOX_MAX);
   const hidden = all.length - items.length;
-
-  // Grouped as it is read: by the day the thing was due, in the order the list
-  // already sorted itself into.
-  const days: { date: string; rows: InboxItem[] }[] = [];
-  for (const item of items) {
-    const last = days[days.length - 1];
-    if (last && last.date === item.date) last.rows.push(item);
-    else days.push({ date: item.date, rows: [item] });
-  }
 
   /**
    * Guards the Clear: one tap arms it, the next does it.
@@ -149,25 +140,27 @@ export function NotificationsSheet({
           </Text>
         ) : (
           <ScrollView style={styles.list} contentContainerStyle={styles.listBody}>
-            {days.map((day) => (
-              <View key={day.date} style={styles.day}>
-                <Text style={styles.dayLabel}>{dayLabel(day.date)}</Text>
-                {day.rows.map((item) => (
-                  <Row
-                    key={item.id}
-                    item={item}
-                    onPress={() => open(item)}
-                    onSkip={() => actions.skipInbox(item.id)}
-                  />
-                ))}
-              </View>
-            ))}
+            {/* One day, always. The bell is what is open today — a carried-over
+                task or a stale follow-up is listed here because it is still
+                waiting now, and says its own age on its second line rather
+                than under a heading for a day that has finished. */}
+            <View style={styles.day}>
+              <Text style={styles.dayLabel}>{dayLabel(items[0].date)}</Text>
+              {items.map((item) => (
+                <Row
+                  key={item.id}
+                  item={item}
+                  onPress={() => open(item)}
+                  onSkip={() => actions.skipInbox(item.id)}
+                />
+              ))}
+            </View>
 
             {hidden > 0 ? (
               // Said outright rather than silently cut: the ones off the end
               // are still open, and a list that hid them would be lying about
-              // how far behind the week actually is.
-              <Text style={styles.more}>{hidden} older, not listed</Text>
+              // how much of the day is still waiting.
+              <Text style={styles.more}>{hidden} more, not listed</Text>
             ) : null}
           </ScrollView>
         )}
@@ -292,10 +285,10 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   clearArmed: { borderColor: color.overdue, backgroundColor: color.overdueFixed },
-  clearText: { ...type.label, fontSize: 11, color: color.inkSoft },
+  clearText: { ...type.eyebrow, fontSize: 11, color: color.inkSoft },
   clearTextArmed: { color: color.overdue },
   skip: { paddingHorizontal: 8, paddingVertical: 4 },
-  skipText: { ...type.label, fontSize: 11, color: color.inkFaint },
+  skipText: { ...type.eyebrow, fontSize: 11, color: color.inkFaint },
   root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 80 },
   scrim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.35)' },
   sheet: {
@@ -319,7 +312,7 @@ const styles = StyleSheet.create({
   },
 
   head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
-  count: { ...type.small, fontFamily: 'InterSemiBold', color: color.inkFaint },
+  count: { ...type.small, fontFamily: font.semibold, color: color.inkFaint },
 
   empty: { ...type.bodyMuted, paddingVertical: 18 },
 
@@ -339,9 +332,9 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
   bar: { width: 3, alignSelf: 'stretch', borderRadius: radius.full },
   body: { flex: 1, gap: 1 },
-  title: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 14 },
+  title: { ...type.body, fontFamily: font.semibold, fontSize: 14 },
   detail: { ...type.small, fontSize: 12, color: color.inkSoft },
-  when: { ...type.small, fontSize: 11, fontFamily: 'InterMedium' },
+  when: { ...type.small, fontSize: 11, fontFamily: font.medium },
   chevron: { marginLeft: 2 },
   tick: {
     width: 30,

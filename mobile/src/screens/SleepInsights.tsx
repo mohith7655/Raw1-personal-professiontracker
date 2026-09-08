@@ -78,7 +78,7 @@ export function SleepInsights({ onBack }: { onBack: () => void }) {
         <Card style={styles.card}>
           <View style={styles.headRow}>
             <View>
-              <Text style={type.data}>{night.total.toFixed(1)}h</Text>
+              <Text style={type.metric}>{night.total.toFixed(1)}h</Text>
               <Text style={styles.caption}>
                 {night.bed} → {night.wake}
               </Text>
@@ -167,7 +167,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingTop: 24 },
   emptyScreen: { padding: 16, paddingTop: 32 },
@@ -178,29 +178,29 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
   },
   pickerItemOn: { backgroundColor: color.primary, borderColor: color.primary },
-  pickerText: { ...type.dataXs, color: color.textMuted },
-  pickerTextOn: { color: color.textLight },
+  pickerText: { ...type.small, color: color.inkSoft },
+  pickerTextOn: { color: color.onAccent },
 
   card: { padding: 16, marginHorizontal: 16 },
   headRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   chartWrap: { marginTop: 20, marginBottom: 12 },
-  caption: { ...type.dataXs, color: color.textMuted, marginTop: 4, maxWidth: 150, textAlign: 'right' },
+  caption: { ...type.small, color: color.inkSoft, marginTop: 4, maxWidth: 150, textAlign: 'right' },
 
   statRow: { flexDirection: 'row', paddingTop: 16, gap: 32 },
   stat: {},
-  statLabel: { ...type.label, color: color.textMuted },
-  statValue: { ...type.dataSm, marginTop: 4 },
+  statLabel: { ...type.eyebrow, color: color.inkSoft },
+  statValue: { ...type.body, marginTop: 4 },
 
   noteCard: {
     marginTop: 16,
     marginHorizontal: 16,
     padding: 16,
     borderLeftWidth: 2,
-    borderLeftColor: color.personal,
+    borderLeftColor: color.primary,
   },
-  noteLabel: { ...type.label, color: color.textMuted },
+  noteLabel: { ...type.eyebrow, color: color.inkSoft },
   noteText: { ...type.body, marginTop: 8 },
 });

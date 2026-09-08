@@ -394,44 +394,44 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 24 },
   card: { padding: 16 },
   pad: { padding: 16 },
   dayBlock: { marginBottom: 20 },
-  divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+  divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
 
   headline: { padding: 20, marginBottom: 28 },
-  headlineMonth: { ...type.label, color: color.textMuted },
-  headlineValue: { ...type.data, fontSize: 40, lineHeight: 46, marginTop: 8 },
-  headlineCaption: { ...type.body, color: color.textMuted, marginTop: 6 },
+  headlineMonth: { ...type.eyebrow, color: color.inkSoft },
+  headlineValue: { ...type.metric, fontSize: 40, lineHeight: 46, marginTop: 8 },
+  headlineCaption: { ...type.body, color: color.inkSoft, marginTop: 6 },
 
   statRow: { flexDirection: 'row', gap: 28, paddingTop: 16 },
   stat: {},
-  statLabel: { ...type.label, color: color.textMuted },
-  statValue: { ...type.dataSm, marginTop: 4 },
+  statLabel: { ...type.eyebrow, color: color.inkSoft },
+  statValue: { ...type.body, marginTop: 4 },
 
-  listLabel: { ...type.label, color: color.textMuted, marginTop: 32, marginBottom: 10 },
+  listLabel: { ...type.eyebrow, color: color.inkSoft, marginTop: 32, marginBottom: 10 },
 
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, padding: 16 },
-  rowDate: { ...type.dataXs, color: color.textMuted, width: 64, marginTop: 3 },
-  rowTime: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
+  rowDate: { ...type.small, color: color.inkSoft, width: 64, marginTop: 3 },
+  rowTime: { ...type.small, color: color.inkSoft, marginTop: 3 },
   rowBody: { ...type.body, flex: 1 },
-  rowMeta: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
-  struck: { color: color.textMuted, textDecorationLine: 'line-through' },
-  kind: { ...type.label, color: color.textMuted, marginTop: 4 },
+  rowMeta: { ...type.small, color: color.inkSoft, marginTop: 3 },
+  struck: { color: color.inkSoft, textDecorationLine: 'line-through' },
+  kind: { ...type.eyebrow, color: color.inkSoft, marginTop: 4 },
 
   barTrack: { flex: 1, height: 6, backgroundColor: 'rgba(26,29,32,0.08)', marginTop: 7 },
-  barFill: { height: 6, backgroundColor: color.professional },
+  barFill: { height: 6, backgroundColor: color.secondary },
 
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tag: {
     paddingVertical: 8,
     paddingHorizontal: 16,
-    backgroundColor: color.personal,
+    backgroundColor: color.primary,
     borderWidth: hairline.borderWidth,
-    borderColor: color.personal,
+    borderColor: color.primary,
   },
-  tagText: { ...type.label, color: color.textLight },
+  tagText: { ...type.eyebrow, color: color.onAccent },
 });

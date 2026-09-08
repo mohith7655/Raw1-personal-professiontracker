@@ -3,7 +3,7 @@ import React from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fromMinutes, minutesOfDay } from '../lib/date';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 
 /**
  * The platform's own time picker — the wheel of numbers you scroll.
@@ -207,7 +207,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 10,
   },
-  title: { ...type.body, fontFamily: 'InterSemiBold', textAlign: 'center' },
+  title: { ...type.body, fontFamily: font.semibold, textAlign: 'center' },
   wheel: { marginVertical: 4 },
 
   actions: { flexDirection: 'row', gap: 10, marginTop: 6 },

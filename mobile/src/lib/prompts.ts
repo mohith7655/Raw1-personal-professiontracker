@@ -2,16 +2,22 @@ import { answeredOn, answeredToday, dueFollowUps, emotionsFor, mealsFor, nightFo
 import {
   PERSONAL_TYPES,
   runsOn,
+  type Ask,
   type AskResponseFormat,
   type Domain,
+  DEFAULT_SLOT_TIMES,
+  type DayPart,
   type EntryType,
+  type FlowStep,
   type MealKind,
   type State,
 } from '../types';
-import { SLOTS, type Slot } from './slots';
-import { askTimes } from './asks';
+import { SLOTS, SLOT_LABEL, dayParts, partLabel, type Slot } from './slots';
+import { askTimes, blockLagMinutes } from './asks';
 import { buildTimeline, type TimelineEvent } from './timeline';
 import { describe, triggerLive } from './triggers';
+import { clockRaised } from './askClock';
+import { askTextAt } from './askText';
 import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
 
 /**
@@ -38,7 +44,7 @@ import { agoLabel, dayKey, fromMinutes, minutesOfDay } from './date';
 
 // The five parts of a day, re-exported so nothing that already reads them from
 // here has to care that they moved.
-export { SLOTS } from './slots';
+export { SLOTS, SLOT_LABEL, dayParts, partLabel } from './slots';
 export type { Slot } from './slots';
 
 export type Prompt = {
@@ -59,8 +65,18 @@ export type Prompt = {
   withEnergy?: boolean;
   /** Format of the answer: text/voice, yesno, rating scale, or choice options. */
   responseFormat?: AskResponseFormat;
+  responseFormats?: AskResponseFormat[];
   /** Custom options / choices attached to the question. */
   options?: string[];
+  /** A glyph per choice, by label — see `Ask.optionEmoji`. */
+  optionEmoji?: Record<string, string>;
+  /** Whether an answer may carry one of the choices or several. */
+  choiceMode?: 'one' | 'many';
+  followUpYes?: string;
+  followUpNo?: string;
+  followUpMap?: Record<string, string>;
+  flowMode?: 'simple' | 'flow';
+  flowSteps?: FlowStep[];
   /** Labels copied to the answer when it is saved. */
   tagIds?: string[];
   /**
@@ -85,10 +101,10 @@ function answerTags(state: State, ...sets: (string[] | undefined)[]): string[] {
  *
  * Three ways it can be, and all three are the routine doing its job: it is
  * switched off, it does not run today, or it has been deleted out from under
- * the question. The last is the interesting one — `removeRoutine` lets its
- * triggers go free rather than deleting them, and a question pointing at a
- * routine that no longer exists should go back to being asked by the clock
- * rather than go quiet forever.
+ * the question. The last is the interesting one — `removeRoutine` takes the
+ * triggers and time slots inside it, but a question is not inside it, and one
+ * pointing at a routine that no longer exists should go back to being asked by
+ * the clock rather than go quiet forever.
  */
 export function routineSilences(state: State, date: string, routineId?: string): boolean {
   if (!routineId) return false;
@@ -130,39 +146,50 @@ export const MAX_SLOT_PROMPTS = 2;
  */
 export const MAX_FOLLOW_UP_PROMPTS = 1;
 
-const SLOT_BOUNDS: [Slot, number, number][] = [
-  ['morning', 4, 11],
-  ['midday', 11, 16],
-  ['afternoon', 16, 19],
-  ['evening', 19, 22],
-];
+/**
+ * When each part of the day begins, in minutes, earliest first.
+ *
+ * Read off the journal rather than fixed here, because these are the reader's
+ * hours and not the app's — see `SlotTimes`. Sorted, because they are the
+ * user's to set and nothing stops them putting the evening before lunch; the
+ * lookup below reads them in order and would answer nonsense otherwise.
+ */
+export function slotStarts(state?: State): [Slot, number][] {
+  return dayParts(state).map((part): [Slot, number] => [
+    part.id as Slot,
+    minutesOfDay(part.time),
+  ]);
+}
 
-export function slotOf(now: Date = new Date()): Slot {
-  const hour = now.getHours();
-  const found = SLOT_BOUNDS.find(([, from, to]) => hour >= from && hour < to);
-  return found ? found[0] : 'night';
+/** The part of the day a minute falls in — the last one to have started. */
+function slotAtMinute(clock: number, state?: State): Slot {
+  const starts = slotStarts(state);
+  let found: Slot | null = null;
+  for (const [slot, at] of starts) {
+    if (at <= clock) found = slot;
+  }
+  // Before the first of them is the night before, still running: the last slot
+  // of a day is the one that crosses midnight, which is why 01:00 is night and
+  // not morning-that-has-not-started.
+  return found ?? starts[starts.length - 1][0];
+}
+
+export function slotOf(now: Date = new Date(), state?: State): Slot {
+  return slotAtMinute(now.getHours() * 60 + now.getMinutes(), state);
 }
 
 /**
- * The slot a clock time falls in — the same bounds `slotOf` reads, against an
+ * The slot a clock time falls in — the same hours `slotOf` reads, against an
  * HH:MM rather than a Date, so a filed entry can be placed on the rail beside
  * the check-in it answers.
  */
-export function slotAtTime(time: string): Slot {
-  const hour = Number(time.slice(0, 2));
-  if (!Number.isFinite(hour)) return 'night';
-  const found = SLOT_BOUNDS.find(([, from, to]) => hour >= from && hour < to);
-  return found ? found[0] : 'night';
+export function slotAtTime(time: string, state?: State): Slot {
+  const at = minutesOfDay(time);
+  if (!Number.isFinite(at)) return 'night';
+  return slotAtMinute(at, state);
 }
 
-/** The slot's own name, for a label rather than a sentence. */
-export const SLOT_LABEL: Record<Slot, string> = {
-  morning: 'Morning',
-  midday: 'Midday',
-  afternoon: 'Afternoon',
-  evening: 'Evening',
-  night: 'Night',
-};
+
 
 /** The line above the question — says why the app is asking now. */
 export const SLOT_GREETING: Record<Slot, string> = {
@@ -173,8 +200,13 @@ export const SLOT_GREETING: Record<Slot, string> = {
   night: 'Before bed',
 };
 
-/** Marker recorded once a slot's check-in has been shown and closed. */
-export const slotSeenId = (slot: Slot) => `slot:${slot}`;
+/**
+ * Marker recorded once a part's check-in has been shown and closed.
+ *
+ * Keyed on the part's id, which never changes — so renaming "Morning" keeps
+ * every morning already filled in, and only deleting the part loses them.
+ */
+export const slotSeenId = (slot: string) => `slot:${slot}`;
 
 /**
  * Marker for "Not now" — a check-in raised and walked away from.
@@ -235,7 +267,7 @@ export function isAnswerMark(mark: string): boolean {
  * asking, but being told not today is.
  */
 export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
-  const slot = slotOf(now);
+  const slot = slotOf(now, state);
   const date = dayKey(now);
   // Read against the day being asked about, not today: a slot reopened from
   // the rail is filling in that day, and today's answers say nothing about it.
@@ -250,6 +282,11 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
     .filter(
       (ask) =>
         ask.enabled &&
+        // Nothing on the clock raises this one — a routine's blocks do, or a
+        // fence, or a trigger — and the hour it carries is only a fallback
+        // nobody chose. Raising it here would ask it twice: once when the
+        // thing that owns it comes round, and once at that fallback hour.
+        clockRaised(ask) &&
         // Not due today is not the same as not due yet: a Monday question is
         // not waiting on a Thursday, it simply is not this day's business.
         runsOn(ask.days, now) &&
@@ -257,7 +294,7 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
     )
     .map((ask) => ({
       id: askId(ask.id),
-      question: ask.question,
+      question: askTextAt(state, ask),
       hint: `You asked to be asked at ${times[ask.id] ?? ask.time}.`,
       domain: PERSONAL_TYPES.includes(ask.type) ? ('personal' as Domain) : ('professional' as Domain),
       type: ask.type,
@@ -265,10 +302,29 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       withEnergy: ask.withEnergy,
       responseFormat: ask.responseFormat,
       options: ask.options,
+      optionEmoji: ask.optionEmoji,
+      choiceMode: ask.choiceMode,
+      flowMode: ask.flowMode,
+      flowSteps: ask.flowSteps,
       tagIds: askTags(state, ask),
       routineId: ask.routineId,
     }))
     .filter((p) => !skipped.has(p.id));
+
+  /**
+   * Questions raised by a routine's blocks, once their moment has passed.
+   *
+   * These carry no clock of their own, so the list above skips them — but they
+   * are still owed, and the app cannot rely on a notification having been seen
+   * to know it. Reading the blocks directly means opening the app at any hour
+   * shows what the day has actually asked for, whether or not a nudge arrived.
+   *
+   * `blockPrompts` already answers per block: whether its routine runs today,
+   * whether the lag is up, and what has been answered.
+   */
+  const fromBlocks: Prompt[] = state.breaks.slots.flatMap((slot) =>
+    blockPrompts(state, slot.id, now),
+  );
 
   const followUps: Prompt[] = dueFollowUps(state, now.getTime())
     .filter((person) => !skipped.has(`follow-up:${person.id}`))
@@ -283,18 +339,18 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
     }));
 
   // One budget, spent in priority order. Slicing the joined list rather than
-  // each part keeps the total fixed however the day is made up.
-  return [...timed, ...followUps].slice(0, MAX_SLOT_PROMPTS);
+  // each part keeps the total fixed however the day is made up. A question can
+  // reach this from both lists — its own clock and a block it sits on — and is
+  // one question either way.
+  const queue = [...timed, ...fromBlocks, ...followUps];
+  const seen = new Set<string>();
+  return queue
+    .filter((prompt) => !seen.has(prompt.id) && seen.add(prompt.id))
+    .slice(0, MAX_SLOT_PROMPTS);
 }
 
 
 // ── the day as a line ───────────────────────────────────────────────────
-
-/** Each slot's opening minute, night included — it starts where evening ends. */
-const SLOT_START: [Slot, number][] = [
-  ...SLOT_BOUNDS.map(([slot, from]): [Slot, number] => [slot, from * 60]),
-  ['night', SLOT_BOUNDS[SLOT_BOUNDS.length - 1][2] * 60],
-];
 
 /**
  * - `done` — this check-in has been through, and closed.
@@ -387,7 +443,7 @@ export function checkPoints(
    * clock to the end: nothing on it is coming, and whatever went unanswered
    * stayed that way.
    */
-  const current = live ? slotOf(now) : null;
+  const current = live ? slotOf(now, state) : null;
   const clock = live ? now.getHours() * 60 + now.getMinutes() : 24 * 60;
 
   /**
@@ -398,8 +454,9 @@ export function checkPoints(
    * rather than minutes so it means the same in the morning, where they are
    * seven hours apart, as in the evening, where they are three.
    */
+  const starts = slotStarts(state);
   const slotsSince = (at: number) =>
-    SLOT_START.filter(([, start]) => start > at && start <= clock).length;
+    starts.filter(([, start]) => start > at && start <= clock).length;
 
   const statusOf = (done: boolean, at: number, isCurrentSlot: boolean): CheckPointStatus => {
     if (done) return 'done';
@@ -420,16 +477,16 @@ export function checkPoints(
   const filed = new Map<Slot, CheckPointEntry[]>();
   for (const event of timeline ?? buildTimeline(state)) {
     if (event.date !== date || !event.time) continue;
-    const slot = slotAtTime(event.time);
+    const slot = slotAtTime(event.time, state);
     const list = filed.get(slot) ?? [];
     list.push({ id: event.id, time: event.time, title: event.title, detail: event.detail });
     filed.set(slot, list);
   }
   for (const list of filed.values()) list.sort((a, b) => a.time.localeCompare(b.time));
 
-  const slots: CheckPoint[] = SLOT_START.map(([slot, at]) => ({
+  const slots: CheckPoint[] = starts.map(([slot, at]) => ({
     key: `slot:${slot}`,
-    label: SLOT_LABEL[slot],
+    label: partLabel(state, slot),
     at,
     time: fromMinutes(at),
     kind: 'slot' as const,
@@ -482,7 +539,7 @@ export function checkPoints(
           at,
           false,
         ),
-        questions: questions.map((q) => ({ text: q.question, type: q.type })),
+        questions: questions.map((q) => ({ text: askTextAt(state, q), type: q.type })),
         // Left empty on purpose: a record filed near a trigger is already
         // shown against the slot whose hours it falls in, and claiming it here
         // too would list the same entry twice on one day.
@@ -490,21 +547,64 @@ export function checkPoints(
       };
     });
 
+  /**
+   * The user's own questions, each at the moment it is actually due.
+   *
+   * One point per question was only ever right for the ones the clock raises.
+   * A question a routine's blocks raise has no hour of its own — `Ask.time`
+   * holds `FALLBACK_TIME`, an hour nobody chose — so it was drawn at eight in
+   * the evening, on a rail whose whole job is saying when things happen. The
+   * form promised "fifteen minutes after each Work block", the notification
+   * now arrives then, and the picture said 20:00.
+   *
+   * So it takes one point per block it rides, at the minute the lag actually
+   * lands on — the same `blockLagMinutes` the scheduler and the composer's
+   * preview both read, so the three cannot disagree.
+   *
+   * A question raised by neither the clock nor a block is raised by a trigger
+   * or a fence, and both of those have points of their own: drawing it here as
+   * well would put a second mark on the rail for one question, at an hour that
+   * is once again only a fallback.
+   */
+  const askPoint = (ask: Ask, at: number, key: string): CheckPoint => ({
+    key,
+    label: ask.question,
+    at,
+    time: fromMinutes(at),
+    kind: 'ask' as const,
+    status: statusOf(answered.has(askId(ask.id)), at, false),
+    // Labelled by the name above, and listing what it will actually
+    // ask — see `askText`.
+    questions: [{ text: askTextAt(state, ask), type: ask.type }],
+    // As with a trigger: the slot holding this hour already lists it.
+    entries: [],
+  });
+
   const asks: CheckPoint[] = state.asks
     .filter((ask) => ask.enabled && runsOn(ask.days, dayOf))
-    .map((ask) => {
-      const at = minutesOfDay(times[ask.id] ?? ask.time);
-      return {
-        key: askId(ask.id),
-        label: ask.question,
-        at,
-        time: fromMinutes(at),
-        kind: 'ask' as const,
-        status: statusOf(answered.has(askId(ask.id)), at, false),
-        questions: [{ text: ask.question, type: ask.type }],
-        // As with a trigger: the slot holding this hour already lists it.
-        entries: [],
-      };
+    .flatMap((ask) => {
+      if (clockRaised(ask)) {
+        const at = minutesOfDay(times[ask.id] ?? ask.time);
+        return [askPoint(ask, at, askId(ask.id))];
+      }
+
+      // A block whose routine is off today raises nothing, and a rail drawn
+      // for a Saturday should not promise a weekday's questions.
+      const riding = state.breaks.slots.filter(
+        (slot) =>
+          (slot.askIds ?? []).includes(ask.id) &&
+          !routineSilences(state, date, slot.routineId),
+      );
+
+      return riding.map((slot) =>
+        askPoint(
+          ask,
+          blockLagMinutes(slot, ask.blockAfter ?? 0),
+          // One question on three blocks is three moments, and the component
+          // keys everything it opens by this.
+          riding.length > 1 ? `${askId(ask.id)}@${slot.id}` : askId(ask.id),
+        ),
+      );
     });
 
   return [...slots, ...triggers, ...asks].sort((a, b) => a.at - b.at);
@@ -554,7 +654,7 @@ export function triggerPrompts(
         if (!ask.enabled) return null;
         return {
           id: askId(ask.id),
-          question: ask.question,
+          question: askTextAt(state, ask),
           hint: raised,
           domain: PERSONAL_TYPES.includes(ask.type)
             ? ('personal' as Domain)
@@ -564,6 +664,10 @@ export function triggerPrompts(
           withEnergy: ask.withEnergy,
           responseFormat: ask.responseFormat,
           options: ask.options,
+          optionEmoji: ask.optionEmoji,
+          choiceMode: ask.choiceMode,
+          flowMode: ask.flowMode,
+          flowSteps: ask.flowSteps,
           tagIds: answerTags(state, askTags(state, ask), trigger.tagIds, fromRoutine),
           // The trigger's routine first: a question assigned to one routine
           // but raised by a trigger in another came out of the trigger's, and
@@ -593,6 +697,13 @@ export function triggerPrompts(
  * owns the block rather than through a trigger. A block whose routine is off
  * raises nothing: the switch is over everything the routine does, and a nudge
  * that still asked would be the switch not working.
+ *
+ * A question carrying a lag (`Ask.blockAfter`) is held back until that many
+ * minutes past the edge of the block it counts from — the end for an "after"
+ * on a block that has one, the start otherwise, see `blockLagMinutes`. Held
+ * back rather than dropped: it joins the block's list the moment its lag is up
+ * and stays there for the rest of the day, so the one nudge that carries it
+ * cannot arrive before it and leave it unasked until tomorrow.
  */
 export function blockPrompts(state: State, slotId: string, now: Date = new Date()): Prompt[] {
   const slot = state.breaks.slots.find((s) => s.id === slotId);
@@ -604,6 +715,16 @@ export function blockPrompts(state: State, slotId: string, now: Date = new Date(
   const skipped = new Set(answeredOn(state, date));
   const raised = `Raised by ${slot.label}.`;
 
+  // A lag is counted from the block's own hours, never from when the nudge was
+  // opened: it is a property of the question and the block, and measuring it
+  // off the delivery would let a notification read an hour late count as a
+  // question asked on the dot. Which of the block's hours it counts from is
+  // `blockLagMinutes` — an "after" follows the end of a block that has one.
+  const clock = now.getHours() * 60 + now.getMinutes();
+  // Whether the block is a stretch or a moment, which is the difference
+  // between "10 min in" and "10 min after" below.
+  const spans = !!(slot.hasEndTime && slot.endTime);
+
   const fromRoutine = slot.routineId
     ? state.routines.find((r) => r.id === slot.routineId)?.tagIds
     : undefined;
@@ -613,10 +734,31 @@ export function blockPrompts(state: State, slotId: string, now: Date = new Date(
       const ask = state.asks.find((a) => a.id === id);
       if (ask) {
         if (!ask.enabled) return null;
+        /**
+         * Not yet its moment. Returning nothing costs nothing: the block's own
+         * nudge carries it, and until then this simply is not the minute the
+         * question was written for.
+         *
+         * A negative lag is the block anticipated — "ten minutes before lunch"
+         * — so it opens *earlier* than the block rather than later, and the
+         * same one test serves both: the question appears once the clock has
+         * passed its own minute, whichever side of the block that falls.
+         */
+        const lag = ask.blockAfter ?? 0;
+        if (lag !== 0 && clock < blockLagMinutes(slot, lag)) return null;
         return {
           id: askId(ask.id),
-          question: ask.question,
-          hint: raised,
+          question: askTextAt(state, ask),
+          hint:
+            lag > 0
+              ? // "In" is only true of a moment stretched out. On a block with
+                // an end the question follows the whole of it, and saying "10
+                // min in" of something asked after five o'clock is the same
+                // mistake the arithmetic used to make, printed.
+                `${raised} ${lag} min ${spans ? 'after' : 'in'}.`
+              : lag < 0
+                ? `${raised} ${-lag} min before.`
+                : raised,
           domain: PERSONAL_TYPES.includes(ask.type)
             ? ('personal' as Domain)
             : ('professional' as Domain),
@@ -625,6 +767,10 @@ export function blockPrompts(state: State, slotId: string, now: Date = new Date(
           withEnergy: ask.withEnergy,
           responseFormat: ask.responseFormat,
           options: ask.options,
+          optionEmoji: ask.optionEmoji,
+          choiceMode: ask.choiceMode,
+          flowMode: ask.flowMode,
+          flowSteps: ask.flowSteps,
           tagIds: answerTags(state, askTags(state, ask), fromRoutine),
           routineId: slot.routineId ?? ask.routineId,
         };
@@ -657,7 +803,7 @@ export function shouldAutoOpen(state: State, now: Date = new Date()): boolean {
 
   const answered = answeredToday(state);
   if (answered.includes(DISMISSED_ID)) return false;
-  if (answered.includes(slotSeenId(slotOf(now)))) return false;
+  if (answered.includes(slotSeenId(slotOf(now, state)))) return false;
 
   return pendingPrompts(state, now).length > 0;
 }
@@ -794,7 +940,7 @@ export function promptsFor(state: State, date: string): Prompt[] {
     .filter((ask) => runsOn(ask.days, new Date(`${date}T12:00:00`)))
     .map((ask): Prompt => ({
       id: askId(ask.id),
-      question: ask.question,
+      question: askTextAt(state, ask),
       domain: PERSONAL_TYPES.includes(ask.type)
         ? ('personal' as Domain)
         : ('professional' as Domain),
@@ -803,6 +949,10 @@ export function promptsFor(state: State, date: string): Prompt[] {
       withEnergy: ask.withEnergy,
       responseFormat: ask.responseFormat,
       options: ask.options,
+      optionEmoji: ask.optionEmoji,
+      choiceMode: ask.choiceMode,
+      flowMode: ask.flowMode,
+      flowSteps: ask.flowSteps,
       tagIds: askTags(state, ask),
       routineId: ask.routineId,
     }))

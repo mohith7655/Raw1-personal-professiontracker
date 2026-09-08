@@ -3,9 +3,9 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { dayKey } from '../lib/date';
 import { addMonths, isFutureMonth, monthGrid, monthLabel, WEEKDAYS } from '../lib/month';
-import { slotSeenId, SLOTS } from '../lib/prompts';
+import { dayParts, slotSeenId } from '../lib/prompts';
 import { useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 
 /**
  * The month, over the day.
@@ -62,10 +62,13 @@ export function MonthPicker({
   const next = addMonths(cursor.year, cursor.month, 1);
   const canGoForward = !isFutureMonth(next.year, next.month);
 
-  /** Check-ins closed that day, out of five — the strip's measure, per cell. */
+  /** However many parts the day is divided into — no longer always five. */
+  const parts = React.useMemo(() => dayParts(state), [state]);
+
+  /** Check-ins closed that day, out of that — the strip's measure, per cell. */
   const doneOn = (date: string) => {
     const marks = new Set(state.answered[date] ?? []);
-    return SLOTS.filter((slot) => marks.has(slotSeenId(slot))).length;
+    return parts.filter((part) => marks.has(slotSeenId(part.id))).length;
   };
 
   return (
@@ -123,7 +126,7 @@ export function MonthPicker({
                       disabled={ahead}
                       accessibilityRole="button"
                       accessibilityState={{ selected: on, disabled: ahead }}
-                      accessibilityLabel={`${cell.day} ${monthLabel(cursor.year, cursor.month)}. ${done} of ${SLOTS.length} check-ins.`}
+                      accessibilityLabel={`${cell.day} ${monthLabel(cursor.year, cursor.month)}. ${done} of ${parts.length} check-ins.`}
                       style={({ pressed }) => [
                         styles.cell,
                         cell.key === today && styles.cellToday,
@@ -149,7 +152,7 @@ export function MonthPicker({
                           <View
                             style={[
                               styles.gaugeFill,
-                              { width: `${(done / SLOTS.length) * 100}%` },
+                              { width: `${parts.length ? (done / parts.length) * 100 : 0}%` },
                               on && styles.gaugeFillOn,
                             ]}
                           />
@@ -212,7 +215,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     paddingBottom: 6,
   },
-  month: { ...type.body, fontFamily: 'InterSemiBold', fontSize: 15 },
+  month: { ...type.body, fontFamily: font.semibold, fontSize: 15 },
 
   row: { flexDirection: 'row' },
   slot: { flex: 1, padding: 2 },
@@ -231,13 +234,13 @@ const styles = StyleSheet.create({
   cellOn: { backgroundColor: color.primary, borderColor: color.primary },
   day: { ...type.small, fontSize: 11.5, textAlign: 'center', color: color.ink },
   dayAhead: { color: color.inkFaint },
-  dayToday: { color: color.primary, fontFamily: 'InterSemiBold' },
-  dayOn: { color: color.onAccent, fontFamily: 'InterSemiBold' },
+  dayToday: { color: color.primary, fontFamily: font.semibold },
+  dayOn: { color: color.onAccent, fontFamily: font.semibold },
 
   gauge: { height: 3, borderRadius: radius.full, backgroundColor: color.line, overflow: 'hidden' },
   gaugeFill: { height: 3, borderRadius: radius.full, backgroundColor: color.secondaryFixed },
   gaugeFillOn: { backgroundColor: color.onAccent },
 
   todayRow: { alignItems: 'center', paddingTop: 10, paddingBottom: 2 },
-  todayText: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 12, color: color.primary },
+  todayText: { ...type.small, fontFamily: font.semibold, fontSize: 12, color: color.primary },
 });

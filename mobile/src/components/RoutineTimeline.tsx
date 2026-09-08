@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { fromMinutes, hoursLabel, minutesOfDay, shortDate } from '../lib/date';
 import { routineSilences } from '../lib/prompts';
-import { color, font, hairline, radius, type } from '../theme';
+import { blockTone, color, font, hairline, radius, toneOf, type } from '../theme';
 import type { BlockKind, State } from '../types';
 import { ThreeDotsMenu } from './ThreeDotsMenu';
 import { Card } from './ui';
@@ -63,14 +63,6 @@ export function getEmojiForRoutine(label: string, kind?: DisplayKind): string {
  * and to every switch over it, to change how one row is coloured.
  */
 type DisplayKind = BlockKind | 'meal';
-
-const KIND_ACCENTS: Record<DisplayKind, { accent: string; bg: string; text: string }> = {
-  focus: { accent: '#3b82f6', bg: '#eff6ff', text: '#1d4ed8' },
-  meal: { accent: '#f59e0b', bg: '#fffbeb', text: '#b45309' },
-  break: { accent: '#10b981', bg: '#ecfdf5', text: '#047857' },
-  personal: { accent: '#8b5cf6', bg: '#f5f3ff', text: '#6d28d9' },
-  meeting: { accent: '#f43f5e', bg: '#fff1f2', text: '#be123c' },
-};
 
 export function getRoutineBlocksForDate(
   state: State,
@@ -210,7 +202,7 @@ export function RoutineTimeline({
             items={[
               {
                 key: 'triggers',
-                label: 'Manage Triggers & Places',
+                label: 'Manage Triggers',
                 emoji: '🎯',
                 onPress: onManageRoutines,
               },
@@ -256,7 +248,7 @@ export function RoutineTimeline({
                         styles.progressBarFill,
                         {
                           width: `${activeNowBlock.progress ?? 0}%`,
-                          backgroundColor: KIND_ACCENTS[activeNowBlock.kind].accent,
+                          backgroundColor: toneOf(activeNowBlock.kind).base,
                         },
                       ]}
                     />
@@ -323,7 +315,7 @@ export function RoutineTimeline({
                 const leftPct = ((clampedStart - minStart) / totalRange) * 100;
                 const widthPct = Math.max(2, ((clampedEnd - clampedStart) / totalRange) * 100);
 
-                const colors = KIND_ACCENTS[block.kind];
+                const colors = toneOf(block.kind);
                 const isNow = block.status === 'now';
 
                 return (
@@ -334,7 +326,7 @@ export function RoutineTimeline({
                       {
                         left: `${leftPct}%`,
                         width: `${widthPct}%`,
-                        backgroundColor: colors.accent,
+                        backgroundColor: colors.base,
                         opacity: block.status === 'done' ? 0.4 : 0.85,
                       },
                       isNow && styles.spanBlockNow,
@@ -362,7 +354,7 @@ export function RoutineTimeline({
           {/* Routine Cards List with Emoji Avatars */}
           <View style={styles.feedList}>
             {blocks.map((block) => {
-              const colors = KIND_ACCENTS[block.kind];
+              const colors = toneOf(block.kind);
               const isNow = block.status === 'now';
 
               return (
@@ -375,7 +367,7 @@ export function RoutineTimeline({
                     pressed && styles.pressed,
                   ]}
                 >
-                  <View style={[styles.emojiAvatarBox, { backgroundColor: colors.bg }]}>
+                  <View style={[styles.emojiAvatarBox, { backgroundColor: colors.fixed }]}>
                     <Text style={styles.emojiAvatarText}>{block.emoji}</Text>
                   </View>
 
@@ -431,7 +423,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: color.sunken,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: radius.full,
@@ -462,23 +454,23 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   activeHeroCard: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: color.primarySoft,
     borderWidth: 1.5,
-    borderColor: '#3b82f6',
+    borderColor: color.primary,
     borderRadius: radius.lg,
     padding: 12,
     gap: 8,
   },
   upcomingHeroCard: {
-    backgroundColor: '#fffbeb',
+    backgroundColor: blockTone.meal.fixed,
     borderWidth: 1,
-    borderColor: '#f59e0b',
+    borderColor: blockTone.meal.base,
     borderRadius: radius.lg,
     padding: 12,
     gap: 6,
   },
   quietHeroCard: {
-    backgroundColor: '#f8f9fa',
+    backgroundColor: color.surface,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
     borderRadius: radius.lg,
@@ -500,7 +492,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#1d4ed8',
+    backgroundColor: color.primaryInk,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.full,
@@ -509,17 +501,17 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: radius.full,
-    backgroundColor: '#ffffff',
+    backgroundColor: color.card,
   },
   heroBadgeNowText: {
     ...type.small,
     fontSize: 10,
     fontFamily: font.bold,
-    color: '#ffffff',
+    color: color.onAccent,
     letterSpacing: 0.5,
   },
   heroBadgeUpcoming: {
-    backgroundColor: '#d97706',
+    backgroundColor: color.warn,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.full,
@@ -528,7 +520,7 @@ const styles = StyleSheet.create({
     ...type.small,
     fontSize: 10,
     fontFamily: font.bold,
-    color: '#ffffff',
+    color: color.onAccent,
     letterSpacing: 0.5,
   },
   heroTimeRange: {
@@ -562,7 +554,7 @@ const styles = StyleSheet.create({
   },
   progressBarTrack: {
     height: 5,
-    backgroundColor: '#dbeafe',
+    backgroundColor: color.primaryFixed,
     borderRadius: radius.full,
     overflow: 'hidden',
     marginTop: 2,
@@ -594,7 +586,7 @@ const styles = StyleSheet.create({
   },
   stripTrack: {
     height: 18,
-    backgroundColor: '#e5e7eb',
+    backgroundColor: color.line,
     borderRadius: radius.md,
     position: 'relative',
     overflow: 'hidden',
@@ -604,19 +596,19 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     width: 1,
-    backgroundColor: '#d1d5db',
+    backgroundColor: color.line,
     zIndex: 1,
   },
   spanBlock: {
     position: 'absolute',
     top: 2,
     bottom: 2,
-    borderRadius: 4,
+    borderRadius: radius.xs,
     zIndex: 2,
   },
   spanBlockNow: {
     borderWidth: 1.5,
-    borderColor: '#ffffff',
+    borderColor: color.card,
     zIndex: 3,
   },
   nowNeedle: {
@@ -632,13 +624,13 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: radius.full,
-    backgroundColor: '#dc2626',
+    backgroundColor: color.danger,
     marginTop: -2,
   },
   nowNeedleLine: {
     flex: 1,
     width: 2,
-    backgroundColor: '#dc2626',
+    backgroundColor: color.danger,
   },
 
   // Feed List
@@ -656,8 +648,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   blockRowNow: {
-    borderColor: '#3b82f6',
-    backgroundColor: '#faf5ff',
+    borderColor: color.primary,
+    backgroundColor: blockTone.personal.fixed,
   },
   emojiAvatarBox: {
     width: 42,
@@ -687,7 +679,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   statusPillNow: {
-    backgroundColor: '#3b82f6',
+    backgroundColor: color.primary,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: radius.full,
@@ -696,7 +688,7 @@ const styles = StyleSheet.create({
     ...type.small,
     fontSize: 9,
     fontFamily: font.bold,
-    color: '#ffffff',
+    color: color.onAccent,
   },
   statusPillTime: {
     backgroundColor: color.surface,

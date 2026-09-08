@@ -58,5 +58,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     zIndex: 90,
   },
-  text: { ...type.label, color: color.textLight },
+  text: { ...type.eyebrow, color: color.onAccent },
 });

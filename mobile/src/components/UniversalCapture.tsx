@@ -20,6 +20,7 @@ import { armFollowUp } from '../notify';
 import { actions, useStore } from '../store';
 import { color, hairline, radius, type } from '../theme';
 import {
+  tagsIn,
   Domain,
   EntryType,
   PERSONAL_TYPES,
@@ -232,7 +233,7 @@ export function UniversalCapture({ intent, onClose }: Props) {
   };
 
   const chips = domain === 'personal' ? PERSONAL_TYPES : PROFESSIONAL_TYPES;
-  const accent = domain === 'personal' ? color.personal : color.professional;
+  const accent = domain === 'personal' ? color.primary : color.secondary;
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents={open ? 'auto' : 'none'}>
@@ -274,12 +275,12 @@ export function UniversalCapture({ intent, onClose }: Props) {
                     setPickedByUser(false);
                     setConflict(null);
                   }}
-                  style={[styles.tab, on && { borderBottomColor: color.textDark }]}
+                  style={[styles.tab, on && { borderBottomColor: color.ink }]}
                 >
                   <Text
                     style={[
-                      type.label,
-                      { color: d === 'personal' ? color.personal : color.professional },
+                      type.eyebrow,
+                      { color: d === 'personal' ? color.primary : color.secondary },
                       !on && styles.tabIdle,
                     ]}
                   >
@@ -301,7 +302,7 @@ export function UniversalCapture({ intent, onClose }: Props) {
             value={text}
             onChangeText={setText}
             placeholder={PLACEHOLDER[entryType ?? 'default']}
-            placeholderTextColor={color.textMuted}
+            placeholderTextColor={color.inkSoft}
             multiline
             style={styles.input}
           />
@@ -338,7 +339,7 @@ export function UniversalCapture({ intent, onClose }: Props) {
           {state.tags.length > 0 && entryType && entryType !== 'sleep' && entryType !== 'emotion' && (
             <View style={styles.captureTags}>
               <TagRow
-                tags={state.tags}
+                tags={tagsIn(state.tags, 'question')}
                 chosen={tagIds}
                 onToggle={(tagId) =>
                   setTagIds((current) =>
@@ -404,7 +405,7 @@ function NumField({
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor={color.textMuted}
+        placeholderTextColor={color.inkSoft}
         keyboardType="decimal-pad"
         style={styles.numInput}
       />
@@ -455,13 +456,13 @@ const styles = StyleSheet.create({
     backgroundColor: color.surface,
     borderRadius: radius.none,
     borderTopWidth: hairline.borderWidth,
-    borderTopColor: color.muted,
+    borderTopColor: color.line,
   },
 
   grip: { paddingTop: 12, paddingBottom: 8, alignItems: 'center' },
-  gripBar: { width: 40, height: 1, backgroundColor: color.muted },
+  gripBar: { width: 40, height: 1, backgroundColor: color.line },
 
-  tabs: { flexDirection: 'row', borderBottomWidth: hairline.borderWidth, borderBottomColor: color.muted },
+  tabs: { flexDirection: 'row', borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line },
   tab: {
     flex: 1,
     alignItems: 'center',
@@ -475,7 +476,7 @@ const styles = StyleSheet.create({
   input: {
     fontSize: 32,
     lineHeight: 38,
-    color: color.textDark,
+    color: color.ink,
     padding: 0,
     minHeight: 84,
     textAlignVertical: 'top',
@@ -485,12 +486,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     marginTop: 20,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
   },
-  numDivider: { width: hairline.borderWidth, backgroundColor: color.muted },
+  numDivider: { width: hairline.borderWidth, backgroundColor: color.line },
   numField: { flex: 1, paddingHorizontal: 16, paddingVertical: 12 },
-  numLabel: { ...type.label, color: color.textMuted },
-  numInput: { ...type.data, padding: 0, marginTop: 4 },
+  numLabel: { ...type.eyebrow, color: color.inkSoft },
+  numInput: { ...type.metric, padding: 0, marginTop: 4 },
 
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 24 },
   chip: {
@@ -500,23 +501,23 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 16,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
   },
-  chipText: { ...type.label, color: color.textMuted },
-  chipTextOn: { color: color.textLight },
-  aiDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: color.textLight },
+  chipText: { ...type.eyebrow, color: color.inkSoft },
+  chipTextOn: { color: color.onAccent },
+  aiDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: color.onAccent },
 
   captureTags: { marginTop: 18 },
 
   smartRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
-  smartLabel: { ...type.label, color: color.textMuted },
+  smartLabel: { ...type.eyebrow, color: color.inkSoft },
   smartBtn: {
     borderRadius: radius.sm,
     backgroundColor: color.primary,
     paddingVertical: 6,
     paddingHorizontal: 12,
   },
-  smartBtnText: { ...type.label, color: color.textLight },
+  smartBtnText: { ...type.eyebrow, color: color.onAccent },
 
   footer: {
     flexDirection: 'row',
@@ -533,6 +534,6 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
   },
-  saveDisabled: { backgroundColor: color.disabled },
-  saveText: { ...type.button, color: color.textLight },
+  saveDisabled: { backgroundColor: color.inkFaint },
+  saveText: { ...type.button, color: color.onAccent },
 });

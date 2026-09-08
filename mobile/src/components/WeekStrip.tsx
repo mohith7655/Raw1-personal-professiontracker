@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { shortDate } from '../lib/date';
 import type { DayCheckIns } from '../lib/prompts';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import { Card } from './ui';
 
 /**
@@ -238,23 +238,23 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: color.line,
   },
-  segmentAnswered: { backgroundColor: '#22c55e' },
-  segmentTodayDue: { backgroundColor: '#eab308' },
-  segmentPastDue: { backgroundColor: '#ef4444' },
+  segmentAnswered: { backgroundColor: color.good },
+  segmentTodayDue: { backgroundColor: color.warn },
+  segmentPastDue: { backgroundColor: color.danger },
   score: {
     ...type.small,
     fontSize: 10,
-    fontFamily: 'InterSemiBold',
+    fontFamily: font.semibold,
     color: color.inkFaint,
     marginBottom: 3,
   },
   scoreToday: { color: color.primaryInk },
   initial: { ...type.small, fontSize: 10.5, color: color.inkFaint },
   counts: { ...type.small, fontSize: 9, letterSpacing: 0.2 },
-  countOwed: { color: color.primaryInk, fontFamily: 'InterSemiBold' },
-  countTodayOwed: { color: '#eab308', fontFamily: 'InterSemiBold' },
-  countPastOwed: { color: '#ef4444', fontFamily: 'InterSemiBold' },
-  countDone: { color: '#22c55e', fontFamily: 'InterSemiBold' },
+  countOwed: { color: color.primaryInk, fontFamily: font.semibold },
+  countTodayOwed: { color: color.warn, fontFamily: font.semibold },
+  countPastOwed: { color: color.danger, fontFamily: font.semibold },
+  countDone: { color: color.good, fontFamily: font.semibold },
   countNone: { color: color.inkFaint },
-  initialToday: { color: color.primary, fontFamily: 'InterSemiBold' },
+  initialToday: { color: color.primary, fontFamily: font.semibold },
 });

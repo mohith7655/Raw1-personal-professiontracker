@@ -225,50 +225,50 @@ function IdeaRow({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 24 },
   pad: { padding: 16 },
   sectionGap: { marginTop: 40 },
   dayBlock: { marginBottom: 20 },
-  divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+  divider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
 
   gaugeCard: { paddingVertical: 24, alignItems: 'center' },
-  gaugeCaption: { ...type.label, color: color.textMuted, marginTop: 16 },
+  gaugeCaption: { ...type.eyebrow, color: color.inkSoft, marginTop: 16 },
 
   projectBlock: { marginBottom: 20 },
   projectHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  projectPct: { ...type.dataXs, color: color.textMuted },
+  projectPct: { ...type.small, color: color.inkSoft },
   projectTrack: {
     height: 24,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     backgroundColor: 'transparent',
   },
-  projectFill: { height: '100%', backgroundColor: color.professional },
+  projectFill: { height: '100%', backgroundColor: color.secondary },
 
-  meetingList: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
-  hint: { ...type.label, color: color.textMuted, marginTop: 4 },
+  meetingList: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
+  hint: { ...type.eyebrow, color: color.inkSoft, marginTop: 4 },
 
   taskRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   checkbox: {
     width: 22,
     height: 22,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkboxOn: { backgroundColor: color.professional, borderColor: color.professional },
-  checkmark: { color: color.textLight, fontSize: 14, lineHeight: 16 },
+  checkboxOn: { backgroundColor: color.secondary, borderColor: color.secondary },
+  checkmark: { color: color.onAccent, fontSize: 14, lineHeight: 16 },
   taskText: { flex: 1 },
-  taskDone: { color: color.textMuted, textDecorationLine: 'line-through' },
-  rowTime: { ...type.dataXs, color: color.textMuted },
+  taskDone: { color: color.inkSoft, textDecorationLine: 'line-through' },
+  rowTime: { ...type.small, color: color.inkSoft },
   // Nudged onto the first baseline of a wrapping idea.
   ideaTime: { marginTop: 3 },
 
   ideaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, padding: 16 },
   ideaBody: { flex: 1 },
-  ideaText: { ...type.dataSm, lineHeight: 22, color: color.textDark },
+  ideaText: { ...type.body, lineHeight: 22, color: color.ink },
   ideaInput: { padding: 16, textAlignVertical: 'top' },
 });

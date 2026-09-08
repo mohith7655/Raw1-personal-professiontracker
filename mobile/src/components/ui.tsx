@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, ViewProps, ViewStyle } from 'react-native';
-import { accentOf, color, hairline, radius, type, type Accent } from '../theme';
+import { accentOf, color, font, hairline, radius, type, type Accent } from '../theme';
 
 /**
  * The pieces every Horizon screen is assembled from.
@@ -111,7 +111,7 @@ export function Pill({
     <View
       style={[
         styles.pill,
-        tone === 'good' && { backgroundColor: '#d1fae5' },
+        tone === 'good' && { backgroundColor: color.secondaryFixed },
         tone === 'accent' && { backgroundColor: color.primaryFixed },
       ]}
     >
@@ -192,14 +192,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     backgroundColor: color.surface,
   },
-  pillText: { fontFamily: 'InterSemiBold', fontSize: 12, color: color.inkSoft },
+  pillText: { fontFamily: font.semibold, fontSize: 12, color: color.inkSoft },
 
   row: { flexDirection: 'row', alignItems: 'stretch' },
 
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14 },
   stat: { width: '33.33%', paddingRight: 8 },
   statValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
-  statValue: { fontFamily: 'InterBold', fontSize: 17, color: color.ink },
+  statValue: { fontFamily: font.bold, fontSize: 17, color: color.ink },
   statOff: { color: color.inkFaint },
   statUnit: { ...type.small, fontSize: 11.5, color: color.inkSoft },
   statLabel: { ...type.small, fontSize: 11.5, color: color.inkSoft, marginTop: 1 },

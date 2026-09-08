@@ -27,6 +27,7 @@ const EMPTY: State = {
   hydration: {},
   breaks: { ...DEFAULT_BREAKS, slots: [] },
   asks: [],
+  templates: [],
   dial: DEFAULT_DIAL,
   places: [],
   triggers: [],

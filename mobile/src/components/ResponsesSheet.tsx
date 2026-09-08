@@ -2,7 +2,7 @@ import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KIND_DOMAIN, type TimelineEvent } from '../lib/timeline';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 
 /**
  * What a day's questions actually got answered with.
@@ -71,7 +71,7 @@ export function ResponsesSheet({
                   <Text
                     style={[
                       styles.kind,
-                      { color: KIND_DOMAIN[event.kind] === 'personal' ? color.personal : color.professional },
+                      { color: KIND_DOMAIN[event.kind] === 'personal' ? color.primary : color.secondary },
                     ]}
                   >
                     {event.kind}
@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 10,
   },
-  title: { ...type.body, fontFamily: 'InterSemiBold', textAlign: 'center', marginBottom: 6 },
+  title: { ...type.body, fontFamily: font.semibold, textAlign: 'center', marginBottom: 6 },
   empty: { ...type.small, lineHeight: 18, paddingVertical: 18 },
 
   list: { flexGrow: 0 },
@@ -126,11 +126,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.line,
   },
-  time: { ...type.dataXs, color: color.inkSoft, width: 44 },
+  time: { ...type.small, color: color.inkSoft, width: 44 },
   rowText: { flex: 1, gap: 2 },
   rowTitle: { ...type.body, fontSize: 14, color: color.ink },
   rowDetail: { ...type.small, fontSize: 11, color: color.inkFaint },
-  kind: { ...type.small, fontSize: 10, fontFamily: 'InterSemiBold' },
+  kind: { ...type.small, fontSize: 10, fontFamily: font.semibold },
 
   done: {
     marginTop: 12,

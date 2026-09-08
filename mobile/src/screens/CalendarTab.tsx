@@ -17,7 +17,7 @@ import {
   tasksFor,
   useStore,
 } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import type { State } from '../types';
 
 /**
@@ -462,7 +462,7 @@ const styles = StyleSheet.create({
   grid: { padding: 12, gap: 2 },
   week: { flexDirection: 'row' },
   cell: { flex: 1, alignItems: 'center' },
-  weekday: { ...type.small, fontFamily: 'InterSemiBold', fontSize: 11, color: color.inkFaint },
+  weekday: { ...type.small, fontFamily: font.semibold, fontSize: 11, color: color.inkFaint },
 
   day: {
     width: 34,
@@ -475,8 +475,8 @@ const styles = StyleSheet.create({
   daySelected: { backgroundColor: color.primary },
   dayFuture: { opacity: 0.3 },
   dayNum: { ...type.body, fontSize: 14, color: color.ink },
-  dayToday: { color: color.primary, fontFamily: 'InterBold' },
-  dayNumSelected: { color: color.onAccent, fontFamily: 'InterSemiBold' },
+  dayToday: { color: color.primary, fontFamily: font.bold },
+  dayNumSelected: { color: color.onAccent, fontFamily: font.semibold },
 
   // Fixed height so rows stay aligned whether or not a day carries dots.
   dots: { flexDirection: 'row', gap: 3, height: 8, alignItems: 'center' },
@@ -491,8 +491,8 @@ const styles = StyleSheet.create({
 
   meter: { gap: 8 },
   meterHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
-  meterValue: { ...type.body, fontFamily: 'InterBold', color: color.ink },
-  track: { height: 6, borderRadius: radius.full, backgroundColor: '#eef0f2', overflow: 'hidden' },
+  meterValue: { ...type.body, fontFamily: font.bold, color: color.ink },
+  track: { height: 6, borderRadius: radius.full, backgroundColor: color.sunken, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: radius.full },
   scaleNote: { ...type.small, fontSize: 12, color: color.inkFaint },
   dim: { color: color.inkFaint },
@@ -508,10 +508,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 5,
   },
-  breakWhen: { ...type.body, fontSize: 14, fontFamily: 'InterSemiBold' },
+  breakWhen: { ...type.body, fontSize: 14, fontFamily: font.semibold },
 
   moodBody: { alignItems: 'center', gap: 10, paddingVertical: 6 },
-  moodText: { ...type.body, fontFamily: 'InterSemiBold' },
+  moodText: { ...type.body, fontFamily: font.semibold },
 
   entry: { flexDirection: 'row', gap: 12, paddingVertical: 10 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },

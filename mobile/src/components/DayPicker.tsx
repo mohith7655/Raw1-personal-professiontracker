@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import { DAY_INITIALS, DAY_NAMES, daysLabel } from '../types';
 
 /**
@@ -76,7 +76,7 @@ const styles = StyleSheet.create({
   root: { gap: 8, marginTop: 4 },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   label: { ...type.body },
-  summary: { ...type.small, color: color.primaryInk, fontFamily: 'InterSemiBold' },
+  summary: { ...type.small, color: color.primaryInk, fontFamily: font.semibold },
 
   row: { flexDirection: 'row', gap: 6 },
   day: {
@@ -90,7 +90,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   dayOn: { backgroundColor: color.primary, borderColor: color.primary },
-  dayText: { ...type.small, fontSize: 12, fontFamily: 'InterSemiBold', color: color.inkSoft },
+  dayText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.inkSoft },
   dayTextOn: { color: color.onAccent },
 
   pressed: { opacity: 0.7 },

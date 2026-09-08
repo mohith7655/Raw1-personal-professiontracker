@@ -1,5 +1,6 @@
 import React from 'react';
 import { Animated, Easing } from 'react-native';
+import { color } from '../theme';
 import Svg, { Circle } from 'react-native-svg';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -13,7 +14,7 @@ type Props = {
 };
 
 /** Thin-line completion ring. 1px stroke, no fill, no cap decoration. */
-export function Ring({ progress, size = 64, stroke = '#FCFCFC', trackOpacity = 0.3 }: Props) {
+export function Ring({ progress, size = 64, stroke = color.onAccent, trackOpacity = 0.3 }: Props) {
   const r = size / 2 - 5;
   const circumference = 2 * Math.PI * r;
   const anim = React.useRef(new Animated.Value(0)).current;

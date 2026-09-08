@@ -36,6 +36,20 @@ export const color = {
   surface: '#f8f9fa',
   card: '#ffffff',
   line: '#e5e7eb',
+  /**
+   * A filled well: progress tracks, a quiet chip ground, the pressed state of
+   * a light control.
+   *
+   * One token because it was five. Progress tracks were `#eef0f2` on three
+   * screens and `#e9ecef` on a fourth; a chip ground was `#f1f5f9` in one
+   * component, `#f8fafc` in another and `#f3f4f6` in a third; a menu's hover
+   * was `#eef2f7`. Every one of those is the same instruction — sink this
+   * surface slightly below the card it is on — and no two of them were the
+   * same grey, which is visible the moment two of these sit on one screen.
+   */
+  sunken: '#eef0f2',
+  /** The palest wash of the accent — a tint, where `primaryFixed` is a fill. */
+  primarySoft: '#eff6ff',
 
   ink: '#111827',
   inkSoft: '#6b7280',
@@ -57,6 +71,9 @@ export const color = {
   overdue: '#dc2626',
   overdueFixed: '#fee2e2',
   danger: '#dc2626',
+  /** Danger, as a fill and as text on that fill — a destructive confirmation. */
+  dangerSoft: '#fef2f2',
+  dangerInk: '#b91c1c',
 
   /** Measures that carry their own conventional colour on the health screen. */
   heart: '#e11d48',
@@ -92,28 +109,6 @@ export const color = {
    */
   navActiveInk: '#064e3b',
   navIdle: '#374151',
-
-  // ── migration shim ───────────────────────────────────────────────────
-  // The screens not yet rebuilt on the Horizon system read these names. They
-  // are aliases onto the palette above, not a second palette: an old screen
-  // picks up the new colours without being touched, and each one can be
-  // deleted as its screen is redrawn.
-  /** @deprecated use `surface` */
-  background: '#f8f9fa',
-  /** @deprecated use `ink` */
-  textDark: '#111827',
-  /** @deprecated use `inkSoft` */
-  textMuted: '#6b7280',
-  /** @deprecated use `onAccent` */
-  textLight: '#ffffff',
-  /** @deprecated use `line` */
-  muted: '#e5e7eb',
-  /** @deprecated use `primary` */
-  personal: '#3b82f6',
-  /** @deprecated use `secondary` */
-  professional: '#047857',
-  /** @deprecated use `inkFaint` */
-  disabled: '#9ca3af',
 } as const;
 
 export type Accent = 'primary' | 'secondary';
@@ -126,6 +121,8 @@ export const accentOf = (accent: Accent) =>
 
 export const radius = {
   none: 0,
+  /** A dot, a tick, a 4px bar — the smallest thing that is still rounded. */
+  xs: 4,
   sm: 6,
   md: 10,
   lg: 12,
@@ -134,64 +131,169 @@ export const radius = {
   full: 999,
 } as const;
 
+/**
+ * The app's one face, at four weights.
+ *
+ * Poppins — a geometric sans, so the letterforms are close to circles and the
+ * numerals are even-width, which suits a page that is mostly counts, times and
+ * short labels. Named by weight rather than by family on purpose: every
+ * `fontFamily` in the app comes from here, so changing the face is this object
+ * and the four `useFonts` entries in App.tsx, and nothing else.
+ *
+ * The names must match those `useFonts` keys exactly — React Native resolves a
+ * face by name, not by family plus weight, so there is no synthetic bolding to
+ * fall back on. A typo here is invisible in Expo Go and silently ships the
+ * system face in a release build.
+ */
 export const font = {
-  regular: 'Inter',
-  medium: 'InterMedium',
-  semibold: 'InterSemiBold',
-  bold: 'InterBold',
+  regular: 'Sans',
+  medium: 'SansMedium',
+  semibold: 'SansSemiBold',
+  bold: 'SansBold',
 } as const;
 
-/** 1px hairline. The only border in the system; cards carry no shadow. */
+/** 1px hairline. The only border in the system. */
 export const hairline = {
   borderWidth: StyleSheet.hairlineWidth < 1 ? 1 : StyleSheet.hairlineWidth,
   borderColor: color.line,
 } as const;
 
+/**
+ * How far a surface sits off the page. Three heights, and nothing between.
+ *
+ * There were nine. Shadows were written per component — three different
+ * shadow colours (`#000`, `#000000`, `#0f172a`) across nine opacities from
+ * 0.04 to 0.3 — so a card on one screen floated differently from the same
+ * card on the next, and the difference is exactly the sort a reader feels
+ * without being able to name.
+ *
+ * The colour is a deep blue-grey rather than black: a neutral-black shadow on
+ * a warm-white page reads as dirt, and the page's own ink is blue-biased.
+ */
+const SHADOW = '#0f172a';
+
+export const lift = {
+  /** A card on the page. Barely there — the hairline does most of the work. */
+  card: {
+    shadowColor: SHADOW,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  /** Something the user has opened or focused: a sheet, an expanded row. */
+  raised: {
+    shadowColor: SHADOW,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
+    elevation: 6,
+  },
+  /** Off the page entirely: the tab bar, the capture button, a menu. */
+  float: {
+    shadowColor: SHADOW,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.22,
+    shadowRadius: 18,
+    elevation: 12,
+  },
+} as const;
+
+/**
+ * The block palette: one triple per kind of thing a day is made of.
+ *
+ * `base` is the mark on the rail, `fixed` the surface behind a card of that
+ * kind, `ink` the text on that fixed surface — the same three-part shape
+ * `accentOf` returns, so a block tone and a horizon accent are interchangeable
+ * wherever a component just needs "an accent".
+ *
+ * In the theme because it was in two components. `CheckInTimeline` and
+ * `RoutineTimeline` draw the same day in two shapes and each carried its own
+ * copy of this table, so the day was consistent only until somebody edited one
+ * of them.
+ */
+export const blockTone = {
+  focus: { base: '#3b82f6', fixed: '#eff6ff', ink: '#1d4ed8' },
+  meal: { base: '#f59e0b', fixed: '#fffbeb', ink: '#b45309' },
+  break: { base: '#10b981', fixed: '#ecfdf5', ink: '#047857' },
+  personal: { base: '#8b5cf6', fixed: '#f5f3ff', ink: '#6d28d9' },
+  meeting: { base: '#f43f5e', fixed: '#fff1f2', ink: '#be123c' },
+} as const;
+
+export type BlockTone = keyof typeof blockTone;
+
+/** The tone for a kind, falling back to the quietest of them. */
+export const toneOf = (kind: string) =>
+  blockTone[kind as BlockTone] ?? blockTone.break;
+
+/**
+ * The scale, fitted to Poppins.
+ *
+ * Two things about this face drive every number below. Its letterforms are
+ * near-circular, so a line of it is wider than the same string in a grotesque
+ * and headings need negative tracking to stop reading as spaced-out; and its
+ * ascenders and descenders are long against its x-height, so a line height
+ * that was comfortable before is tight now. Headings are pulled in, leading is
+ * pushed out, and uppercase labels — where the round forms crowd worst — get
+ * the most tracking of anything here.
+ */
 export const type = StyleSheet.create({
   /** Screen titles — "Health Status", "October 2023". */
-  h1: { fontFamily: font.bold, fontSize: 26, lineHeight: 32, color: color.ink } as TextStyle,
-  h2: { fontFamily: font.semibold, fontSize: 20, lineHeight: 26, color: color.ink } as TextStyle,
-  h3: { fontFamily: font.semibold, fontSize: 17, lineHeight: 22, color: color.ink } as TextStyle,
+  h1: {
+    fontFamily: font.bold,
+    fontSize: 25,
+    lineHeight: 32,
+    letterSpacing: -0.5,
+    color: color.ink,
+  } as TextStyle,
+  h2: {
+    fontFamily: font.semibold,
+    fontSize: 19,
+    lineHeight: 26,
+    letterSpacing: -0.3,
+    color: color.ink,
+  } as TextStyle,
+  h3: {
+    fontFamily: font.semibold,
+    fontSize: 16,
+    lineHeight: 22,
+    letterSpacing: -0.2,
+    color: color.ink,
+  } as TextStyle,
 
-  body: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.ink },
-  bodyMuted: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.inkSoft },
-  small: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: color.inkSoft },
+  body: { fontFamily: font.regular, fontSize: 14.5, lineHeight: 22, color: color.ink },
+  bodyMuted: { fontFamily: font.regular, fontSize: 14.5, lineHeight: 22, color: color.inkSoft },
+  small: { fontFamily: font.regular, fontSize: 12.5, lineHeight: 19, color: color.inkSoft },
 
   /** Card eyebrows — "HEALTH SCORE", "STEPS". Small, spaced, never shouted. */
   eyebrow: {
     fontFamily: font.semibold,
-    fontSize: 11,
-    letterSpacing: 0.6,
+    fontSize: 10.5,
+    letterSpacing: 0.9,
     textTransform: 'uppercase',
     color: color.inkSoft,
   } as TextStyle,
 
   /** The big number on a metric card. */
-  metric: { fontFamily: font.bold, fontSize: 30, lineHeight: 36, color: color.ink } as TextStyle,
-  metricSm: { fontFamily: font.bold, fontSize: 22, lineHeight: 28, color: color.ink } as TextStyle,
-  /** The unit or denominator trailing a metric. */
-  unit: { fontFamily: font.medium, fontSize: 13, color: color.inkSoft } as TextStyle,
-
-  button: { fontFamily: font.semibold, fontSize: 15 } as TextStyle,
-  tab: { fontFamily: font.medium, fontSize: 11 } as TextStyle,
-
-  // ── migration shim ───────────────────────────────────────────────────
-  // As with the colours above: the not-yet-rebuilt screens read these, and
-  // each disappears when its screen is redrawn on the styles above.
-  /** @deprecated use `eyebrow` */
-  label: {
-    fontFamily: font.semibold,
-    fontSize: 11,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    color: color.inkSoft,
+  metric: {
+    fontFamily: font.bold,
+    fontSize: 29,
+    lineHeight: 36,
+    letterSpacing: -0.8,
+    color: color.ink,
   } as TextStyle,
-  /** @deprecated use `metric` */
-  data: { fontFamily: font.bold, fontSize: 30, lineHeight: 36, color: color.ink } as TextStyle,
-  /** @deprecated use `body` */
-  dataSm: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.ink },
-  /** @deprecated use `small` */
-  dataXs: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: color.inkSoft },
+  metricSm: {
+    fontFamily: font.bold,
+    fontSize: 21,
+    lineHeight: 28,
+    letterSpacing: -0.5,
+    color: color.ink,
+  } as TextStyle,
+  /** The unit or denominator trailing a metric. */
+  unit: { fontFamily: font.medium, fontSize: 12.5, color: color.inkSoft } as TextStyle,
+
+  button: { fontFamily: font.semibold, fontSize: 14.5, letterSpacing: -0.1 } as TextStyle,
+  tab: { fontFamily: font.medium, fontSize: 10.5 } as TextStyle,
 });
 
 /** 4px base, matching the Tailwind spacing scale the design was drawn on. */
@@ -239,11 +341,7 @@ export const navBar = {
   borderRadius: radius.full,
   paddingHorizontal: nav.barPadding,
   paddingVertical: nav.barPadding,
-  shadowColor: '#0f172a',
-  shadowOpacity: 0.26,
-  shadowRadius: 18,
-  shadowOffset: { width: 0, height: 8 },
-  elevation: 12,
+  ...lift.float,
 } as const;
 
 /**

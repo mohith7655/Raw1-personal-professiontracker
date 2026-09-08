@@ -54,7 +54,7 @@ export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep, onOpenCalenda
           <Card style={styles.card}>
             <View style={styles.cardHead}>
               <View>
-                <Text style={type.data}>{night ? `${night.total.toFixed(1)}h` : '—'}</Text>
+                <Text style={type.metric}>{night ? `${night.total.toFixed(1)}h` : '—'}</Text>
                 <Text style={styles.caption}>
                   {night ? `${hoursLabel(night.deep)} deep` : 'Not logged today'}
                 </Text>
@@ -72,8 +72,8 @@ export function PersonalHorizon({ onBack, onOpenSleep, onLogSleep, onOpenCalenda
 
             <Rule />
             <View style={styles.legend}>
-              <Legend swatch={color.muted} label="Total" />
-              <Legend swatch={color.personal} label="Deep" />
+              <Legend swatch={color.line} label="Total" />
+              <Legend swatch={color.primary} label="Deep" />
               <Text style={styles.captionRight}>{recent.length} nights</Text>
             </View>
           </Card>
@@ -179,15 +179,15 @@ function Legend({ swatch, label }: { swatch: string; label: string }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
+  root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 24 },
 
   card: { padding: 16 },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   chartWrap: { marginTop: 20, marginBottom: 12 },
-  caption: { ...type.dataXs, color: color.textMuted, marginTop: 4 },
-  captionRight: { ...type.dataXs, color: color.textMuted, marginLeft: 'auto' },
+  caption: { ...type.small, color: color.inkSoft, marginTop: 4 },
+  captionRight: { ...type.small, color: color.inkSoft, marginLeft: 'auto' },
   link: { ...type.button, color: color.primary },
 
   legend: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingTop: 12 },
@@ -201,7 +201,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
   },
-  primaryBtnText: { ...type.button, color: color.textLight },
+  primaryBtnText: { ...type.button, color: color.onAccent },
 
   sectionGap: { marginTop: 40 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -209,31 +209,31 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 16,
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     backgroundColor: 'transparent',
   },
-  tagActive: { backgroundColor: color.personal, borderColor: color.personal },
-  tagText: { ...type.label, color: color.textMuted },
-  tagTextActive: { color: color.textLight },
+  tagActive: { backgroundColor: color.primary, borderColor: color.primary },
+  tagText: { ...type.eyebrow, color: color.inkSoft },
+  tagTextActive: { color: color.onAccent },
 
   emptyBox: { padding: 16 },
   personRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
   personText: { flex: 1 },
-  personDone: { ...type.dataXs, color: color.textMuted },
+  personDone: { ...type.small, color: color.inkSoft },
   personBtn: {
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     borderRadius: radius.sm,
     paddingVertical: 7,
     paddingHorizontal: 11,
   },
   /** A due follow-up carries the sage edge; the rest stay hairline-neutral. */
-  personBtnDue: { borderColor: color.personal, backgroundColor: 'rgba(163,177,155,0.16)' },
-  personBtnText: { ...type.label, color: color.textDark },
+  personBtnDue: { borderColor: color.primary, backgroundColor: 'rgba(163,177,155,0.16)' },
+  personBtnText: { ...type.eyebrow, color: color.ink },
   mealRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, padding: 16 },
-  mealDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.muted },
+  mealDivider: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   mealMeta: { width: 76 },
-  mealTime: { ...type.dataXs, color: color.textMuted, marginTop: 3 },
-  mealKind: { ...type.label, color: color.textMuted, marginTop: 3 },
+  mealTime: { ...type.small, color: color.inkSoft, marginTop: 3 },
+  mealKind: { ...type.eyebrow, color: color.inkSoft, marginTop: 3 },
   mealText: { ...type.body, flex: 1 },
 });

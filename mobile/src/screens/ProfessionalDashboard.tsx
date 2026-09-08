@@ -4,7 +4,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { Card } from '../components/ui';
 import { clockNow } from '../lib/date';
 import { actions, meetingsByTime, tsDay, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import { dayKey } from '../lib/date';
 
 /**
@@ -264,9 +264,9 @@ const styles = StyleSheet.create({
 
   project: { gap: 8, paddingVertical: 4 },
   projectHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
-  projectName: { ...type.body, fontFamily: 'InterSemiBold' },
-  projectPct: { ...type.body, fontFamily: 'InterBold', color: color.secondary },
-  track: { height: 8, borderRadius: radius.full, backgroundColor: '#e9ecef', overflow: 'hidden' },
+  projectName: { ...type.body, fontFamily: font.semibold },
+  projectPct: { ...type.body, fontFamily: font.bold, color: color.secondary },
+  track: { height: 8, borderRadius: radius.full, backgroundColor: color.sunken, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: radius.full, backgroundColor: color.secondary },
 
   meeting: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11 },
@@ -274,12 +274,12 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: radius.lg,
-    backgroundColor: '#eef0f2',
+    backgroundColor: color.sunken,
     alignItems: 'center',
     justifyContent: 'center',
   },
   meetingText: { flex: 1 },
-  meetingTitle: { ...type.body, fontFamily: 'InterSemiBold' },
+  meetingTitle: { ...type.body, fontFamily: font.semibold },
   attended: { ...type.small, fontSize: 12, color: color.secondary },
 
   event: { flexDirection: 'row', gap: 12 },
@@ -295,6 +295,6 @@ const styles = StyleSheet.create({
   nodeLead: { backgroundColor: color.secondary },
   line: { flex: 1, width: 1.5, backgroundColor: color.line, marginTop: 2 },
   eventBody: { flex: 1, paddingBottom: 16 },
-  eventTime: { ...type.small, fontFamily: 'InterSemiBold', color: color.secondary },
+  eventTime: { ...type.small, fontFamily: font.semibold, color: color.secondary },
   eventText: { ...type.body, marginTop: 2 },
 });

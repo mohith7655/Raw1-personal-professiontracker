@@ -1,14 +1,16 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Polyline, Rect } from 'react-native-svg';
 import { Blank, Card, Pill, StatGrid, type Stat } from '../components/ui';
+import { toast } from '../components/Toast';
 import { dayKey, hoursLabel, todayLabel } from '../lib/date';
 import { band, baselineOf, readiness } from '../lib/health';
 import { rangeDays } from '../lib/range';
 import { hydrationFor, metricsFor, nightFor, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import { GLASS_ML, type State } from '../types';
 import { actions } from '../store';
+import { syncSleep } from '../sleepSync';
 
 /**
  * Health Horizon — what the watch measured, read against your own history.
@@ -27,6 +29,20 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
   const score = readiness(state, today);
   const water = hydrationFor(state, today);
   const sync = state.sleepSync;
+  const [syncing, setSyncing] = React.useState(false);
+
+  const refreshHealth = React.useCallback(async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const count = await syncSleep();
+      toast(count > 0 ? `Synced ${count} night${count > 1 ? 's' : ''} + metrics` : 'Health data refreshed');
+    } catch {
+      toast('Sync failed — check Health Connect permissions');
+    } finally {
+      setSyncing(false);
+    }
+  }, [syncing]);
 
   const week = React.useMemo(() => rangeDays('week'), []);
   const steps = week.map((date) => ({ date, value: metricsFor(state, date)?.steps ?? 0 }));
@@ -76,21 +92,31 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
           <Text style={type.h1}>Health Status</Text>
           <Text style={type.small}>{todayLabel()}</Text>
         </View>
-        {sync.enabled && sync.lastAt !== null && (
-          <Pressable onPress={onOpenAccount} style={styles.sync} accessibilityRole="button">
-            <Svg width={13} height={13} viewBox="0 0 24 24">
+        <Pressable
+          onPress={refreshHealth}
+          disabled={syncing}
+          style={({ pressed }) => [styles.refreshBtn, pressed && styles.pressed, syncing && styles.refreshBtnSyncing]}
+          accessibilityRole="button"
+          accessibilityLabel="Refresh health data from Samsung Health"
+        >
+          {syncing ? (
+            <ActivityIndicator size="small" color={color.primary} />
+          ) : (
+            <Svg width={15} height={15} viewBox="0 0 24 24">
               <Path
                 d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"
-                stroke={color.inkSoft}
-                strokeWidth={2}
+                stroke={color.primary}
+                strokeWidth={2.2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 fill="none"
               />
             </Svg>
-            <Text style={styles.syncText}>{relative(sync.lastAt)}</Text>
-          </Pressable>
-        )}
+          )}
+          <Text style={[styles.refreshText, syncing && styles.refreshTextSyncing]}>
+            {syncing ? 'Syncing…' : sync.lastAt ? `Synced ${relative(sync.lastAt)}` : 'Sync now'}
+          </Text>
+        </Pressable>
       </View>
 
       {!measured && (
@@ -392,19 +418,30 @@ const styles = StyleSheet.create({
 
   head: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 4 },
   headText: { gap: 2 },
-  sync: {
+  refreshBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     borderRadius: radius.full,
     borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
+    borderColor: color.primaryFixed,
+    backgroundColor: color.primaryFixed + '25',
     paddingVertical: 6,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     marginTop: 4,
   },
-  syncText: { ...type.small, fontSize: 12 },
+  refreshBtnSyncing: {
+    opacity: 0.8,
+  },
+  refreshText: {
+    ...type.small,
+    fontSize: 12,
+    fontFamily: font.semibold,
+    color: color.primary,
+  },
+  refreshTextSyncing: {
+    color: color.inkSoft,
+  },
 
   panel: { padding: 16, gap: 10 },
   panelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -418,14 +455,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 5,
   },
-  breakWhen: { ...type.body, fontSize: 14, fontFamily: 'InterSemiBold' },
+  breakWhen: { ...type.body, fontSize: 14, fontFamily: font.semibold },
   // An unmeasured figure: present so the card keeps its shape, quiet
   // enough that it cannot be mistaken for a reading.
   off: { color: color.inkFaint },
 
   scoreHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   scoreRow: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
-  scoreValue: { fontFamily: 'InterBold', fontSize: 40, lineHeight: 46, color: color.primary },
+  scoreValue: { fontFamily: font.bold, fontSize: 40, lineHeight: 46, color: color.primary },
   scoreDenom: { ...type.unit, fontSize: 15 },
   scoreSummary: { ...type.body, color: color.primaryInk },
   scoreNote: { ...type.small, fontSize: 12, color: color.inkFaint },
@@ -435,7 +472,7 @@ const styles = StyleSheet.create({
   barTrack: { height: 62, width: '100%', justifyContent: 'flex-end' },
   bar: { width: '100%', borderRadius: radius.sm, minHeight: 3 },
   barLabel: { ...type.small, fontSize: 11, color: color.inkFaint },
-  barLabelOn: { color: color.primary, fontFamily: 'InterSemiBold' },
+  barLabelOn: { color: color.primary, fontFamily: font.semibold },
 
   sleepRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
 
@@ -452,6 +489,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { opacity: 0.7 },
-  track: { height: 6, borderRadius: radius.full, backgroundColor: '#eef0f2', overflow: 'hidden' },
+  track: { height: 6, borderRadius: radius.full, backgroundColor: color.sunken, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: radius.full },
 });

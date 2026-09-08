@@ -12,7 +12,7 @@ export function TagGlyph({ name, color, size = 16 }: { name: string; color: stri
   const stroke = { stroke: color, strokeWidth: 1.7, fill: 'none' as const };
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Svg width={size} height={size} viewBox="0 0 24 24" testID="tag-glyph">
       {name === 'book' && (
         <>
           <Path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H19v14H5.5A1.5 1.5 0 0 0 4 19.5z" {...stroke} strokeLinejoin="round" />
@@ -52,10 +52,11 @@ export function TagGlyph({ name, color, size = 16 }: { name: string; color: stri
         </>
       )}
       {name === 'box' && (
-        <>
-          <Rect x={4} y={7} width={16} height={13} rx={1.5} {...stroke} />
-          <Path d="M4 11h16M12 7v13" {...stroke} />
-        </>
+        <Path
+          d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H5a2 2 0 0 0-2 2z"
+          {...stroke}
+          strokeLinejoin="round"
+        />
       )}
       {(name === 'tag' || !KNOWN.has(name)) && (
         <>

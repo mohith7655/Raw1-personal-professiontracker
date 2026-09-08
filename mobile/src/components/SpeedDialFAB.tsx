@@ -1,8 +1,8 @@
 import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
-import { color, font, hairline, radius, type } from '../theme';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
+import { color, font, hairline, lift, radius, type } from '../theme';
 
 export type SpeedDialAction = {
   key: string;
@@ -12,6 +12,63 @@ export type SpeedDialAction = {
   color?: string;
   onPress: () => void;
 };
+
+function ActionIcon({ actionKey, emoji, icon }: { actionKey: string; emoji?: string; icon?: string }) {
+  const size = 18;
+  const strokeColor = color.onAccent;
+
+  if (actionKey === 'question' || actionKey === 'add_question') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <Circle cx="12" cy="12" r="10" />
+        <Path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+        <Line x1="12" y1="17" x2="12.01" y2="17" />
+      </Svg>
+    );
+  }
+  // A question that branches, drawn as one: a trunk with a limb off it.
+  if (actionKey === 'flow' || actionKey === 'detailed') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <Line x1="6" y1="3" x2="6" y2="15" />
+        <Circle cx="18" cy="6" r="3" />
+        <Circle cx="6" cy="18" r="3" />
+        <Path d="M18 9a9 9 0 0 1-9 9" />
+      </Svg>
+    );
+  }
+  if (actionKey === 'tags' || actionKey === 'category') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <Path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+        <Line x1="7" y1="7" x2="7.01" y2="7" />
+      </Svg>
+    );
+  }
+  if (actionKey === 'routine' || actionKey === 'routines' || actionKey === 'triggers') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <Path d="M23 4v6h-6M1 20v-6h6" />
+        <Path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+      </Svg>
+    );
+  }
+  if (actionKey === 'place' || actionKey === 'places') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <Path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+        <Circle cx="12" cy="10" r="3" />
+      </Svg>
+    );
+  }
+  if (emoji) {
+    return <Text style={styles.pillEmoji}>{emoji}</Text>;
+  }
+  if (icon) {
+    return <Text style={styles.pillIcon}>{icon}</Text>;
+  }
+  return null;
+}
 
 export function SpeedDialFAB({
   actions,
@@ -94,11 +151,7 @@ export function SpeedDialFAB({
                 accessibilityLabel={act.label}
                 style={({ pressed }) => [styles.pillCard, pressed && styles.pressed]}
               >
-                {act.emoji ? (
-                  <Text style={styles.pillEmoji}>{act.emoji}</Text>
-                ) : act.icon ? (
-                  <Text style={styles.pillIcon}>{act.icon}</Text>
-                ) : null}
+                <ActionIcon actionKey={act.key} emoji={act.emoji} icon={act.icon} />
                 <Text style={styles.pillLabel}>{act.label}</Text>
               </Pressable>
             ))}
@@ -136,17 +189,13 @@ const styles = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 27,
-    backgroundColor: '#2563eb',
+    backgroundColor: color.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 8,
+    ...lift.float,
   },
   fabButtonOpen: {
-    backgroundColor: '#1e293b',
+    backgroundColor: color.navSurface,
   },
   backdrop: {
     flex: 1,
@@ -163,17 +212,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#1e293b',
+    backgroundColor: color.navSurface,
     paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: radius.full,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 5,
-    elevation: 6,
+    ...lift.raised,
     borderWidth: hairline.borderWidth,
-    borderColor: '#334155',
+    borderColor: color.ink,
   },
   pillEmoji: {
     fontSize: 18,
@@ -185,7 +230,7 @@ const styles = StyleSheet.create({
     ...type.body,
     fontFamily: font.semibold,
     fontSize: 14,
-    color: '#ffffff',
+    color: color.onAccent,
   },
   pressed: {
     opacity: 0.8,

@@ -5,7 +5,7 @@ import { dayKey, hoursLabel, rowDate } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
 import { addMonths, isFutureMonth, monthDays, monthLabel } from '../lib/month';
 import { emotionsFor, mealsFor, metricsFor, nightFor, tasksFor, useStore } from '../store';
-import { color, hairline, type } from '../theme';
+import { color, font, hairline, type } from '../theme';
 
 type Props = {
   onOpenDay: (date: string) => void;
@@ -137,7 +137,7 @@ function Chevron({ direction }: { direction: 'left' | 'right' }) {
     <Svg width={18} height={18} viewBox="0 0 24 24">
       <Path
         d={direction === 'left' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}
-        stroke={color.textDark}
+        stroke={color.ink}
         strokeWidth={1.75}
         fill="none"
       />
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
   month: { ...type.body, flex: 1 },
   navBtn: {
     borderWidth: hairline.borderWidth,
-    borderColor: color.muted,
+    borderColor: color.line,
     paddingVertical: 8,
     paddingHorizontal: 12,
   },
@@ -162,9 +162,9 @@ const styles = StyleSheet.create({
     marginTop: 16,
     paddingBottom: 8,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
-  head: { ...type.label, color: color.textMuted },
+  head: { ...type.eyebrow, color: color.inkSoft },
 
   row: {
     flexDirection: 'row',
@@ -172,14 +172,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.muted,
+    borderBottomColor: color.line,
   },
   // Today is marked by weight on its own date, not a fill: a highlighted row
   // in a table of numbers reads as "this value matters", which is not the claim.
   rowToday: {},
-  cell: { ...type.dataSm },
-  cellToday: { fontWeight: '700' },
-  cellNone: { color: color.textMuted },
+  cell: { ...type.body },
+  cellToday: { fontFamily: font.bold },
+  cellNone: { color: color.inkSoft },
 
   colDate: { width: 58 },
   colSleep: { width: 62 },
@@ -187,6 +187,6 @@ const styles = StyleSheet.create({
   colMood: { flex: 1 },
   colNum: { width: 42, textAlign: 'right' },
 
-  empty: { ...type.body, color: color.textMuted, marginTop: 16 },
-  foot: { ...type.dataXs, color: color.textMuted, marginTop: 12 },
+  empty: { ...type.body, color: color.inkSoft, marginTop: 16 },
+  foot: { ...type.small, color: color.inkSoft, marginTop: 12 },
 });
