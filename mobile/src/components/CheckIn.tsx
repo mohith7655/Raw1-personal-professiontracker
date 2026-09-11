@@ -28,6 +28,7 @@ import {
   TAG_COLORS,
   categoriesOf,
   type DayFeel,
+  type AskResponseFormat,
   type EntryType,
   type State,
   type Tag,
@@ -37,8 +38,9 @@ import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
 import { TagRow } from './TagRow';
 import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
+import { ENERGY_ANSWER_FACES, energyAnswer } from '../lib/energy';
+import { ConnectHealth } from './ConnectHealth';
 import { fileEntry as file } from '../lib/fileEntry';
-import { TagManager } from './TagManager';
 import { MicButton } from './MicButton';
 
 type Props = {
@@ -83,6 +85,23 @@ const EMPTY: Draft = { text: '', total: '', deep: '', tags: [], tagIds: [] };
  */
 const draftFor = (prompt: Prompt, drafts: Record<string, Draft>): Draft =>
   drafts[prompt.id] ?? { ...EMPTY, tagIds: prompt.tagIds ?? [] };
+
+/**
+ * The formats a question is answered in, however it stored them.
+ *
+ * `responseFormats` is the list a question carries once more than one shape is
+ * asked for; `responseFormat` is the single one every question written before
+ * that list existed still has. Read in one place rather than at each use, so
+ * the page that draws the inputs and the pass that files the answer cannot
+ * disagree about what was asked for.
+ */
+const formatsOf = (prompt: {
+  responseFormats?: AskResponseFormat[];
+  responseFormat?: AskResponseFormat;
+}): AskResponseFormat[] =>
+  prompt.responseFormats && prompt.responseFormats.length > 0
+    ? prompt.responseFormats
+    : [prompt.responseFormat ?? 'text'];
 
 /**
  * The check-in â€” what the app asks when you open it.
@@ -250,6 +269,19 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
         }
         if (draft.rating !== undefined) {
           parts.push(`Rating: ${draft.rating}/5`);
+        }
+        /**
+         * Energy, on the record as well as on the day.
+         *
+         * Only where it is the answer. A question carrying the pinned scale —
+         * `withEnergy` — is asked about energy *alongside* whatever it really
+         * asks, and that answer belongs to the day rather than to this entry;
+         * writing it here too would put "Energy: 🙂 High" on the end of every
+         * meal and every workout note. Answered as the format, it is the
+         * whole of what was asked, so it is the whole of what is filed.
+         */
+        if (draft.energy !== undefined && formatsOf(prompt).includes('energy')) {
+          parts.push(`Energy: ${energyAnswer(draft.energy)}`);
         }
         if (draft.chosenOptions && draft.chosenOptions.length > 0) {
           parts.push(draft.chosenOptions.join(', '));
@@ -537,6 +569,12 @@ function Answer({
   if (prompt.type === 'sleep') {
     return (
       <View style={styles.answer}>
+        {/* Offered here because this is the question the watch already
+            answers. Typing last night's hours in by hand, on a phone holding
+            a record of them, is the moment the connection is worth most and
+            the moment nothing was saying it existed. Draws nothing once the
+            watch is connected or the offer has been waved away. */}
+        <ConnectHealth compact missing="You may not have to fill this in." />
         <View style={styles.numRow}>
           <NumField
             label="Hours"
@@ -604,13 +642,12 @@ function Answer({
   }
 
   const none = NO_ANSWER[prompt.type];
-  const formats = prompt.responseFormats && prompt.responseFormats.length > 0
-    ? prompt.responseFormats
-    : [prompt.responseFormat ?? 'text'];
+  const formats = formatsOf(prompt);
   const customOptions = prompt.options ?? [];
 
   const hasYesNo = formats.includes('yesno');
   const hasRating = formats.includes('rating');
+  const hasEnergy = formats.includes('energy');
   const hasChoice = formats.includes('choice') || customOptions.length > 0;
   /**
    * Whether the answer may carry only one of the choices.
@@ -700,7 +737,31 @@ function Answer({
         </View>
       )}
 
-      {/* 3. Choice Options (e.g., Ate Out vs Home, Healthy vs Unhealthy) */}
+      {/* 3. Energy, on the scale rather than out of five.
+
+          The same control the pinned energy scale uses, and deliberately so:
+          the reader has answered this shape before, at the bottom of every
+          question carrying `withEnergy`. The difference is where the answer
+          goes. Pinned, it is a note about the day and lands on `feel`; asked
+          as the format, it is the answer itself and goes onto the record —
+          see `commit`. It does both here, because a day's energy is a day's
+          energy however it was asked for. */}
+      {hasEnergy && (
+        <View style={styles.ratingSection}>
+          <FeelScale
+            label="Energy"
+            faces={ENERGY_ANSWER_FACES}
+            words={ENERGY_WORDS}
+            value={draft.energy ?? feel.energy}
+            onChange={(energy) => {
+              onChange({ energy });
+              actions.setFeel(date, { energy });
+            }}
+          />
+        </View>
+      )}
+
+      {/* 4. Choice Options (e.g., Ate Out vs Home, Healthy vs Unhealthy) */}
       {hasChoice && customOptions.length > 0 && (
         <View style={styles.optionsSection}>
           {/* How many may be taken, said rather than left to be discovered by
@@ -845,6 +906,31 @@ function Answer({
                     ))}
                   </View>
                 )}
+
+                {/* A step answered on the energy scale writes the level, not a
+                    count of stars. Five faces rather than the `FeelScale` the
+                    top of the page uses: a step's answer is a line of the
+                    record's text and has no number of its own to hold, so the
+                    tap writes the sentence the way the rating step above does. */}
+                {step.responseFormat === 'energy' && (
+                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 4 }}>
+                    {ENERGY_ANSWER_FACES.map((face, level) => (
+                      <Pressable
+                        key={face}
+                        onPress={() => {
+                          setActiveFlowIdx(idx);
+                          const prev = draft.text ? draft.text + '\n' : '';
+                          onChange({ text: `${prev}${step.question}: ${energyAnswer(level + 1)}` });
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityLabel={`${step.question}: ${ENERGY_WORDS[level]}`}
+                        style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: radius.sm, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }}
+                      >
+                        <Text style={{ ...type.small, fontSize: 12, color: color.ink }}>{face}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
               </Pressable>
             );
           })}
@@ -902,8 +988,6 @@ function Answer({
           })
         }
       />
-
-      <TagsAside />
 
       <View style={styles.micRow}>
         <MicButton onText={speak} />
@@ -973,36 +1057,14 @@ function Answer({
   );
 }
 
-/**
- * The whole tag and category list, from inside the question.
- *
- * The row above offers the labels and can add one; this is the other half —
- * everything you have, what each is used on, and renaming or deleting any of
- * it. Both live here for the same reason: filing is decided while writing the
- * thing being filed, and a taxonomy you can only edit from a settings screen
- * is one that gets edited from memory or not at all.
- *
- * Behind a line rather than open, like the place card below it. A check-in is
- * a page of questions, and a manager unfolded under each of them is a page of
- * managers.
+/*
+ * The tag and category manager used to open from here, on the reasoning that
+ * filing is decided while writing the thing being filed. That is true of
+ * *choosing* a label and not of making one: renaming or deleting a heading
+ * from inside an answer changes every other entry wearing it, silently, in the
+ * middle of a page whose whole job is one question. It is done on the Tags
+ * screen now — see `TagsScreen` — and the row above picks from what is there.
  */
-function TagsAside() {
-  const [open, setOpen] = React.useState(false);
-  return (
-    <View style={styles.placeAside}>
-      <Pressable
-        onPress={() => setOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel="Show all tags and categories, with what each is used on"
-        hitSlop={8}
-        style={({ pressed }) => [styles.placeToggle, pressed && styles.skipPressed]}
-      >
-        <Text style={styles.placeToggleText}>All tags & categories</Text>
-      </Pressable>
-      {open && <TagManager onClose={() => setOpen(false)} />}
-    </View>
-  );
-}
 
 /**
  * Naming the place you are standing in, from inside the question.

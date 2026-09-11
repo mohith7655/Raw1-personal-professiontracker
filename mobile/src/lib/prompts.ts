@@ -63,8 +63,16 @@ export type Prompt = {
   withEmotion?: boolean;
   /** The answer carries the energy scale under its own input. */
   withEnergy?: boolean;
-  /** Format of the answer: text/voice, yesno, rating scale, or choice options. */
+  /** Format of the answer: text/voice, yesno, rating, energy, or choice options. */
   responseFormat?: AskResponseFormat;
+  /**
+   * Every format the question asks for, the single one above being its first.
+   *
+   * Carried rather than derived. It was declared here and never filled in, so
+   * a question set to be answered two ways — words *and* a scale — reached the
+   * check-in as whichever one happened to be first, and the rest of the row of
+   * chips the builder calls "CAN SELECT MULTIPLE" did nothing at all.
+   */
   responseFormats?: AskResponseFormat[];
   /** Custom options / choices attached to the question. */
   options?: string[];
@@ -301,6 +309,7 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       withEmotion: ask.withEmotion ?? ask.type === 'meal',
       withEnergy: ask.withEnergy,
       responseFormat: ask.responseFormat,
+      responseFormats: ask.responseFormats,
       options: ask.options,
       optionEmoji: ask.optionEmoji,
       choiceMode: ask.choiceMode,
@@ -663,6 +672,7 @@ export function triggerPrompts(
           withEmotion: ask.withEmotion ?? ask.type === 'meal',
           withEnergy: ask.withEnergy,
           responseFormat: ask.responseFormat,
+          responseFormats: ask.responseFormats,
           options: ask.options,
           optionEmoji: ask.optionEmoji,
           choiceMode: ask.choiceMode,
@@ -766,6 +776,7 @@ export function blockPrompts(state: State, slotId: string, now: Date = new Date(
           withEmotion: ask.withEmotion ?? ask.type === 'meal',
           withEnergy: ask.withEnergy,
           responseFormat: ask.responseFormat,
+          responseFormats: ask.responseFormats,
           options: ask.options,
           optionEmoji: ask.optionEmoji,
           choiceMode: ask.choiceMode,
@@ -948,6 +959,7 @@ export function promptsFor(state: State, date: string): Prompt[] {
       withEmotion: ask.withEmotion ?? ask.type === 'meal',
       withEnergy: ask.withEnergy,
       responseFormat: ask.responseFormat,
+      responseFormats: ask.responseFormats,
       options: ask.options,
       optionEmoji: ask.optionEmoji,
       choiceMode: ask.choiceMode,

@@ -126,3 +126,93 @@ describe('settling what a record claims', () => {
     expect(rowFor('Task').closed).toBe(true);
   });
 });
+
+/**
+ * A note on a night, reached the way the sheet reaches it.
+ *
+ * Sleep is the one kind with no words of its own — the row is hours and two
+ * scales — so the sheet gives it a box of its own rather than the entry field
+ * the other five edit. The part worth pinning here is the id: a night has no
+ * record of its own and is keyed by its date, so writing the note through
+ * `rowId` is what makes it land on the right night.
+ */
+describe('a note on a night', () => {
+  it('files against the date the row is keyed by', () => {
+    actions.logSleep(8.3, 1, '2026-09-10');
+    const row = rowFor('Sleep');
+
+    // `rowId`, exactly as the sheet passes it. `id` is a synthetic
+    // `sleep-2026-09-10` and would land nowhere.
+    actions.setNightAside(row.rowId, 'Cat woke me at four');
+
+    expect(getState().nights[0].aside).toBe('Cat woke me at four');
+    expect(rowFor('Sleep').aside).toBe('Cat woke me at four');
+  });
+
+  it('does nothing at all for a night that is not there', () => {
+    actions.setNightAside('2026-01-01', 'A night nobody slept');
+
+    expect(getState().nights).toHaveLength(0);
+  });
+
+  it('leaves the hours and the feeling exactly as they were', () => {
+    actions.logSleep(8.3, 1, '2026-09-10');
+    const row = rowFor('Sleep');
+    actions.setNightFeel(row.rowId, { mood: 4, energy: 2 });
+
+    actions.setNightAside(row.rowId, 'Cat woke me at four');
+
+    const night = getState().nights[0];
+    expect(night.total).toBe(8.3);
+    expect(night.feel).toEqual({ mood: 4, energy: 2 });
+  });
+});
+
+/**
+ * A day's moods, rewritten.
+ *
+ * The one kind besides sleep that could not be corrected, on the reasoning
+ * that it is a set of labels rather than a sentence. But labels are words, and
+ * a mood filed by a mis-tap is exactly the kind of thing somebody comes back
+ * to fix — the row draws them joined, so it takes them back the same way.
+ */
+describe('editing a day’s moods', () => {
+  it('rewrites the labels the row is drawn from', () => {
+    actions.addEmotions(['calm', 'tired'], dayKey());
+    const row = rowFor('Emotion');
+
+    actions.editEntry('Emotion', row.rowId, 'calm · rested');
+
+    expect(getState().emotions[row.rowId]).toEqual(['calm', 'rested']);
+  });
+
+  it('keeps the list unique, the way both ways of adding one do', () => {
+    actions.addEmotions(['calm'], dayKey());
+    const row = rowFor('Emotion');
+
+    actions.editEntry('Emotion', row.rowId, 'calm · calm · tired');
+
+    expect(getState().emotions[row.rowId]).toEqual(['calm', 'tired']);
+  });
+
+  it('drops the empties a stray separator leaves behind', () => {
+    actions.addEmotions(['calm'], dayKey());
+    const row = rowFor('Emotion');
+
+    actions.editEntry('Emotion', row.rowId, 'calm ·  · tired ·');
+
+    expect(getState().emotions[row.rowId]).toEqual(['calm', 'tired']);
+  });
+
+  it('leaves a night alone, which has no sentence to rewrite', () => {
+    actions.logSleep(8.3, 1, dayKey());
+    const row = rowFor('Sleep');
+
+    actions.editEntry('Sleep', row.rowId, 'nonsense');
+
+    // The hours are a measurement. What can be said about a night is said in
+    // its note — see `setNightAside`.
+    expect(getState().nights[0].total).toBe(8.3);
+    expect(getState().nights[0].aside).toBeUndefined();
+  });
+});

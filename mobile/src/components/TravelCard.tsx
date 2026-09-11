@@ -60,6 +60,28 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
   const travelled = trips.reduce((sum, trip) => sum + trip.metres, 0);
   const km = trips.length > 0 ? travelled / 1000 : distance !== undefined ? distance / 1000 : null;
 
+  /** The stay a place is timed for, if it is — see `Place.stayMinutes`. */
+  const goalOf = (placeId: string) => state.places.find((p) => p.id === placeId)?.stayMinutes;
+  /** What it was rated, if it has been — see `Place.rating`. */
+  const ratingOf = (placeId: string) => state.places.find((p) => p.id === placeId)?.rating;
+
+  /**
+   * Redraws while a timed stay is still running, and only then.
+   *
+   * The count beside an open visit is worked out from the clock, so without
+   * this it would be right when the card mounted and quietly wrong for the
+   * rest of the visit — which is the one thing a timer must not be. Half a
+   * minute is fine for a figure shown to the minute, and there is no interval
+   * at all on a day with nothing open or nothing timed.
+   */
+  const timing = visits.some((v) => !v.left && goalOf(v.placeId) !== undefined);
+  const [, tick] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(() => {
+    if (!timing) return;
+    const id = setInterval(tick, 30_000);
+    return () => clearInterval(id);
+  }, [timing]);
+
   /**
    * One request per set of stops, not per render.
    *
@@ -159,7 +181,13 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
           .sort((a, b) => a.at.localeCompare(b.at))
           .map((row, index) =>
             'visit' in row ? (
-              <Stop key={row.visit.id} visit={row.visit} first={index === 0} />
+              <Stop
+                key={row.visit.id}
+                visit={row.visit}
+                goal={goalOf(row.visit.placeId)}
+                rating={ratingOf(row.visit.placeId)}
+                first={index === 0}
+              />
             ) : (
               <Leg key={row.trip.id} trip={row.trip} first={index === 0} />
             ),
@@ -169,17 +197,47 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
   );
 }
 
-function Stop({ visit, first }: { visit: Visit; first: boolean }) {
+/**
+ * One stop, and how it went against the time you meant to spend there.
+ *
+ * The goal is only ever named beside a real figure, never on its own: a stop
+ * that says "45m of 1h" is a fact about the visit, where one that said "1h
+ * goal" would be repeating a setting back at you in the place a record of what
+ * happened is supposed to be.
+ */
+function Stop({
+  visit,
+  goal,
+  rating,
+  first,
+}: {
+  visit: Visit;
+  goal?: number;
+  /** What the place was rated, if it has been — see `Place.rating`. */
+  rating?: number;
+  first: boolean;
+}) {
+  const spent = visit.left ? null : minutesOpen(visit);
+  const met = goal !== undefined && spent !== null && spent >= goal;
   return (
     <View style={[styles.stop, !first && styles.divided]}>
       <Text style={styles.when}>{visit.arrived}</Text>
       <View style={styles.stopBody}>
-        <Text style={styles.name} numberOfLines={1}>
-          {visit.name}
-        </Text>
-        <Text style={styles.span}>
+        <View style={styles.stopName}>
+          <Text style={styles.name} numberOfLines={1}>
+            {visit.name}
+          </Text>
+          {/* The opinion belongs to the place and travels with it, so a day
+              spent somewhere you rated says so without being asked again. */}
+          {rating ? <Text style={styles.starsRead}>{'★'.repeat(rating)}</Text> : null}
+        </View>
+        <Text style={[styles.span, met && styles.spanMet]}>
           {/* An open visit is not an error — it is where you still are. */}
-          {visit.left ? `until ${visit.left} · ${spanOf(visit)}` : 'still there'}
+          {visit.left
+            ? `until ${visit.left} · ${spanOf(visit)}${goal !== undefined ? ` of ${shortSpan(goal)}` : ''}`
+            : goal !== undefined && spent !== null
+              ? `still there · ${shortSpan(spent)} of ${shortSpan(goal)}${met ? ' ✓' : ''}`
+              : 'still there'}
         </Text>
       </View>
     </View>
@@ -215,17 +273,35 @@ const toMinutes = (hhmm: string): number => {
   return h * 60 + m;
 };
 
+/** Minutes, in whichever unit reads plainly: "45m", "2h", "1h 30m". */
+function shortSpan(minutes: number): string {
+  const whole = Math.max(0, Math.round(minutes));
+  if (whole < 60) return `${whole}m`;
+  const hours = Math.floor(whole / 60);
+  const rest = whole % 60;
+  return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
+}
+
 /** How long a closed visit lasted, in whichever unit reads plainly. */
 function spanOf(visit: Visit): string {
   if (!visit.left) return '';
   const [ah, am] = visit.arrived.split(':').map(Number);
   const [lh, lm] = visit.left.split(':').map(Number);
   // A visit that ran past midnight comes back negative; add the day back.
-  const minutes = (lh * 60 + lm - (ah * 60 + am) + 1440) % 1440;
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
+  return shortSpan((lh * 60 + lm - (ah * 60 + am) + 1440) % 1440);
+}
+
+/**
+ * How long an open visit has been running.
+ *
+ * Built from the day and the clock time together rather than from the clock
+ * alone, so a stay that began yesterday reads as the twenty hours it is rather
+ * than wrapping into a plausible-looking two.
+ */
+function minutesOpen(visit: Visit): number {
+  const began = new Date(`${visit.date}T${visit.arrived}`);
+  if (Number.isNaN(began.getTime())) return 0;
+  return Math.max(0, (Date.now() - began.getTime()) / 60000);
 }
 
 const styles = StyleSheet.create({
@@ -251,6 +327,10 @@ const styles = StyleSheet.create({
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   when: { ...type.small, fontSize: 11, color: color.inkFaint, width: 40, paddingTop: 2 },
   stopBody: { flex: 1, gap: 1 },
-  name: { ...type.body, fontFamily: font.semibold, fontSize: 14 },
+  stopName: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  name: { ...type.body, fontFamily: font.semibold, fontSize: 14, flexShrink: 1 },
+  starsRead: { ...type.small, fontSize: 10, color: color.primary },
   span: { ...type.small, fontSize: 11, color: color.inkSoft },
+  /** A stay that has reached the time asked for, said once and quietly. */
+  spanMet: { color: color.primaryInk, fontFamily: font.semibold },
 });

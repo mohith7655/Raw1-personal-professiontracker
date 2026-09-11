@@ -4,8 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { shortDate } from '../lib/date';
 import type { TimelineEvent } from '../lib/timeline';
 import { cancelFollowUp } from '../notify';
-import { actions, getState } from '../store';
+import { actions, getState, useStore } from '../store';
 import { color, font, hairline, lift, radius, type } from '../theme';
+import { ENERGY_FACES, ENERGY_WORDS, MOOD_FACES, MOOD_WORDS } from '../types';
+import { FeelScale } from './FeelScale';
 import { toast } from './Toast';
 
 /**
@@ -33,13 +35,66 @@ export function EntryActions({
   const editable = EDITABLE.has(event.kind);
   const [draft, setDraft] = React.useState(event.title);
   const [confirming, setConfirming] = React.useState(false);
+  /**
+   * A line written about the record, which a night can have and a sentence
+   * cannot need.
+   *
+   * Offered on sleep and nowhere else here, because sleep is the one kind with
+   * no words of its own — the row is hours and two scales, and "why" has
+   * nowhere to go. The other five are a sentence somebody wrote, and the way
+   * to add to those is the box above, which is already theirs to edit.
+   */
+  const [aside, setAside] = React.useState(event.aside ?? '');
+  const annotatable = event.kind === 'Sleep';
 
-  const changed = editable && draft.trim().length > 0 && draft.trim() !== event.title;
+  /**
+   * How the night left you, which is the half of it a watch cannot report.
+   *
+   * Editable here because this is where a night is opened to be corrected, and
+   * the two scales were the one part of it that could not be. They are asked
+   * at the check-in and answered again on the check-in timeline, so a night
+   * rated in a hurry at eight in the morning — or not rated at all, because
+   * the check-in was skipped — had nowhere to be revisited from the row that
+   * shows it. The row prints both scales; every other thing it prints can be
+   * changed from this sheet.
+   *
+   * Read off the night rather than off the row: the row draws them as faces
+   * and a face cannot be read back as the number it stands for.
+   */
+  const night = useStore().nights.find((item) => item.date === event.rowId);
+  const [mood, setMood] = React.useState<number | undefined>(night?.feel?.mood);
+  const [energy, setEnergy] = React.useState<number | undefined>(night?.feel?.energy);
+
+  const wordsChanged = editable && draft.trim().length > 0 && draft.trim() !== event.title;
+  const asideChanged = annotatable && aside.trim() !== (event.aside ?? '').trim();
+  /**
+   * Staged like the words, not written as they are tapped.
+   *
+   * The check-in timeline writes a scale the instant it is touched, which is
+   * right there — the page is the answer. This sheet has a Cancel, and a
+   * Cancel that put back the note and kept the mood would be a button that
+   * undoes some of what you did.
+   */
+  const feelChanged =
+    annotatable && (mood !== night?.feel?.mood || energy !== night?.feel?.energy);
+  const changed = wordsChanged || asideChanged || feelChanged;
 
   const save = () => {
     if (!changed) return onClose();
-    actions.editEntry(event.kind, event.rowId, draft);
-    toast('Entry updated');
+    if (wordsChanged) actions.editEntry(event.kind, event.rowId, draft);
+    // `rowId` rather than `id` on purpose: a night has no record of its own and
+    // is keyed by its date — see `TimelineEvent.rowId`.
+    if (asideChanged) actions.setNightAside(event.rowId, aside);
+    if (feelChanged) actions.setNightFeel(event.rowId, { mood, energy });
+    toast(
+      wordsChanged
+        ? 'Entry updated'
+        : feelChanged && !asideChanged
+          ? 'Night updated'
+          : aside.trim()
+            ? 'Note saved'
+            : 'Note removed',
+    );
     onClose();
   };
 
@@ -118,6 +173,53 @@ export function EntryActions({
               </View>
             )}
 
+            {/* How the night left you, above the note, because the note is
+                usually written to explain what the scales just said.
+
+                The same control the check-in and the check-in timeline ask
+                with, so a scale is answered the same way wherever it is met —
+                and unanswered is a real state here, since a night the check-in
+                was skipped on has neither. */}
+            {annotatable && (
+              <View style={styles.feelBlock}>
+                <Text style={styles.noteLabel}>HOW THE NIGHT LEFT YOU</Text>
+                <FeelScale
+                  label="Mood"
+                  faces={MOOD_FACES}
+                  words={MOOD_WORDS}
+                  value={mood}
+                  onChange={setMood}
+                />
+                <FeelScale
+                  label="Energy"
+                  faces={ENERGY_FACES}
+                  words={ENERGY_WORDS}
+                  value={energy}
+                  onChange={setEnergy}
+                />
+              </View>
+            )}
+
+            {/* The one thing a night can be given that no scale holds. The
+                hours came off a watch and the two scales are a number each;
+                what is missing is why — the cat at four, the first night off
+                the new pillow — and that is the half that explains a run of
+                them later. */}
+            {annotatable && (
+              <View style={styles.noteBlock}>
+                <Text style={styles.noteLabel}>A NOTE ON THIS NIGHT</Text>
+                <TextInput
+                  value={aside}
+                  onChangeText={setAside}
+                  multiline
+                  accessibilityLabel="A note on this night"
+                  placeholder="Woke at four, back to sleep by five…"
+                  placeholderTextColor={color.inkFaint}
+                  style={styles.noteInput}
+                />
+              </View>
+            )}
+
             {settle && (
               <Pressable
                 onPress={() => {
@@ -161,11 +263,11 @@ export function EntryActions({
             </Pressable>
             <Pressable
               onPress={save}
-              disabled={editable && !changed}
+              disabled={(editable || annotatable) && !changed}
               accessibilityRole="button"
               style={({ pressed }) => [
                 styles.primary,
-                editable && !changed && styles.primaryOff,
+                (editable || annotatable) && !changed && styles.primaryOff,
                 pressed && styles.pressed,
               ]}
             >
@@ -178,8 +280,16 @@ export function EntryActions({
   );
 }
 
-/** The kinds whose record is a sentence somebody wrote. */
-const EDITABLE = new Set(['Meal', 'Person', 'Idea', 'Task', 'Meeting']);
+/**
+ * The kinds whose record is words, and so can be rewritten here.
+ *
+ * Everything but sleep. A day's moods are a list of words and are edited as
+ * one — see `editEntry` — where a night is hours off a watch with no sentence
+ * in it. What can be changed about a night is changed on the night: its window
+ * by hand, how it left you, and the note this sheet offers instead of a text
+ * field.
+ */
+const EDITABLE = new Set(['Meal', 'Person', 'Idea', 'Task', 'Meeting', 'Emotion']);
 
 type Settlement = { label: string; glyph: string; said: string; run: () => void };
 
@@ -250,6 +360,28 @@ const styles = StyleSheet.create({
   input: {
     ...type.body,
     minHeight: 74,
+    textAlignVertical: 'top',
+    padding: 14,
+    borderRadius: radius.lg,
+    backgroundColor: color.card,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  /** The two scales, spaced so each reads as its own row of faces. */
+  feelBlock: { gap: 10 },
+  noteBlock: { gap: 6 },
+  noteLabel: { ...type.eyebrow, fontSize: 10, color: color.inkSoft, letterSpacing: 0.8 },
+  /**
+   * Shorter than the entry box above it, and it is the only box on a night.
+   *
+   * A night's note is a sentence or two about why the hours were what they
+   * were — not a record in its own right — and a field the size of the entry
+   * box invites one the length of an entry.
+   */
+  noteInput: {
+    ...type.body,
+    fontSize: 14,
+    minHeight: 56,
     textAlignVertical: 'top',
     padding: 14,
     borderRadius: radius.lg,

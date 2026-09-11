@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { InterviewScreen } from '../InterviewScreen';
 import { actions, getState, unloadStore } from '../../store';
 import type { Template } from '../../types';
@@ -35,8 +35,32 @@ jest.mock('../../components/MicButton', () => ({
   MicButton: () => null,
 }));
 
+/**
+ * The listener, reduced to the one thing this screen cares about.
+ *
+ * Whether it hears anything is `Listener`'s own test. What is being tested
+ * here is what the run does with what it heard — so the real one is replaced
+ * by a button that reports a fixed answer, and the tests press it.
+ */
+const mockHeard: ((text: string | null) => void)[] = [];
+jest.mock('../../components/Listener', () => {
+  const { Pressable, Text } = jest.requireActual('react-native');
+  const react = jest.requireActual('react');
+  return {
+    Listener: ({ onHeard }: { onHeard: (text: string | null) => void }) => {
+      mockHeard.push(onHeard);
+      return react.createElement(
+        Pressable,
+        { accessibilityRole: 'button', accessibilityLabel: 'Listening', onPress: () => {} },
+        react.createElement(Text, null, 'Listening'),
+      );
+    },
+  };
+});
+
 beforeEach(() => {
   unloadStore();
+  mockHeard.length = 0;
   mockNextQuestion.mockReset();
   mockComposeEntry.mockReset().mockResolvedValue(null);
   mockSay.mockReset().mockResolvedValue('spoke');
@@ -266,5 +290,292 @@ describe('a model that will not stop', () => {
     // this model would have asked twenty.
     await waitFor(() => expect(screen.getByText('FILE IT UNDER')).toBeOnTheScreen());
     expect(answered).toBeLessThanOrEqual(IDEA.questions.length + 4);
+  });
+});
+
+/**
+ * A run with nothing to press.
+ *
+ * Reached by holding the microphone down on the dial, which is what somebody
+ * does when their hands are busy — so the run has to carry itself: read the
+ * question out, listen, and go on to the next one without being told to. The
+ * two things worth pinning are that it never puts a keyboard in front of the
+ * reader, and that a question nobody answered does not stop it.
+ */
+describe('a hands-free run', () => {
+  const openFree = (template: Template = IDEA, onDone = jest.fn()) => {
+    render(<InterviewScreen template={template} handsFree onDone={onDone} />);
+    return { onDone };
+  };
+
+  /** Answers the turn currently being listened for. */
+  const say = async (spoken: string | null) => {
+    const turn = mockHeard[mockHeard.length - 1];
+    await act(async () => turn(spoken));
+  };
+
+  it('never offers a keyboard, because there is no free hand to use one', async () => {
+    openFree();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    expect(screen.queryByPlaceholderText('Say it or type it')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Answer, and hear the next question')).not.toBeOnTheScreen();
+    expect(screen.getByText('Listening')).toBeOnTheScreen();
+  });
+
+  it('listens only once the question has finished being read', async () => {
+    // `say` resolves on the end of the clip, so a listener that mounted before
+    // it would record the phone asking the question.
+    let readOut: (how: string) => void = () => {};
+    mockSay.mockReturnValue(new Promise((resolve) => (readOut = resolve)));
+    openFree();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    expect(screen.queryByText('Listening')).not.toBeOnTheScreen();
+
+    await act(async () => readOut('spoke'));
+
+    expect(screen.getByText('Listening')).toBeOnTheScreen();
+  });
+
+  it('goes on to the next question on its own once an answer is given', async () => {
+    mockNextQuestion.mockResolvedValue({ question: 'What should we call it?', done: false });
+    openFree();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    await say('A journal that asks better questions');
+
+    await waitFor(() => expect(screen.getByText('What should we call it?')).toBeOnTheScreen());
+    expect(screen.getByText('A journal that asks better questions')).toBeOnTheScreen();
+  });
+
+  it('leaves a question nobody answered blank and asks the next one', async () => {
+    mockNextQuestion.mockResolvedValue(null);
+    openFree();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    // Five seconds of nothing. The run must not stall waiting to be told again.
+    await say(null);
+
+    await waitFor(() => expect(screen.getByText('What should we call it?')).toBeOnTheScreen());
+  });
+
+  it('files only what was actually answered', async () => {
+    mockNextQuestion.mockResolvedValue(null);
+    openFree();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    await say(null);
+    await waitFor(() => screen.getByText('What should we call it?'));
+    await say('Horizon');
+
+    // The blank turn is what let the model see the question went unanswered;
+    // it has no business in the entry that gets filed.
+    await waitFor(() => expect(screen.getByDisplayValue(/Horizon/)).toBeOnTheScreen());
+    expect(screen.queryByDisplayValue(/What is the idea about\?/)).not.toBeOnTheScreen();
+  });
+
+  it('still lets you stop early and keep what was said', async () => {
+    mockNextQuestion.mockResolvedValue({ question: 'What should we call it?', done: false });
+    openFree();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+    await say('A journal that asks better questions');
+    await waitFor(() => screen.getByText('What should we call it?'));
+
+    await fireEvent.press(screen.getByLabelText('Stop here and file what has been said'));
+
+    await waitFor(() =>
+      expect(screen.getByDisplayValue(/A journal that asks better questions/)).toBeOnTheScreen(),
+    );
+  });
+});
+
+/**
+ * The line you did not say out loud.
+ *
+ * The entry above it is the model's write-up of the conversation, and typing
+ * into that box rewrites the record of what was said. A note is something
+ * added afterwards, and the point of keeping it in its own field is that a
+ * reader coming back in a month can still tell which half was spoken.
+ */
+describe('a note added at the end', () => {
+  const NOTE = 'A note to add — left out of the entry if empty';
+
+  /** Runs the interview to the point where it is asking to be filed. */
+  const toFiling = async (said = 'A journal that asks') => {
+    mockNextQuestion.mockResolvedValue({ question: '', done: true });
+    const opened = open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+    await reply(said);
+    await waitFor(() => screen.getByText('FILE IT UNDER'));
+    return opened;
+  };
+
+  beforeEach(() => {
+    mockComposeEntry.mockResolvedValue({ title: 'Horizon', text: 'A journal that asks.' });
+  });
+
+  it('offers the box beside the entry, not inside it', async () => {
+    await toFiling();
+
+    expect(screen.getByText('ANYTHING YOU DIDN’T SAY')).toBeOnTheScreen();
+    expect(screen.getByPlaceholderText(NOTE)).toBeOnTheScreen();
+  });
+
+  it('files the note as its own field, leaving the entry as it was said', async () => {
+    await toFiling();
+
+    await fireEvent.changeText(screen.getByPlaceholderText(NOTE), 'Ask Priya about the deck');
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    const [filed] = getState().ideas;
+    // Apart, and stays apart: the entry is the record of what was said, and a
+    // line typed afterwards is an annotation on that record. Run together, a
+    // month later there is no telling which half was spoken.
+    expect(filed.aside).toBe('Ask Priya about the deck');
+    expect(filed.text).not.toContain('Ask Priya');
+    expect(filed.text).toContain('A journal that asks');
+  });
+
+  it('leaves the field off entirely when the box was left alone', async () => {
+    await toFiling();
+
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    const [filed] = getState().ideas;
+    // Absent rather than empty, so an unannotated record looks exactly like
+    // every record filed before the field existed.
+    expect(filed.aside).toBeUndefined();
+    expect(filed.text).toContain('Horizon');
+  });
+
+  it('treats a box holding only spaces as one left alone', async () => {
+    await toFiling();
+
+    await fireEvent.changeText(screen.getByPlaceholderText(NOTE), '   ');
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    expect(getState().ideas[0].aside).toBeUndefined();
+  });
+
+  it('keeps the note whichever kind the template files as', async () => {
+    // A template files as whatever it was set to, and a note that survives on
+    // an Idea and vanishes on a Task would be a field that works or not
+    // depending on a setting made weeks earlier.
+    const TASKS: Template = { ...IDEA, type: 'task' };
+    mockNextQuestion.mockResolvedValue({ question: '', done: true });
+    render(<InterviewScreen template={TASKS} onDone={jest.fn()} />);
+    await waitFor(() => screen.getByText('What is the idea about?'));
+    await reply('A journal that asks');
+    await waitFor(() => screen.getByText('FILE IT UNDER'));
+
+    await fireEvent.changeText(screen.getByPlaceholderText(NOTE), 'Ask Priya');
+    await fireEvent.press(screen.getByLabelText('Save as Task'));
+
+    expect(getState().tasks[0].aside).toBe('Ask Priya');
+  });
+
+  it('keeps the note off an entry that had nothing to file', async () => {
+    // Nothing in the entry is nothing to file, whatever is in the note: a
+    // record that is only an afterthought is not the interview being saved.
+    // The entry has to be emptied by hand to get here — it is built from the
+    // questions now, so a model that returned nothing no longer empties it.
+    await toFiling();
+
+    await fireEvent.changeText(screen.getByPlaceholderText('What it was about'), '');
+    await fireEvent.changeText(screen.getByPlaceholderText(NOTE), 'Ask Priya');
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    expect(getState().ideas).toHaveLength(0);
+  });
+});
+
+/**
+ * The entry keeps the questions that produced it.
+ *
+ * A template is its questions. Filed as the model's paragraph, three answers
+ * run together and it stops being possible to tell which question each one was
+ * answering — somebody who wrote "What inspired it?" wants the answer to that
+ * six months later, not to reverse-engineer it out of a summary.
+ */
+describe('what a run files', () => {
+  const toFiling = async () => {
+    mockNextQuestion.mockResolvedValue({ question: 'What should we call it?', done: false });
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+    await reply('A journal that asks better questions');
+    await waitFor(() => screen.getByText('What should we call it?'));
+    mockNextQuestion.mockResolvedValue({ question: '', done: true });
+    await reply('Horizon');
+    await waitFor(() => screen.getByText('FILE IT UNDER'));
+  };
+
+  it('names every question above the answer it got', async () => {
+    mockComposeEntry.mockResolvedValue({ title: 'Horizon', text: 'A tidy paragraph.' });
+    await toFiling();
+
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    const { text } = getState().ideas[0];
+    expect(text).toContain('What is the idea about?');
+    expect(text).toContain('A journal that asks better questions');
+    expect(text).toContain('What should we call it?');
+    expect(text).toContain('Horizon');
+    // Each question above its own answer, in the order they were asked.
+    expect(text.indexOf('What is the idea about?')).toBeLessThan(
+      text.indexOf('A journal that asks better questions'),
+    );
+    expect(text.indexOf('A journal that asks better questions')).toBeLessThan(
+      text.indexOf('What should we call it?'),
+    );
+  });
+
+  it('does not file the model’s paragraph in place of them', async () => {
+    mockComposeEntry.mockResolvedValue({ title: 'Horizon', text: 'A tidy paragraph.' });
+    await toFiling();
+
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    expect(getState().ideas[0].text).not.toContain('A tidy paragraph.');
+  });
+
+  it('still takes the name the model gave it', async () => {
+    // The compose call earns its keep on the title: nothing else here names
+    // the entry, and a list of questions makes a poor heading for itself.
+    mockComposeEntry.mockResolvedValue({ title: 'Horizon', text: 'A tidy paragraph.' });
+    await toFiling();
+
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    expect(getState().ideas[0].text.startsWith('Horizon')).toBe(true);
+  });
+
+  it('files the questions even when there is no model to tidy them', async () => {
+    mockComposeEntry.mockResolvedValue(null);
+    await toFiling();
+
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    expect(getState().ideas[0].text).toContain('What should we call it?');
+  });
+
+  it('leaves out a question nobody answered', async () => {
+    // A heading over an empty space is worse than no heading: it reads as an
+    // answer that went missing rather than one that was never given.
+    mockComposeEntry.mockResolvedValue({ title: 'Horizon', text: '' });
+    mockNextQuestion.mockResolvedValue({ question: 'What should we call it?', done: false });
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+    await reply('A journal that asks better questions');
+    await waitFor(() => screen.getByText('What should we call it?'));
+
+    // Stopped on the second question without answering it.
+    await fireEvent.press(screen.getByLabelText('Stop here and file what has been said'));
+    await waitFor(() => screen.getByText('FILE IT UNDER'));
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    const { text } = getState().ideas[0];
+    expect(text).toContain('What is the idea about?');
+    expect(text).not.toContain('What should we call it?');
   });
 });

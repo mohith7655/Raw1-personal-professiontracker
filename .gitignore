@@ -21,3 +21,8 @@ Thumbs.db
 # built binaries — too large for git, and rebuildable
 *.apk
 *.aab
+
+# scratch and one-off scripts — seed scripts carry a live account password
+bstest.txt
+mobile/seed.js
+mobile/seed2.js

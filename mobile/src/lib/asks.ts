@@ -1,6 +1,8 @@
-import type { Ask, AskAnchor, BreakSlot, State } from '../types';
+import type { Ask, AskAnchor, BreakSlot, State, Trigger } from '../types';
+import { FALLBACK_TIME } from './askClock';
 import { fromMinutes, minutesOfDay } from './date';
 import { dayParts } from './slots';
+import { uuid } from './uuid';
 
 /**
  * Working out when the user's own questions actually fire.
@@ -331,4 +333,107 @@ export function draftTimes(
   const at = draft.anchor ? anchorTime(state, draft.anchor) : draft.time;
   if (!at) return [];
   return [shift(at, draft.anchor?.offset ?? 0)];
+}
+
+/**
+ * The questions a place raises, however they came to be attached to it.
+ *
+ * Two ways, and a question can arrive by both: it may be assigned to the place
+ * outright — `Ask.placeId` — or hung on a fence that watches it, which is a
+ * trigger whose `when` names the place and whose `askIds` names the question.
+ * The two are different decisions made in different places, and neither is a
+ * subset of the other, so a count that read only one of them would be wrong
+ * about most of the places anybody actually sets up.
+ *
+ * Returned as ids and deduplicated, because a question assigned to the gym and
+ * also carried by an arriving-at-the-gym trigger is one question, and counting
+ * it twice would say the place asks more than it does.
+ */
+export function asksAtPlace(state: State, placeId: string): string[] {
+  const found = new Set<string>();
+
+  for (const ask of state.asks) {
+    if (ask.placeId === placeId) found.add(ask.id);
+  }
+
+  for (const trigger of state.triggers) {
+    if (trigger.when.kind !== 'place' || trigger.when.placeId !== placeId) continue;
+    // Only questions that still exist: a trigger keeps the id of a question
+    // deleted out from under it, and a count is a promise that there is
+    // something there to open.
+    for (const askId of trigger.askIds) {
+      if (state.asks.some((ask) => ask.id === askId)) found.add(askId);
+    }
+  }
+
+  return [...found];
+}
+
+/**
+ * Gives a question filed at a place the fence its filing always implied.
+ *
+ * `Ask.placeId` files a question against a place; a trigger whose `when` names
+ * that place is what actually watches the geofence — see `asksAtPlace` above,
+ * and `fenceOf` on the Questions screen. An earlier build wrote only the first
+ * of the two: answering "At a place" stamped the question with the place and
+ * built nothing, so the question was filed at the gym, drawn at the gym, and
+ * never once raised there. The new-question form builds both now. This is the
+ * journals written before it did — and there is no other way back, because the
+ * row cannot offer to repair what it has no way of knowing was ever meant.
+ *
+ * Deliberately narrow, for the same reason `silenceStrayClocks` is. A question
+ * is only repaired where nothing whatsoever raises it: no fence, no trigger of
+ * any kind, no routine, no block, and no hour anybody picked. That is a
+ * question the app is currently asking *never*, so a fence can only be an
+ * improvement on it. A question filed at a place and also given a real hour is
+ * the second shape `asksAtPlace` describes — filed there, asked by the clock —
+ * and is left exactly as it is.
+ *
+ * On arriving, with no wait, because that is what the form defaults to and
+ * what the old screen implied by offering no other crossing. The label matches
+ * `defaultLabel` for the same shape; it is written out rather than imported so
+ * this module stays free of the components.
+ */
+export function fenceStrayPlaces(state: State): Trigger[] {
+  const onTrigger = new Set(state.triggers.flatMap((trigger) => trigger.askIds));
+  const onBlock = new Set(state.breaks.slots.flatMap((slot) => slot.askIds ?? []));
+
+  const stray = state.asks.filter((ask) => {
+    if (!ask.placeId || !state.places.some((place) => place.id === ask.placeId)) return false;
+    if (ask.routineId || onTrigger.has(ask.id) || onBlock.has(ask.id)) return false;
+    // An hour somebody chose is an answer to "when", and this must not overrule
+    // it. `noClock` is the flag for "the stored hour is only a fallback"; the
+    // fallback itself is the shape journals written before that flag carry.
+    if (ask.anchor) return false;
+    return ask.noClock === true || ask.time === FALLBACK_TIME;
+  });
+
+  if (stray.length === 0) return state.triggers;
+
+  /**
+   * One fence per place, carrying every stray question there.
+   *
+   * Three questions filed at the gym are three questions raised by one
+   * arrival, not three identical fences the phone would have to watch — which
+   * is the same thing `setFence` reaches for when it finds a trigger already
+   * watching the crossing being asked for.
+   */
+  const built = new Map<string, Trigger>();
+  for (const ask of stray) {
+    const placeId = ask.placeId!;
+    const existing = built.get(placeId);
+    if (existing) {
+      existing.askIds.push(ask.id);
+      continue;
+    }
+    built.set(placeId, {
+      id: uuid(),
+      label: `Arriving at ${state.places.find((place) => place.id === placeId)?.name}`,
+      when: { kind: 'place', placeId, on: 'arrive', after: 0 },
+      askIds: [ask.id],
+      enabled: true,
+    });
+  }
+
+  return [...state.triggers, ...built.values()];
 }

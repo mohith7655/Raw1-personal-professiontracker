@@ -18,11 +18,13 @@ import {
   PERSONAL_TYPES,
   ringSeats,
   hashed,
+  seatTemplate,
   type DialSeat,
   type DialSettings,
   type Domain,
   type EntryType,
   type Tag,
+  type Template,
 } from '../types';
 
 /**
@@ -80,9 +82,14 @@ type Basic = DialSeat;
  * seat the user renamed arrives under their word and one they made arrives at
  * all. A key that no longer resolves — a made seat since deleted — drops out
  * rather than leaving a hole in the arc.
+ *
+ * The templates are passed because a template is a seat too: it can be put on
+ * the ring under its own name and, tapped, it asks rather than records. A
+ * template deleted since it was seated resolves to nothing and drops out the
+ * same way a made seat does.
  */
-function basicsOf(dial: DialSettings): Basic[] {
-  return ringSeats(dial);
+function basicsOf(dial: DialSettings, templates: Template[]): Basic[] {
+  return ringSeats(dial, templates);
 }
 
 /**
@@ -186,6 +193,7 @@ export function CaptureDial({
   open,
   pending,
   onPick,
+  onInterview,
   onCustom,
   onAsk,
   onClose,
@@ -196,6 +204,17 @@ export function CaptureDial({
   pending?: Prompt[];
   /** `tagIds` are the labels chosen by holding the seat rather than tapping it. */
   onPick: (type: EntryType, domain: Domain, tagIds?: string[]) => void;
+  /**
+   * A seat that asks rather than records — the template run as an interview.
+   *
+   * Same seat, same tap, same filing: what changes is that the questions are
+   * read out and answered one at a time instead of the microphone opening on
+   * nothing. Which seats do this is `seatTemplate`'s answer, not the dial's.
+   *
+   * Optional, so a caller with nowhere to put an interview simply does not
+   * offer one and every seat records as it always did.
+   */
+  onInterview?: (template: Template, tagIds?: string[]) => void;
   /** Anything that is not one of the two shortcuts. */
   onCustom: () => void;
   onAsk: (prompt: Prompt) => void;
@@ -212,7 +231,7 @@ export function CaptureDial({
 }) {
   const state = useStore();
   const { dial } = state;
-  const basics = React.useMemo(() => basicsOf(dial), [dial]);
+  const basics = React.useMemo(() => basicsOf(dial, state.templates), [dial, state.templates]);
   /**
    * The seat whose layer is open, by index, or null while none is.
    *
@@ -234,6 +253,24 @@ export function CaptureDial({
       .filter((tag): tag is Tag => !!tag)
       .slice(0, MAX_DIAL_HOLD_TAGS);
   }, [dial.holdTagIds, state.tags]);
+  /**
+   * Which seats ask rather than record, resolved against the templates.
+   *
+   * Resolved here rather than stored on the seat, for the same reason the hold
+   * labels are: a template renamed, emptied or deleted has to change what the
+   * seat does the next time the dial opens, and an id held on the arc would go
+   * on promising an interview that no longer exists.
+   */
+  const asking = React.useMemo(() => {
+    const found = new Map<string, Template>();
+    if (!onInterview) return found;
+    for (const seat of basics) {
+      const template = seatTemplate(dial, state.templates, seat);
+      if (template) found.set(seat.key, template);
+    }
+    return found;
+  }, [basics, dial, onInterview, state.templates]);
+
   const insets = useSafeAreaInsets();
   const anim = React.useRef(new Animated.Value(0)).current;
   /**
@@ -385,7 +422,13 @@ export function CaptureDial({
               // filing nothing is what every seat did before this, and it
               // should still look like it from the other side of the call.
               const filing = filingOf(basic);
+              // A seat with a template behind it asks its questions instead of
+              // opening on silence. The filing goes with it either way — where
+              // a thing lands is a fact about the seat, not about which of the
+              // two ways in was taken.
+              const template = asking.get(basic.key);
               if (!basic.type) onCustom();
+              else if (template) onInterview?.(template, filing.length ? filing : undefined);
               else if (filing.length) onPick(basic.type, domain, filing);
               else onPick(basic.type, domain);
             }}
@@ -398,10 +441,12 @@ export function CaptureDial({
               basic.type
                 ? // The seat's own word, not the kind's: a seat renamed to
                   // "Gym" is read out as the reader named it, which is the
-                  // whole point of having renamed it.
-                  `Record ${basic.label.toLowerCase()}${owed ? ', still to answer today' : ''}${
-                    holdTags.length > 0 ? '. Hold to file it under a label.' : ''
-                  }`
+                  // whole point of having renamed it. And what the tap does,
+                  // because a seat that starts talking is not the same
+                  // gesture as one that starts listening.
+                  `${asking.has(basic.key) ? 'Answer questions about' : 'Record'} ${basic.label.toLowerCase()}${
+                    owed ? ', still to answer today' : ''
+                  }${holdTags.length > 0 ? '. Hold to file it under a label.' : ''}`
                 : 'Any other kind of entry'
             }
             fill={[styles.basicFill, { borderColor: tone }]}
@@ -413,6 +458,19 @@ export function CaptureDial({
             <Text style={[styles.label, { color: tone }]} numberOfLines={1}>
               {basic.label}
             </Text>
+
+            {/* A seat that talks back says so before it is pressed.
+                Two seats reading "Idea" and "Mood" that behave differently —
+                one opening a microphone, one starting to ask — is the dial
+                becoming unpredictable at the exact moment it is being used
+                without looking. Sat above the pill rather than beside the
+                word: the arc is tight enough that a glyph inline would take
+                the room the word needs. */}
+            {asking.has(basic.key) && (
+              <View style={[styles.asks, { borderColor: tone }]} pointerEvents="none">
+                <Text style={styles.asksMark}>🔊</Text>
+              </View>
+            )}
           </Seat>
         );
       })}
@@ -448,7 +506,11 @@ export function CaptureDial({
                 }}
                 width={HOLD_W}
                 height={HOLD_H}
-                onPress={() => onPick(type, domain, filing)}
+                onPress={() => {
+                  const template = asking.get(basics[held].key);
+                  if (template) onInterview?.(template, filing);
+                  else onPick(type, domain, filing);
+                }}
                 accessibilityLabel={`File it under ${tag.label}`}
                 fill={[styles.holdFill, { borderColor: tag.color }]}
               >
@@ -564,6 +626,28 @@ const styles = StyleSheet.create({
   },
   editText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.onAccent },
   hit: { alignItems: 'center', justifyContent: 'center' },
+
+  /**
+   * The mark on a seat that asks: a speaker on a chip of its own.
+   *
+   * Pinned to the seat's top-right corner and outside the pressable's flow, so
+   * it changes nothing about where the word sits — a seat that gained a glyph
+   * inline would be a seat whose word suddenly had less room to fit in, and
+   * "Meeting" only just fits as it is.
+   */
+  asks: {
+    position: 'absolute',
+    top: -6,
+    right: -4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.card,
+    borderWidth: 1.5,
+  },
+  asksMark: { fontSize: 9, lineHeight: 12 },
 
   /**
    * A ground under every seat, which they used to do without.

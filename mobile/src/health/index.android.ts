@@ -192,9 +192,36 @@ export async function healthGrants(): Promise<{ granted: string[]; missing: stri
   }
 }
 
+/**
+ * The stretch to read: local midnight `days` ago, up to now.
+ *
+ * Midnight is the whole of what makes today's numbers today's, and it is not a
+ * tidiness point. `aggregateGroupByPeriod` slices the range into one-day
+ * periods measured *from the start time* and stamps each bucket with the
+ * moment it began — so a window opened at 11:04 produced buckets running 11:04
+ * to 11:04, and the one holding this morning's steps was stamped with
+ * yesterday's date. Every aggregate measure was a day out, and the final
+ * bucket ended exactly where the window did, so today never got a bucket at
+ * all: steps, distance, floors, calories, exercise and heart rate all read as
+ * zero until midnight rolled the day over and yesterday's label caught up.
+ * From the outside that is a watch that syncs a day late, which is what it
+ * looked like — the header said "Synced just now" over a day of zeroes, and
+ * the readiness score was computed against them.
+ *
+ * The measures read from raw records were never affected, because those are
+ * keyed by each record's own timestamp — see `dailyMean` and `nightsFromSessions`.
+ * That is why blood oxygen and last night's sleep sat on the screen, correct
+ * and current, beside six empty ones.
+ *
+ * `setDate` rather than subtracting milliseconds, so `days` counts calendar
+ * days across a daylight-saving change rather than fixed 24-hour blocks — the
+ * same reason the start has to be midnight at all.
+ */
 function windowOf(days: number) {
   const end = new Date();
-  const start = new Date(end.getTime() - days * 86400e3);
+  const start = new Date(end);
+  start.setDate(start.getDate() - days);
+  start.setHours(0, 0, 0, 0);
   return {
     timeRangeFilter: {
       operator: 'between',

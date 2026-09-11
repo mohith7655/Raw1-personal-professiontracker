@@ -17,7 +17,6 @@ import { hoursLabel, minutesOfDay, dayKey } from '../lib/date';
 import { routineSilences, type CheckPoint, type CheckPointStatus, type CheckQuestion } from '../lib/prompts';
 import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
-import { ThreeDotsMenu } from './ThreeDotsMenu';
 import { TimeField } from './TimeField';
 import { toast } from './Toast';
 import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
@@ -129,6 +128,19 @@ const PAD = LABEL_W / 2;
 
 const TICK_W = 2;
 const TICK_H = 10;
+/**
+ * How tall a part of the day stands, against a question's ten.
+ *
+ * The rail carries two different things and was drawing them identically: the
+ * parts of the day — the ones ticked under Edit Timeline, which are the frame
+ * the day is read against — and the individual questions hung along it. Same
+ * height, and the frame disappeared into the things it was framing.
+ *
+ * Sixteen against ten inside a rail of twenty-six: tall enough to read as a
+ * different order of thing at a glance, short enough to stay clear of the
+ * rail's edges and of the bar sitting above it.
+ */
+const SLOT_TICK_H = 16;
 const DOT = 13;
 
 /** The rail, the rows of the bar above it, and the glyphs above those. */
@@ -269,6 +281,19 @@ type DaySpan = {
   /** What the stretch is, in one glyph — a moon, a fork, a pair of legs. */
   icon: string;
   label: string;
+  /**
+   * The routine this stretch came out of, where one did.
+   *
+   * Carried so the row can be named after it. The rows are grouped by kind,
+   * and "Focus" is what the app calls the kind rather than what the user
+   * called the thing — somebody with a Work Day routine and a Side Project
+   * routine got one row reading "Focus" for both, and no way to tell from the
+   * card which stretch belonged to which.
+   *
+   * Absent on a meal and on sleep: neither comes from a routine, and both
+   * already say what they are.
+   */
+  owner?: string;
   past: boolean;
 };
 
@@ -297,7 +322,18 @@ function laneUp(spans: DaySpan[], max = 3): DaySpan[][] {
 }
 
 /** One labelled row of the bar: what it is, and the stretches drawn on it. */
-type DayRow = { group: DayGroup; label: string; icon: string; spans: DaySpan[]; ofGroup: number };
+type DayRow = {
+  group: DayGroup;
+  label: string;
+  /**
+   * The routine every stretch on this row came from, where they all came from
+   * one. Undefined on a mixed row, and on rows made of things no routine owns.
+   */
+  owner?: string;
+  icon: string;
+  spans: DaySpan[];
+  ofGroup: number;
+};
 
 /**
  * The day's stretches gathered into one row per kind of thing.
@@ -313,6 +349,36 @@ type DayRow = { group: DayGroup; label: string; icon: string; spans: DaySpan[]; 
  * `laneUp` exists to prevent — two meetings at once are two rows of Meetings,
  * and only the first says so.
  */
+/**
+ * Whose row this is, when it is all one routine's.
+ *
+ * "Focus" is the app's word for a kind of block, not the user's word for the
+ * stretch. A day running a Work Day routine and a Side Project routine drew
+ * one row reading "Focus" over both, and nothing on the card said which bar
+ * belonged to which — the routine has a name, the block already carries it,
+ * and it was simply never shown.
+ *
+ * It replaces the kind on the row rather than sitting under it. Stacking them
+ * put "Focus" over "Work" and "Focus" over "Meals" — the word the two rows
+ * share, twice, in the larger type, above the words that tell them apart. The
+ * glyph at the head of the row still says which kind it is, and says it
+ * without spending a line.
+ *
+ * The cost is a journal with one routine in it: every row then reads that
+ * routine's name, and Sleep, Focus, Meals and Breaks are told apart by their
+ * glyphs alone. That is the trade — the glyph is a weaker signal than the
+ * word, and it is the right way round for anybody running more than one.
+ *
+ * Undefined for a row holding more than one routine, because there is no
+ * single true name for it and picking either would be wrong about half the
+ * bars. Undefined too for the rows no routine owns — sleep, and a meal logged
+ * by hand — which is why it is read off the spans rather than off the day.
+ */
+function rowOwner(lane: DaySpan[]): string | undefined {
+  const owners = new Set(lane.map((span) => span.owner).filter(Boolean));
+  return owners.size === 1 ? [...owners][0] : undefined;
+}
+
 function groupRows(spans: DaySpan[]): DayRow[] {
   const rows: DayRow[] = [];
 
@@ -326,6 +392,7 @@ function groupRows(spans: DaySpan[]): DayRow[] {
       rows.push({
         group,
         label: GROUP_ROW[group].label,
+        owner: rowOwner(lane),
         icon: GROUP_ROW[group].icon,
         spans: lane,
         ofGroup: index,
@@ -410,7 +477,17 @@ export function CheckInTimeline({
 }) {
   const [hiddenTimes, setHiddenTimes] = React.useState<string[]>([]);
   const [hiddenRoutines, setHiddenRoutines] = React.useState<string[]>([]);
-  const [editModalMode, setEditModalMode] = React.useState<'times' | 'routines' | null>(null);
+  /**
+   * Whether the settings sheet is open.
+   *
+   * One sheet, not two modes. The ⋮ used to open a menu of exactly two items —
+   * "Edit Timeline" and "Edit Routines" — each opening the same sheet showing
+   * one half of it. That is a tap spent choosing between two halves of one
+   * question: which of the day's parts to draw, and which routines to draw
+   * beside them. They are read together and changed together, so they are on
+   * one page and the ⋮ goes straight to it.
+   */
+  const [editing, setEditing] = React.useState(false);
   /** Whether the night's own two scales are open under the rail. */
   const [feelingNight, setFeelingNight] = React.useState(false);
 
@@ -611,28 +688,6 @@ export function CheckInTimeline({
   const nightEnergyFace = nightFeel.energy ? ENERGY_FACES[nightFeel.energy - 1] : '';
   const emotionTags = state?.emotions?.[shownDate] ?? [];
 
-  const menuItems = React.useMemo(() => {
-    const list = [
-      {
-        key: 'edit-times',
-        label: 'Edit Timeline',
-        emoji: '⏰',
-        onPress: () => setEditModalMode('times'),
-      },
-      {
-        key: 'edit-routines',
-        label: 'Edit Routines',
-        emoji: '🔄',
-        onPress: () => setEditModalMode('routines'),
-      },
-    ];
-    // No "Manage Triggers" here. This menu is about what the rail draws, and
-    // an item that walked off to another screen was the one thing in it that
-    // did not answer that — the Triggers screen is reached from the page's own
-    // header, which is where a change of place belongs.
-    return list;
-  }, []);
-
   /**
    * What the day was spent doing, for the bar above the line.
    *
@@ -669,6 +724,7 @@ export function CheckInTimeline({
         fill: toneOf(block.kind).base,
         icon: block.emoji,
         label: `${block.label}, ${block.startTime} to ${block.endTime}`,
+        owner: block.routineName,
         past: block.status === 'done',
       })),
     ];
@@ -843,11 +899,21 @@ export function CheckInTimeline({
           <Text style={styles.cardTitle} numberOfLines={1}>
             Timeline
           </Text>
-          <ThreeDotsMenu
-            size="sm"
-            label="Timeline options"
-            items={menuItems}
-          />
+          {/* Straight to the sheet. This was a menu of two items which both
+              opened the same sheet, one half of it each — a tap spent choosing
+              between two halves of one question. Nothing else was ever in the
+              menu: "Manage Triggers" was taken out of it because an item that
+              walks off to another screen does not answer "what does this rail
+              draw", and the Triggers screen is reached from the page header. */}
+          <Pressable
+            onPress={() => setEditing(true)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Edit the timeline and its routines"
+            style={({ pressed }) => [styles.headEdit, pressed && styles.pressed]}
+          >
+            <Text style={styles.headEditGlyph}>⋮</Text>
+          </Pressable>
         </View>
 
         <View testID="day-icons">
@@ -903,8 +969,12 @@ export function CheckInTimeline({
                     style={[styles.tickHit, { left: `${positionOf(point.at)}%` }]}
                   >
                     <View
+                      // Named like the marks below, so the two can be told
+                      // apart when the rail is read back.
+                      testID="day-slot"
                       style={[
                         styles.tick,
+                        styles.tickSlot,
                         { backgroundColor: TONE[point.status] },
                         point.key === openKey && styles.tickOpen,
                       ]}
@@ -965,23 +1035,52 @@ export function CheckInTimeline({
           {/* 2. Routine Bars below Timeline Axis */}
           {dayRows.length > 0 && (
             <View style={styles.routineParallelSection}>
-              {dayRows.map((row) => (
+              {dayRows.map((row, at) => {
+                /*
+                 * Whether this row says its own name.
+                 *
+                 * A kind that needed a second row is the same kind, and saying
+                 * its name twice reads as two different things — so a
+                 * continuation stays blank. But a row named after its routine
+                 * is only a continuation while the routine is the same one: two
+                 * routines' focus stretches that could not share a lane are two
+                 * different things, and blanking the second would hand its bars
+                 * to the routine named above it.
+                 */
+                const before = at > 0 ? dayRows[at - 1] : undefined;
+                const named =
+                  row.ofGroup === 0 || row.owner !== before?.owner;
+
+                return (
                 <React.Fragment key={`parallel:${row.group}:${row.ofGroup}`}>
                   <View
                     style={styles.parallelRow}
                     // Every stretch on the row, named: the bars say when, and this
-                    // is the only thing that says which is which.
-                    accessibilityLabel={`${row.label}: ${row.spans.map((s) => s.label).join('; ')}`}
+                    // is the only thing that says which is which. The routine
+                    // rides along where there is one, for the same reason it is
+                    // drawn — "Focus" alone does not say whose focus.
+                    accessibilityLabel={
+                      `${row.label}${row.owner ? ` · ${row.owner}` : ''}: ` +
+                      row.spans.map((s) => s.label).join('; ')
+                    }
                   >
                     <View style={styles.parallelLeftLabel}>
-                      {/* A kind that needed a second row is the same kind, and
-                          saying its name twice reads as two different things. */}
-                      {row.ofGroup === 0 ? (
+                      {named ? (
                         <>
                           <Text style={styles.parallelIcon}>{row.icon}</Text>
-                          {/* The row's own name, and nothing after it. */}
+                          {/* Whose row it is, or — where no one routine owns
+                              it — what kind of row it is.
+
+                              One line, and the routine wins it. The kind was
+                              stacked above the routine so the column could say
+                              both, which put "Focus" over "Work" and "Focus"
+                              over "Meals": the word they share, twice, in the
+                              larger of the two type sizes, over the words that
+                              actually tell the rows apart. The glyph beside
+                              this already says which kind it is, and says it
+                              without spending a line. */}
                           <Text style={styles.parallelName} numberOfLines={1}>
-                            {row.label}
+                            {row.owner ?? row.label}
                           </Text>
                           {/* Not on the night: its two bands are the two ends
                               of one sleep, and a 2 beside the word reads as two
@@ -1018,7 +1117,8 @@ export function CheckInTimeline({
                     </View>
                   </View>
                 </React.Fragment>
-              ))}
+                );
+              })}
             </View>
           )}
         </View>
@@ -1221,19 +1321,41 @@ export function CheckInTimeline({
       {/* Timeline Editing Config Modal (Times to show / Routines to show) */}
       <Modal
         transparent
-        visible={editModalMode !== null}
+        visible={editing}
         animationType="slide"
-        onRequestClose={() => setEditModalMode(null)}
+        onRequestClose={() => setEditing(false)}
         statusBarTranslucent
       >
-        <Pressable style={styles.scrim} onPress={() => setEditModalMode(null)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
+        {/* The scrim is a button behind the sheet, not a button wrapped around
+            it.
+
+            It used to be the outer of two nested `Pressable`s — one to catch a
+            tap outside, one around the sheet swallowing taps inside — with the
+            scrolling content inside both. A `Pressable` arms the responder
+            system on touch, so every drag that began on this sheet started as
+            a press the ScrollView then had to take the responder back from:
+            the list held still for a moment and then caught up in a jump,
+            which is the whole of what "not scrolling smoothly" is.
+
+            Sibling instead of ancestor. The scrim fills the modal behind the
+            sheet and closes on a tap; the sheet is a plain `View` and its
+            ScrollView owns every touch that lands on it from the first pixel
+            of movement. Nothing is swallowed, because nothing above the sheet
+            is listening any more. */}
+        <View style={styles.scrim}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setEditing(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close Edit Timeline"
+          />
+          <View style={styles.sheet}>
             <View style={styles.sheetHead}>
               <Text style={styles.bubbleLabel}>
-                {editModalMode === 'times' ? 'Edit Timeline' : 'Edit Routines'}
+                Edit Timeline
               </Text>
               <Pressable
-                onPress={() => setEditModalMode(null)}
+                onPress={() => setEditing(false)}
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel="Close"
@@ -1242,14 +1364,27 @@ export function CheckInTimeline({
               </Pressable>
             </View>
 
-            <ScrollView style={styles.sheetBody} contentContainerStyle={styles.sheetInner}>
+            <ScrollView
+              style={styles.sheetBody}
+              contentContainerStyle={styles.sheetInner}
+              // The hours are text fields, so the keyboard opens over this
+              // list. Without this the first tap after it opens only dismisses
+              // the keyboard and the control under the finger does nothing —
+              // which reads as the sheet ignoring you, the same complaint from
+              // the other end.
+              keyboardShouldPersistTaps="handled"
+            >
+              {/* The day's own parts first, because they are the axis
+                  everything else is drawn against — the routines below hang
+                  off these hours, and choosing which routines to show is a
+                  question about a rail that has to exist first. */}
+              <Text style={styles.modalSectionHead}>PARTS OF THE DAY</Text>
               <Text style={styles.sheetEyebrow}>
-                {editModalMode === 'times'
-                  ? 'Tap an hour to set when that part of your day begins. The box says whether it is drawn on the axis above.'
-                  : 'Select which routine bars appear parallel to the timeline:'}
+                Tap an hour to set when that part of your day begins. The box says whether it is
+                drawn on the axis above.
               </Text>
 
-              {editModalMode === 'times' && (
+              {(
                 <View style={styles.modalItemsList}>
                   {allSlots.map((slotItem) => {
                     const isVisible = !hiddenTimes.includes(slotItem.time);
@@ -1347,7 +1482,12 @@ export function CheckInTimeline({
                 </View>
               )}
 
-              {editModalMode === 'routines' && (
+              <Text style={[styles.modalSectionHead, styles.modalSectionNext]}>ROUTINES</Text>
+              <Text style={styles.sheetEyebrow}>
+                Which routine bars are drawn parallel to the timeline above.
+              </Text>
+
+              {(
                 <View style={styles.modalItemsList}>
                   {state && state.routines.map((routine) => {
                     const rId = routine.id;
@@ -1434,13 +1574,13 @@ export function CheckInTimeline({
               <Pressable
                 style={[styles.sheetAction, { flex: 1 }]}
                 accessibilityRole="button"
-                onPress={() => setEditModalMode(null)}
+                onPress={() => setEditing(false)}
               >
                 <Text style={styles.sheetActionText}>Done</Text>
               </Pressable>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
 
       {/* The full record, over the rail rather than inside it: the bubble is
@@ -1453,9 +1593,18 @@ export function CheckInTimeline({
         onRequestClose={() => setFullKey(null)}
         statusBarTranslucent
       >
-        <Pressable style={styles.scrim} onPress={() => setFullKey(null)}>
+        {/* The same shape as the sheet above, and for the same reason: a
+            scrim behind rather than a Pressable around, so a list of a day's
+            entries scrolls from the first pixel of the drag. */}
+        <View style={styles.scrim}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setFullKey(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          />
           {full && (
-            <Pressable style={styles.sheet} onPress={() => {}}>
+            <View style={styles.sheet}>
               <View style={styles.sheetHead}>
                 <Text style={styles.bubbleTime}>{full.time}</Text>
                 <Text style={styles.bubbleLabel} numberOfLines={1}>
@@ -1499,9 +1648,9 @@ export function CheckInTimeline({
                   {full.questions.length > 0 ? 'Answer these' : 'Open check-in'}
                 </Text>
               </Pressable>
-            </Pressable>
+            </View>
           )}
-        </Pressable>
+        </View>
       </Modal>
     </View>
   );
@@ -1985,6 +2134,8 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   tick: { width: TICK_W, height: TICK_H, borderRadius: radius.full },
+  /** A part of the day, which is the rail's structure rather than a thing on it. */
+  tickSlot: { height: SLOT_TICK_H },
   tickOpen: { transform: [{ scaleY: 1.25 }] },
   dotHit: {
     position: 'absolute',
@@ -2104,6 +2255,19 @@ const styles = StyleSheet.create({
   recordTitle: { ...type.body, fontFamily: font.semibold },
   recordDetail: { ...type.small, color: color.inkSoft },
   sheetEyebrow: { ...type.eyebrow, color: color.inkFaint, marginTop: 8 },
+  /** Names one half of the settings sheet, now that both halves share a page. */
+  modalSectionHead: {
+    ...type.eyebrow,
+    fontSize: 11,
+    letterSpacing: 0.9,
+    color: color.ink,
+    fontFamily: font.semibold,
+  },
+  /** The gap that says a new section has started rather than a new row. */
+  modalSectionNext: { marginTop: 22 },
+  /** The ⋮ in the card's header, which opens the sheet rather than a menu. */
+  headEdit: { paddingHorizontal: 6, paddingVertical: 2 },
+  headEditGlyph: { ...type.body, fontSize: 18, color: color.inkSoft, lineHeight: 20 },
   recordAsk: { ...type.body, fontSize: 13, color: color.inkSoft },
   sheetAction: {
     backgroundColor: color.primary,

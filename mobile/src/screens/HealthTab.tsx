@@ -11,6 +11,7 @@ import { color, font, hairline, radius, type } from '../theme';
 import { GLASS_ML, type State } from '../types';
 import { actions } from '../store';
 import { syncSleep } from '../sleepSync';
+import { ConnectHealth } from '../components/ConnectHealth';
 
 /**
  * Health Horizon — what the watch measured, read against your own history.
@@ -119,11 +120,20 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
         </Pressable>
       </View>
 
-      {!measured && (
+      {/* The offer itself, where the empty charts are — rather than a notice
+          pointing at a switch on another screen. It draws nothing once the
+          watch is connected, refused, or already granted. */}
+      {!measured && <ConnectHealth missing="Nothing measured yet." />}
+
+      {/* Still the way through to the settings, for a connection that exists
+          and is not working — which is the case the Account screen's grant
+          list is actually for. Only once the offer above has stopped being
+          the more useful of the two. */}
+      {!measured && (sync.enabled || sync.declined || sync.off) && (
         <Pressable onPress={onOpenAccount} accessibilityRole="button">
           <Card style={styles.notice}>
             <Text style={type.small}>
-              Nothing measured yet. Connect Health Connect in Account and the watch fills these in.
+              Nothing measured yet. Check what Health Connect is sharing in Account.
             </Text>
           </Card>
         </Pressable>

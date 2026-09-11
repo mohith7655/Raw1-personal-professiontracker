@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Card, Chevron, Rule } from '../components/primitives';
+import { AutomationForm } from '../components/AutomationForm';
 import { FilingPicker } from '../components/FilingPicker';
 import { FilterRail } from '../components/FilterRail';
 import { DayPicker } from '../components/DayPicker';
@@ -22,9 +23,8 @@ import { SpeedDialFAB } from '../components/SpeedDialFAB';
 import { SwipeToDismiss } from '../components/SwipeToDismiss';
 import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { TagGlyph } from '../components/TagGlyph';
-import { clampRadius } from '../components/NewPlace';
+import { clampRadius, StayStrip } from '../components/NewPlace';
 import { NO_CATEGORY } from '../components/TagRow';
-import { TagManager } from '../components/TagManager';
 import { TimeField } from '../components/TimeField';
 import { TimePicker } from '../components/TimePicker';
 import {
@@ -67,6 +67,8 @@ import { actions, getState, useStore } from '../store';
 import { color, font, hairline, lift, nav, radius, type } from '../theme';
 import {
   tagsIn,
+  MEASURE_LABEL,
+  type Automation,
   ENERGY_FACES,
   ENERGY_WORDS,
   MOOD_FACES,
@@ -80,6 +82,7 @@ import {
   type Ask,
   type AskAnchor,
   type AskResponseFormat,
+  type PlaceCrossing,
   type EntryType,
   type FlowStep,
   type Place,
@@ -132,7 +135,6 @@ type Composer = {
    */
   startQuestion: string;
   time: string;
-  kind: EntryType;
   anchor: AskAnchor | null;
   days: number[] | undefined;
   tagIds: string[];
@@ -158,7 +160,7 @@ type Composer = {
   choiceMode: 'one' | 'many';
   asking: 'time' | 'place';
   where: PlaceWhen;
-  placeOn: 'arrive' | 'leave';
+  placeOn: PlaceCrossing;
   /** Minutes to wait after arriving or leaving before the question is raised. */
   placeAfter: number;
   /** Minutes to wait after each block of the routine before the question is raised. */
@@ -172,7 +174,6 @@ const blankComposer = (): Composer => ({
   draft: '',
   startQuestion: '',
   time: '',
-  kind: 'idea',
   anchor: null,
   days: undefined,
   tagIds: [],
@@ -195,7 +196,7 @@ const blankComposer = (): Composer => ({
   choiceMode: 'many',
   asking: 'time',
   where: emptyPlaceWhen(),
-  placeOn: 'arrive',
+  placeOn: 'arrive' as PlaceCrossing,
   placeAfter: 0,
   blockAfter: 0,
   blockIds: [],
@@ -235,18 +236,52 @@ export function clearComposer() {
 export function QuestionsScreen({
   onBack,
   onOpenTriggers,
+  onOpenTags,
 }: {
   onBack: () => void;
   onOpenTriggers?: () => void;
+  /**
+   * The Tags screen, which is where a heading or a label is now made,
+   * renamed and deleted.
+   *
+   * This page used to do all three itself, inline on the filter strips. A
+   * strip is a filter — you tap a word to see less — and the same tap in
+   * "manage" mode renamed that word everywhere in the journal. Two verbs on
+   * one chip, told apart by a mode you had to remember being in. Filing is
+   * chosen here; the vocabulary is written there.
+   */
+  onOpenTags?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
   const { asks } = state;
 
+  /**
+   * The automation being written or changed, or null for neither.
+   *
+   * An empty object means a new one, which is the same distinction the
+   * composer draws between composing and editing: the form needs to be able to
+   * be open with nothing in it.
+   */
+  const [automating, setAutomating] = React.useState<{ id?: string } | null>(null);
+
   const [draft, setDraft] = React.useState(() => kept.draft);
   const [startQuestion, setStartQuestion] = React.useState(() => kept.startQuestion ?? '');
   const [time, setTime] = React.useState(() => kept.time);
-  const [kind, setKind] = React.useState<EntryType>(() => kept.kind);
+  /**
+   * Which of the journal's lists an answer lands in.
+   *
+   * Not asked, and deliberately: the seven kinds are the app's own vocabulary
+   * and the headings on the filing picker below are the reader's, and asking
+   * for both was asking the same question twice in two different words. Every
+   * answer to a written question becomes an idea, and which drawer it belongs
+   * in is said by the heading it is filed under.
+   *
+   * Held rather than inlined so the one place `addAsk` reads it stays obvious
+   * — an earlier version of this had a setter nothing ever called, which is
+   * how every question came to file as an idea without anyone deciding it.
+   */
+  const kind: EntryType = 'idea';
   const [anchor, setAnchor] = React.useState<AskAnchor | null>(() => kept.anchor);
   const [days, setDays] = React.useState<number[] | undefined>(() => kept.days);
   const [tagIds, setTagIds] = React.useState<string[]>(() => kept.tagIds);
@@ -302,7 +337,7 @@ export function QuestionsScreen({
 
   const [asking, setAsking] = React.useState<'time' | 'place'>(() => kept.asking);
   const [where, setWhere] = React.useState<PlaceWhen>(() => kept.where);
-  const [placeOn, setPlaceOn] = React.useState<'arrive' | 'leave'>(() => kept.placeOn);
+  const [placeOn, setPlaceOn] = React.useState<PlaceCrossing>(() => kept.placeOn);
   const [placeAfter, setPlaceAfter] = React.useState<number>(() => kept.placeAfter ?? 0);
   const [blockAfter, setBlockAfter] = React.useState<number>(() => kept.blockAfter ?? 0);
   /**
@@ -321,7 +356,6 @@ export function QuestionsScreen({
     draft,
     startQuestion,
     time,
-    kind,
     anchor,
     days,
     tagIds,
@@ -366,33 +400,15 @@ export function QuestionsScreen({
   const [selectedCategory, setSelectedCategory] = React.useState<string>('all');
   const [selectedTag, setSelectedTag] = React.useState<string>('all');
 
-  const [creatingCategoryInFilter, setCreatingCategoryInFilter] = React.useState(false);
-  const [newCategoryDraft, setNewCategoryDraft] = React.useState('');
-
-  const [creatingTagInFilter, setCreatingTagInFilter] = React.useState(false);
-  const [newTagDraft, setNewTagDraft] = React.useState('');
-  const [tagParentCategory, setTagParentCategory] = React.useState<string | undefined>(undefined);
-
-  /**
-   * Manage mode: the chips stop filtering and start being editable.
-   *
-   * Held per row rather than once for the screen, because the two rows are
-   * separate lists and turning one into an editor should not disturb the
-   * other. Only one chip is edited at a time either way, so the draft and the
-   * delete confirmation below are shared.
+  /*
+   * The strips used to double as an editor: a "manage" mode in which tapping a
+   * chip renamed or deleted it, and two composers for making one on the spot.
+   * All of it now lives on the Tags screen. A filter and a rename are opposite
+   * risks — one shows you less for a second, the other rewrites the filing of
+   * every entry wearing that word — and they were the same tap on the same
+   * chip, told apart by a mode.
    */
-  const [managingCategories, setManagingCategories] = React.useState(false);
-  const [managingTags, setManagingTags] = React.useState(false);
-  /**
-   * The whole list, opened as a sheet.
-   *
-   * Manage mode edits in place, which suits fixing one chip you can already
-   * see. It cannot answer "what have I got, and what is any of it on" — the
-   * strips scroll, so past the fourth chip the answer is off screen. That is
-   * what this opens for: everything at once, with its usage beside it.
-   */
-  const [showAllTags, setShowAllTags] = React.useState(false);
-  /** Whether the optional filing controls are open. Shut to begin with. */
+
   /**
    * Whether the filing rows are open. Open from the start, because a question
    * cannot be saved without them — a required step folded away is one the
@@ -412,9 +428,6 @@ export function QuestionsScreen({
    * and the only reason the form is open.
    */
   const [section, setSection] = React.useState<SectionKey>('question');
-  const [editingChipId, setEditingChipId] = React.useState<string | null>(null);
-  const [editingChipDraft, setEditingChipDraft] = React.useState('');
-  const [confirmingChipDelete, setConfirmingChipDelete] = React.useState(false);
 
   /**
    * Which question has its fields open for changing, rather than summarised.
@@ -489,159 +502,6 @@ export function QuestionsScreen({
   /** How many questions each chip is on — see `questionCounts`. */
   const counts = React.useMemo(() => questionCounts(state), [state]);
 
-  const handleAddCategoryInFilter = () => {
-    const label = newCategoryDraft.trim();
-    if (!label) return;
-    const made = actions.addTag(
-      label,
-      'box',
-      TAG_COLORS[categories.length % TAG_COLORS.length],
-    );
-    if (!made) {
-      toast(`You already have one called “${label}”.`);
-      return;
-    }
-    setSelectedCategory(made.id);
-    setSelectedTag('all');
-    setNewCategoryDraft('');
-    setCreatingCategoryInFilter(false);
-    toast(`Category “${made.label}” created.`);
-  };
-
-  /**
-   * Whether the new tag has somewhere to go.
-   *
-   * The category used to be inferred — from the picker, then from whichever
-   * filter chip happened to be lit, then from the first category in the list —
-   * so a tag made while looking at "All" was filed under a heading the user
-   * never saw, let alone chose. Nothing on screen said which. Now it is asked,
-   * and creation waits for the answer; None is one of the answers.
-   */
-  const tagParentChosen = categories.length === 0 || tagParentCategory !== undefined;
-
-  /** Opening the field forgets the last choice, so every tag asks again. */
-  const toggleTagComposer = () => {
-    setCreatingTagInFilter((open) => !open);
-    setTagParentCategory(undefined);
-  };
-
-  const handleAddTagInFilter = () => {
-    const label = newTagDraft.trim();
-    if (!label || !tagParentChosen) return;
-
-    const parentId = tagParentCategory === NO_CATEGORY ? undefined : tagParentCategory;
-
-    const made = actions.addTag(
-      label,
-      'tag',
-      TAG_COLORS[(state.tags.length + 1) % TAG_COLORS.length],
-      parentId,
-    );
-    if (!made) {
-      toast(`You already have one called “${label}”.`);
-      return;
-    }
-    setSelectedTag(made.id);
-    setNewTagDraft('');
-    setCreatingTagInFilter(false);
-    setTagParentCategory(undefined);
-    const catLabel = categories.find((c) => c.id === parentId)?.label;
-    toast(
-      catLabel
-        ? `Tag “${made.label}” created under “${catLabel}”.`
-        : `Tag “${made.label}” created, filed under N/A.`,
-    );
-  };
-
-  /** The chip being renamed, if it still exists — deletion elsewhere closes the editor. */
-  const editingChip = editingChipId
-    ? state.tags.find((t) => t.id === editingChipId)
-    : undefined;
-
-  /** Leaves manage mode cleanly, so a half-typed rename never survives it. */
-  const closeChipEditor = () => {
-    setEditingChipId(null);
-    setEditingChipDraft('');
-    setConfirmingChipDelete(false);
-  };
-
-  const toggleManageCategories = () => {
-    setManagingCategories((on) => !on);
-    setManagingTags(false);
-    setCreatingCategoryInFilter(false);
-    closeChipEditor();
-  };
-
-  const toggleManageTags = () => {
-    setManagingTags((on) => !on);
-    setManagingCategories(false);
-    setCreatingTagInFilter(false);
-    closeChipEditor();
-  };
-
-  /** Tapping a chip while managing opens it for renaming rather than filtering by it. */
-  const startChipEdit = (tagId: string) => {
-    const tag = state.tags.find((t) => t.id === tagId);
-    if (!tag) return;
-    if (editingChipId === tagId) {
-      closeChipEditor();
-      return;
-    }
-    setEditingChipId(tagId);
-    setEditingChipDraft(tag.label);
-    setConfirmingChipDelete(false);
-  };
-
-  /**
-   * A rename, refused on a name already taken.
-   *
-   * `addTag` refuses duplicates for the same reason — two chips reading the
-   * same word are indistinguishable in a strip — so renaming has to hold the
-   * same line, minus the tag's own name, which is not a clash with itself.
-   */
-  const handleRenameChip = () => {
-    const label = editingChipDraft.trim();
-    if (!editingChip || !label) return;
-    if (label === editingChip.label) {
-      closeChipEditor();
-      return;
-    }
-    const taken = state.tags.some(
-      (t) => t.id !== editingChip.id && t.label.toLowerCase() === label.toLowerCase(),
-    );
-    if (taken) {
-      toast(`You already have one called “${label}”.`);
-      return;
-    }
-    actions.updateTag(editingChip.id, { label });
-    toast(`Renamed to “${label}”.`);
-    closeChipEditor();
-  };
-
-  /**
-   * Deletes the chip, and says what became of what was under it.
-   *
-   * `removeTag` promotes a category's children rather than taking them with
-   * it, and unfiles the questions that pointed at it. Both are worth saying
-   * out loud: a delete that silently moves other things is the kind users
-   * only discover later.
-   */
-  const handleDeleteChip = () => {
-    if (!editingChip) return;
-    const { id: goneId, label } = editingChip;
-    const orphans = state.tags.filter((t) => t.parentId === goneId).length;
-    actions.removeTag(goneId);
-    if (selectedCategory === goneId) setSelectedCategory('all');
-    if (selectedTag === goneId) setSelectedTag('all');
-    if (tagParentCategory === goneId) setTagParentCategory(undefined);
-    closeChipEditor();
-    toast(
-      orphans > 0
-        ? `“${label}” deleted — ${orphans} tag${orphans === 1 ? '' : 's'} kept, now uncategorised.`
-        : `“${label}” deleted.`,
-    );
-  };
-
   /**
    * Puts a tag on the question, and files the question where that tag lives.
    *
@@ -715,7 +575,12 @@ export function QuestionsScreen({
     if (raisedBy === 'place') {
       const place = state.places.find((pl) => pl.id === chosenPlaceId);
       if (!place) return undefined;
-      const when = placeOn === 'arrive' ? 'you arrive at' : 'you leave';
+      const when =
+        placeOn === 'arrive'
+          ? 'you arrive at'
+          : placeOn === 'stay'
+            ? 'your time is up at'
+            : 'you leave';
       // The heading over it carries the verb, so this is only the moment.
       return placeAfter === 0
         ? `as ${when} ${place.name}`
@@ -1209,12 +1074,16 @@ function stripIcon(str: string): string {
 
   const headerMenuItems = React.useMemo(
     () => [
-      {
-        key: 'tags',
-        label: 'Manage Tags & Categories',
-        emoji: '🏷️',
-        onPress: () => setShowAllTags(true),
-      },
+      ...(onOpenTags
+        ? [
+            {
+              key: 'tags',
+              label: 'Tags & Categories',
+              emoji: '🏷️',
+              onPress: onOpenTags,
+            },
+          ]
+        : []),
       {
         key: 'resync',
         label: 'Resync Notifications',
@@ -1275,6 +1144,15 @@ function stripIcon(str: string): string {
         emoji: '🔀',
         onPress: () => startComposing('flow'),
       },
+      {
+        // The one that is not a question. A simple question asks you
+        // something and a detailed one asks you several; this asks the phone
+        // — see `AutomationForm`.
+        key: 'automation',
+        label: 'Automation',
+        emoji: '⚙️',
+        onPress: () => setAutomating({}),
+      },
     ],
     // `startComposing` reads the draft and the format, so the list is rebuilt
     // when either moves rather than closing over the first render's values.
@@ -1306,397 +1184,127 @@ function stripIcon(str: string): string {
             <View style={styles.filterRowSection}>
               <View style={styles.filterRowHead}>
                 <Text style={styles.filterRowLabel}>CATEGORIES</Text>
-                {/* The two verbs for this row, kept out of the scrolling strip
-                    so they stay put while the chips slide under them. */}
-                <View style={styles.filterRowTools}>
-                  {managingCategories ? (
-                    <Pressable
-                      onPress={toggleManageCategories}
-                      hitSlop={8}
-                      style={({ pressed }) => [styles.doneChip, pressed && styles.pressed]}
-                      accessibilityRole="button"
-                      accessibilityLabel="Done managing categories"
-                    >
-                      <Text style={styles.doneChipText}>Done</Text>
-                    </Pressable>
-                  ) : (
-                    <ThreeDotsMenu
-                      size="sm"
-                      label="Category row options"
-                      items={[
-                        {
-                          key: 'all',
-                          label: 'Show all tags & categories',
-                          emoji: '🏷️',
-                          onPress: () => setShowAllTags(true),
-                        },
-                        ...(categories.length > 0
-                          ? [
-                              {
-                                key: 'manage',
-                                label: 'Rename or delete a category',
-                                emoji: '✎',
-                                onPress: toggleManageCategories,
-                              },
-                            ]
-                          : []),
-                      ]}
-                    />
-                  )}
-                </View>
+                {/* Nothing but the word. The row's verbs were "make one" and
+                    "rename or delete one", and both have gone to the Tags
+                    screen: this strip filters, and a filter that can also
+                    delete the thing it filters by is two controls wearing one
+                    chip. */}
               </View>
-
-              {managingCategories && (
-                <Text style={styles.manageHint}>
-                  Tap a category of your own to rename or delete it. The rest are built in.
-                </Text>
-              )}
 
               <FilterRail>
                 {categories.length === 0 && (
-                  <Text style={styles.stripEmpty}>No categories yet — make one with +</Text>
+                  <Text style={styles.stripEmpty}>No categories yet — make one in Tags</Text>
                 )}
 
                 {categoryOptions.map((opt) => {
                   const active = selectedCategory === opt.id;
-                  const managing = managingCategories;
-                  const editing = managing && editingChipId === opt.id;
                   /**
                    * The whole list, which is not a heading anything is filed
-                   * under. So it carries no count — nothing is "in" it — and
-                   * renaming mode leaves it alone: there is no row in `tags`
-                   * behind it to rename.
+                   * under — so it carries no count, because nothing is "in" it.
                    */
-                  const isAll = opt.id === 'all';
-                  const labelText = stripIcon(opt.label);
-                  return (
-                    <React.Fragment key={opt.id}>
-                    <Pressable
-                      onPress={() => {
-                        if (managing) {
-                          if (!isAll) startChipEdit(opt.id);
-                          return;
-                        }
-                        // Tapping the lit one clears it too, which is the same
-                        // thing All does — one gesture for people who found it,
-                        // one chip for people who did not.
-                        setSelectedCategory(active ? 'all' : opt.id);
-                        setSelectedTag('all');
-                      }}
-                      disabled={managing && isAll}
-                      accessibilityRole={managing ? 'button' : 'radio'}
-                      accessibilityState={{
-                        selected: managing ? editing : active,
-                        disabled: managing && isAll,
-                      }}
-                      accessibilityLabel={managing ? `Edit ${labelText}` : `Show ${labelText}`}
-                      style={({ pressed }) => [
-                        styles.filterChip,
-                        !managing && active && styles.filterChipActive,
-                        managing && !isAll && styles.chipEditable,
-                        managing && isAll && styles.chipLocked,
-                        editing && styles.chipEditing,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.filterChipText,
-                          !managing && active && styles.filterChipTextActive,
-                          editing && styles.chipEditingText,
-                        ]}
-                      >
-                        {labelText}
-                      </Text>
-                      {/* How many questions are filed here, on the chip that
-                          filters by it. */}
-                      <Text
-                        style={[styles.chipCount, !managing && active && styles.chipCountActive]}
-                      >
-                        {isAll ? asks.length : (counts.get(opt.id) ?? 0)}
-                      </Text>
-                      {managing && !isAll && <Text style={styles.chipEditMark}>✎</Text>}
-                    </Pressable>
-                    </React.Fragment>
-                  );
-                })}
-              </FilterRail>
-
-              {managingCategories && editingChip && (
-                <ChipEditor
-                  draft={editingChipDraft}
-                  onDraft={setEditingChipDraft}
-                  onSave={handleRenameChip}
-                  onCancel={closeChipEditor}
-                  onDelete={handleDeleteChip}
-                  confirming={confirmingChipDelete}
-                  onConfirming={setConfirmingChipDelete}
-                  noun="category"
-                />
-              )}
-
-              {creatingCategoryInFilter && (
-                <View style={styles.filterInlineRow}>
-                  <TextInput
-                    value={newCategoryDraft}
-                    onChangeText={setNewCategoryDraft}
-                    placeholder="New Category name…"
-                    placeholderTextColor={color.inkFaint}
-                    autoFocus
-                    returnKeyType="done"
-                    onSubmitEditing={handleAddCategoryInFilter}
-                    style={styles.filterInlineInput}
-                  />
-                  <Pressable
-                    onPress={handleAddCategoryInFilter}
-                    disabled={!newCategoryDraft.trim()}
-                    style={[
-                      styles.filterInlineAdd,
-                      !newCategoryDraft.trim() && styles.filterInlineAddOff,
-                    ]}
-                  >
-                    <Text style={styles.filterInlineAddText}>Add</Text>
-                  </Pressable>
-                </View>
-              )}
-            </View>
-
-            {/* Layer 2: Tags Bar (Below Categories) */}
-            <View style={styles.filterRowSection}>
-              <View style={styles.filterRowHead}>
-                <Text style={styles.filterRowLabel}>TAGS</Text>
-                <View style={styles.filterRowTools}>
-                  <Pressable
-                    onPress={() => {
-                      toggleTagComposer();
-                      setManagingTags(false);
-                      closeChipEditor();
-                    }}
-                    hitSlop={8}
-                    style={({ pressed }) => [
-                      styles.iconChip,
-                      styles.iconChipNew,
-                      creatingTagInFilter && styles.iconChipOn,
-                      pressed && styles.pressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: creatingTagInFilter }}
-                    accessibilityLabel="Add new tag"
-                  >
-                    <Text
-                      style={[styles.iconChipText, creatingTagInFilter && styles.iconChipTextOn]}
-                    >
-                      {creatingTagInFilter ? '−' : '+'}
-                    </Text>
-                  </Pressable>
-
-                  {managingTags ? (
-                    <Pressable
-                      onPress={toggleManageTags}
-                      hitSlop={8}
-                      style={({ pressed }) => [styles.doneChip, pressed && styles.pressed]}
-                      accessibilityRole="button"
-                      accessibilityLabel="Done managing tags"
-                    >
-                      <Text style={styles.doneChipText}>Done</Text>
-                    </Pressable>
-                  ) : (
-                    <ThreeDotsMenu
-                      size="sm"
-                      label="Tag row options"
-                      items={[
-                        ...(offered.length > 0
-                          ? [
-                              {
-                                key: 'manage',
-                                label: 'Rename or delete a tag',
-                                emoji: '✎',
-                                onPress: toggleManageTags,
-                              },
-                            ]
-                          : []),
-                        {
-                          key: 'all',
-                          label: 'Show all tags & categories',
-                          emoji: '🏷️',
-                          onPress: () => setShowAllTags(true),
-                        },
-                      ]}
-                    />
-                  )}
-                </View>
-              </View>
-
-              {managingTags && (
-                <Text style={styles.manageHint}>Tap a tag to rename or delete it.</Text>
-              )}
-
-              <FilterRail>
-                {availableTagOptions.length <= 1 && (
-                  <Text style={styles.stripEmpty}>
-                    {selectedCategory === 'all'
-                      ? 'No tags yet — make one with +'
-                      : 'Nothing filed under this category yet'}
-                  </Text>
-                )}
-
-                {availableTagOptions.map((opt) => {
-                  const active = selectedTag === opt.id;
-                  const managing = managingTags;
-                  const editing = managing && editingChipId === opt.id;
                   const isAll = opt.id === 'all';
                   const labelText = stripIcon(opt.label);
                   return (
                     <Pressable
                       key={opt.id}
                       onPress={() => {
-                        if (managing) {
-                          if (!isAll) startChipEdit(opt.id);
-                          return;
-                        }
-                        setSelectedTag(active ? 'all' : opt.id);
+                        // Tapping the lit one clears it too, which is the same
+                        // thing All does — one gesture for people who found it,
+                        // one chip for people who did not.
+                        setSelectedCategory(active ? 'all' : opt.id);
+                        setSelectedTag('all');
                       }}
-                      disabled={managing && isAll}
-                      accessibilityRole={managing ? 'button' : 'radio'}
-                      accessibilityState={{
-                        selected: managing ? editing : active,
-                        disabled: managing && isAll,
-                      }}
-                      accessibilityLabel={
-                        managing ? `Edit tag ${labelText}` : `Show tag ${labelText}`
-                      }
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Show ${labelText}`}
                       style={({ pressed }) => [
-                        styles.filterChip,
-                        styles.tagChip,
-                        !managing && active && styles.tagChipActive,
-                        managing && !isAll && styles.chipEditable,
-                        managing && isAll && styles.chipLocked,
-                        editing && styles.chipEditing,
+                        styles.railChip,
+                        active && styles.railChipActive,
                         pressed && styles.pressed,
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.filterChipText,
-                          !managing && active && styles.tagChipTextActive,
-                          editing && styles.chipEditingText,
-                        ]}
-                      >
+                      <Text style={[styles.railChipText, active && styles.railChipTextActive]}>
+                        {labelText}
+                      </Text>
+                      {/* How many questions are filed here, on the chip that
+                          filters by it. */}
+                      <Text style={[styles.railCount, active && styles.railCountActive]}>
+                        {isAll ? asks.length : (counts.get(opt.id) ?? 0)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </FilterRail>
+            </View>
+
+            {/* Layer 2: Tags Bar (Below Categories) */}
+            <View style={styles.filterRowSection}>
+              <View style={styles.filterRowHead}>
+                <Text style={styles.filterRowLabel}>TAGS</Text>
+              </View>
+
+              <FilterRail>
+                {availableTagOptions.length <= 1 && (
+                  <Text style={styles.stripEmpty}>
+                    {selectedCategory === 'all'
+                      ? 'No tags yet — make one in Tags'
+                      : 'Nothing filed under this category yet'}
+                  </Text>
+                )}
+
+                {availableTagOptions.map((opt) => {
+                  const active = selectedTag === opt.id;
+                  const isAll = opt.id === 'all';
+                  const labelText = stripIcon(opt.label);
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => setSelectedTag(active ? 'all' : opt.id)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Show tag ${labelText}`}
+                      style={({ pressed }) => [
+                        styles.railChip,
+                        active && styles.railChipActive,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={[styles.railChipText, active && styles.railChipTextActive]}>
                         {isAll ? labelText : hashed(labelText)}
                       </Text>
                       {!isAll && (
-                        <Text
-                          style={[
-                            styles.chipCount,
-                            !managing && active && styles.tagChipCountActive,
-                          ]}
-                        >
+                        <Text style={[styles.railCount, active && styles.railCountActive]}>
                           {counts.get(opt.id) ?? 0}
                         </Text>
                       )}
-                      {managing && !isAll && <Text style={styles.chipEditMark}>✎</Text>}
                     </Pressable>
                   );
                 })}
               </FilterRail>
 
-              {managingTags && editingChip && (
-                <ChipEditor
-                  draft={editingChipDraft}
-                  onDraft={setEditingChipDraft}
-                  onSave={handleRenameChip}
-                  onCancel={closeChipEditor}
-                  onDelete={handleDeleteChip}
-                  confirming={confirmingChipDelete}
-                  onConfirming={setConfirmingChipDelete}
-                  noun="tag"
-                />
-              )}
-
-              {creatingTagInFilter && (
-                <View style={{ gap: 8, marginTop: 8 }}>
-                  <Text style={styles.filterRowLabel}>
-                    {tagParentChosen ? 'CATEGORY FOR THIS TAG' : 'PICK A CATEGORY FOR THIS TAG'}
-                  </Text>
-                  <FilterRail>
-                    {categories.map((cat) => {
-                      const active = tagParentCategory === cat.id;
-                      return (
-                        <Pressable
-                          key={cat.id}
-                          onPress={() => setTagParentCategory(cat.id)}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected: active }}
-                          accessibilityLabel={`File under ${cat.label}`}
-                          style={[
-                            styles.filterChip,
-                            active && styles.filterChipActive,
-                            { paddingHorizontal: 11, paddingVertical: 5 },
-                          ]}
-                        >
-                          <TagGlyph
-                            name={cat.icon}
-                            color={active ? color.onAccent : cat.color || color.inkSoft}
-                            size={12}
-                          />
-                          <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                            {cat.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-
-                    {/* Filing it nowhere is a choice too, and needs saying out
-                        loud — a required question with no way to answer none
-                        only pushes tags under headings to get past it. */}
-                    <Pressable
-                      onPress={() => setTagParentCategory(NO_CATEGORY)}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: tagParentCategory === NO_CATEGORY }}
-                      accessibilityLabel="File under no category"
-                      style={[
-                        styles.filterChip,
-                        tagParentCategory === NO_CATEGORY && styles.filterChipActive,
-                        { paddingHorizontal: 10, paddingVertical: 4 },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.filterChipText,
-                          tagParentCategory === NO_CATEGORY && styles.filterChipTextActive,
-                        ]}
-                      >
-                        ❓ None
-                      </Text>
-                    </Pressable>
-                  </FilterRail>
-
-                  <View style={styles.filterInlineRow}>
-                    <TextInput
-                      value={newTagDraft}
-                      onChangeText={setNewTagDraft}
-                      placeholder="New Tag name…"
-                      placeholderTextColor={color.inkFaint}
-                      autoFocus
-                      returnKeyType="done"
-                      onSubmitEditing={handleAddTagInFilter}
-                      style={styles.filterInlineInput}
-                    />
-                    <Pressable
-                      onPress={handleAddTagInFilter}
-                      disabled={!newTagDraft.trim() || !tagParentChosen}
-                      style={[
-                        styles.filterInlineAdd,
-                        (!newTagDraft.trim() || !tagParentChosen) && styles.filterInlineAddOff,
-                      ]}
-                    >
-                      <Text style={styles.filterInlineAddText}>Add Tag</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              )}
             </View>
           </View>
+
+        {/* The rules, above the questions and only where there are any.
+
+            Above, because a rule is the thing on this page that runs without
+            being read — a question you can always see coming, where an
+            automation has already written something by the time you open the
+            app, and a list of them is the only way to know what did it. Hidden
+            entirely when none are written, so the page a new journal opens
+            onto is still just its questions. */}
+        {(state.automations ?? []).length > 0 && (
+          <View style={styles.tabContent}>
+            <Text style={styles.filterRowLabel}>AUTOMATIONS</Text>
+            {(state.automations ?? []).map((automation) => (
+              <AutomationRow
+                key={automation.id}
+                automation={automation}
+                onEdit={() => setAutomating({ id: automation.id })}
+              />
+            ))}
+          </View>
+        )}
 
         {/* ── TAB 1: YOUR OWN QUESTIONS ── */}
         <View style={styles.tabContent}>
@@ -1742,7 +1350,6 @@ function stripIcon(str: string): string {
                         isAnyExpanded={expandedId !== null}
                         onToggleExpand={() => toggleExpand(row.id)}
                         onChanged={reschedule}
-                        onManageTags={() => setShowAllTags(true)}
                         onOpenTriggers={onOpenTriggers}
                         onReveal={revealRow}
                         onFiled={openGroup}
@@ -1758,6 +1365,20 @@ function stripIcon(str: string): string {
       </ScrollView>
 
       <SpeedDialFAB actions={speedDialActions} />
+
+      {/* The rule builder, as a screen of its own like the composer beside it
+          — a rule is a sentence written top to bottom and a card in the middle
+          of a list is the wrong shape for one. */}
+      {automating && (
+        <AutomationForm
+          editing={
+            automating.id
+              ? (state.automations ?? []).find((a) => a.id === automating.id)
+              : undefined
+          }
+          onClose={() => setAutomating(null)}
+        />
+      )}
 
       {/*
         The composer, as a screen of its own.
@@ -1914,7 +1535,6 @@ function stripIcon(str: string): string {
                 tagIds={tagIds}
                 onCategory={setCategoryId}
                 onToggleTag={toggleTag}
-                onEdit={() => setShowAllTags(true)}
                 locked={false}
                 requireCategoryForTags
               />
@@ -2155,7 +1775,6 @@ function stripIcon(str: string): string {
         </SwipeToDismiss>
       </Modal>
 
-      {showAllTags && <TagManager onClose={() => setShowAllTags(false)} />}
 
     </View>
   );
@@ -2191,10 +1810,18 @@ const RAISED_KINDS: readonly (readonly [RaisedKind, string])[] = [
   ['place', 'At a place'],
 ] as const;
 
-/** The two ways a fence can be crossed. Both are armed; a trigger picks one. */
-const CROSSINGS: readonly (readonly ['arrive' | 'leave', string])[] = [
+/**
+ * The three moments of a visit a question can hang off.
+ *
+ * The first two are the fence's own edges. The third is the one people
+ * actually name — "after my hour at the gym" — and it runs off the time to
+ * spend set on the place itself, so it only means anything where one has been
+ * set. See `PlaceCrossing`.
+ */
+const CROSSINGS: readonly (readonly [PlaceCrossing, string])[] = [
   ['arrive', 'When I get there'],
   ['leave', 'When I leave'],
+  ['stay', 'After my time there'],
 ] as const;
 
 /**
@@ -2239,10 +1866,10 @@ function RaisedByEditor({
   onToggleBlock: (slotId: string) => void;
   onEveryBlock: () => void;
   placeId: string | undefined;
-  placeOn: 'arrive' | 'leave';
+  placeOn: PlaceCrossing;
   placeAfter?: number;
   /** Both halves of the place answer, since either one alone builds nothing. */
-  onFence: (placeId: string | undefined, on: 'arrive' | 'leave', after: number) => void;
+  onFence: (placeId: string | undefined, on: PlaceCrossing, after: number) => void;
   onOpenTriggers?: () => void;
 }) {
   return (
@@ -2921,9 +2548,9 @@ function CrossingPicker({
   after = 0,
   onPick,
 }: {
-  on: 'arrive' | 'leave';
+  on: PlaceCrossing;
   after?: number;
-  onPick: (nextOn: 'arrive' | 'leave', nextAfter: number) => void;
+  onPick: (nextOn: PlaceCrossing, nextAfter: number) => void;
 }) {
   return (
     <View style={{ gap: 8, marginTop: 4 }}>
@@ -2975,7 +2602,7 @@ function fenceOf(state: State, askId: string): Trigger | undefined {
 function setFence(
   askId: string,
   placeId: string | undefined,
-  on: 'arrive' | 'leave',
+  on: PlaceCrossing,
   after = 0,
 ): void {
   const before = fenceOf(getState(), askId);
@@ -3041,6 +2668,72 @@ function Field({
           {summary}
         </Text>
       )}
+    </View>
+  );
+}
+
+/**
+ * One rule, on the list.
+ *
+ * Says what it does in the words it was written in — "when steps is over
+ * 10000, file an idea" — rather than naming its settings. A rule is a sentence
+ * and the row is the sentence read back; a row saying "Long walk · metric ·
+ * over · 10000" holds the same facts and tells you nothing about what will
+ * appear in your journal tomorrow.
+ *
+ * The switch is on the row rather than behind a tap, unlike a question's. A
+ * question that is off simply stops arriving, which you notice; a rule that is
+ * off stops writing, which you do not — so the one control worth reaching for
+ * is the one that says whether it is running.
+ */
+function AutomationRow({
+  automation,
+  onEdit,
+}: {
+  automation: Automation;
+  onEdit: () => void;
+}) {
+  const when = automation.when;
+  const said =
+    when.kind === 'metric'
+      ? `When ${MEASURE_LABEL[when.measure].toLowerCase()} ${
+          when.test === 'recorded' ? 'is recorded' : `is ${when.test} ${when.value.toLocaleString()}`
+        }`
+      : when.kind === 'place'
+        ? `When ${when.on === 'arrive' ? 'arriving at' : 'leaving'} a place`
+        : 'When a routine has run';
+
+  const does =
+    automation.then.kind === 'entry'
+      ? `file “${automation.then.text}”`
+      : `ask “${automation.then.question}”`;
+
+  return (
+    <View style={[styles.ask, !automation.enabled && styles.askDimmed]}>
+      <Pressable
+        onPress={onEdit}
+        accessibilityRole="button"
+        accessibilityLabel={`${automation.label}. ${said}, then ${does}.`}
+        style={styles.askHead}
+      >
+        <View style={styles.askHeadText}>
+          <Text style={[styles.askText, !automation.enabled && styles.askTextOff]}>
+            {automation.label}
+          </Text>
+          <Text style={styles.askSummary} numberOfLines={2}>
+            {automation.enabled ? '' : 'Off · '}
+            {said}, then {does}
+            {automation.at ? ` · checked again at ${automation.at}` : ''}
+          </Text>
+        </View>
+
+        <Switch
+          value={automation.enabled}
+          onValueChange={(enabled) => actions.updateAutomation(automation.id, { enabled })}
+          trackColor={{ true: color.primary, false: color.line }}
+          thumbColor={color.surface}
+        />
+      </Pressable>
     </View>
   );
 }
@@ -3168,8 +2861,27 @@ function Attached({
   /** Whatever the place chip did not absorb: a time trigger, or another fence. */
   const elsewhere = triggers.filter((t) => t.id !== atPlace?.id);
 
+  const moments = place || routine || elsewhere.length > 0;
+  const filed = category || tags.length > 0;
+
   return (
     <View style={styles.attached} testID="attached">
+      {/*
+        Two lines, and always the same two: what raises it, then where it
+        files.
+
+        They shared one wrapping row, so the break fell wherever the words ran
+        out — a place, a heading and a tag came out as two of one and one of
+        the other on a narrow phone, and as three in a line on a wide one. The
+        row was legible either way and never twice the same, which is the thing
+        that makes a list of them hard to read down: the eye has to find the
+        heading again on every row instead of knowing where it is.
+
+        What raises it goes on top because that is what the line above the
+        chips is about — the hour, the block, the bolt — so the two agree.
+      */}
+      {moments && (
+      <View style={styles.attachedLine} testID="attached-moments">
       {/* The place and the crossing that fires there are one fact, so they are
           one chip rather than a place on one line and a trigger repeating its
           name on the next. */}
@@ -3200,8 +2912,23 @@ function Attached({
         </View>
       ))}
 
+      {/* The heading, drawn like its label rather than like a control.
+          It wore a ring, on the reasoning that a heading is a bounded thing
+          where a tag is a word. But the ring was doing a second job by
+          accident: everything else on this row that carries one — the place,
+          the routine, the trigger — is a *moment*, something that fires, and
+          a heading is not one of those. It is where the question files, which
+          is the same kind of fact as the tag beside it and reads better in the
+          same shape: the glyph and the colour already say "heading", and they
+          say it without making a word you are only reading look pressable.
+          Same as the timeline draws it — see `eventTag` there. */}
+      </View>
+      )}
+
+      {filed && (
+      <View style={styles.attachedLine} testID="attached-filing">
       {category && (
-        <View style={[styles.metaChip, { borderColor: category.color }]}>
+        <View style={styles.metaHeading}>
           <TagGlyph name={category.icon} color={category.color} size={11} />
           <Text style={[styles.metaText, { color: category.color }]} numberOfLines={1}>
             {category.label}
@@ -3209,12 +2936,10 @@ function Attached({
         </View>
       )}
 
-      {/* A label is not drawn in a ring. The hash is what says "tag", and it
-          says it in one character — a pill around it is a second mark for the
-          same thing, and it makes a word you are only reading look like a
-          control you could press. The chips above are the moments and the
-          heading, which *are* bounded things; a tag is a word the question
-          wears. Same as the timeline draws them — see `eventTag` there. */}
+      {/* A label is not drawn in a ring either. The hash is what says "tag",
+          and it says it in one character — a pill around it is a second mark
+          for the same thing. The chips above are the moments: the place, the
+          routine, the trigger, all things that fire. */}
       {tags.map((tag) => (
         <View key={tag.id} style={styles.metaTag}>
           <Text style={[styles.metaText, { color: tag.color }]} numberOfLines={1}>
@@ -3222,6 +2947,8 @@ function Attached({
           </Text>
         </View>
       ))}
+      </View>
+      )}
     </View>
   );
 }
@@ -3274,6 +3001,44 @@ function PlaceRadiusField({ place, on }: { place: Place; on: boolean }) {
   );
 }
 
+/**
+ * How long you mean to be there, asked beside the question that waits on it.
+ *
+ * It was asked twice on the Triggers screen — once while naming the place,
+ * once per saved row — and neither is the moment it means anything, for the
+ * same reason the radius was moved here before it: standing in a doorway
+ * giving somewhere a name, there is nothing yet to time it *for*. The stay
+ * exists so that a question can be asked after it, and this is where that
+ * question is written.
+ *
+ * Drawn only under the place this question is actually raised at. A strip of
+ * six chips under every place in the list would be six times the height for
+ * five answers nobody is giving.
+ *
+ * The value belongs to the place, not to this question, so setting it here
+ * sets it everywhere the place is used — the same bargain the radius makes,
+ * and for the same reason: there is one clock per place, not one per question
+ * asked at it.
+ */
+function PlaceStayField({ place }: { place: Place }) {
+  return (
+    <View style={styles.placeStay}>
+      <Text style={styles.pickerLabel}>How long I mean to stay</Text>
+      <StayStrip
+        name={place.name}
+        value={place.stayMinutes}
+        onChange={(stayMinutes) => {
+          actions.updatePlace(place.id, { stayMinutes });
+          // The resync matters here and not for a rating: a stay is a reason
+          // to watch the place at all, so setting one has to arm the fence
+          // that starts the clock.
+          void syncTriggers(getState());
+        }}
+      />
+    </View>
+  );
+}
+
 function PlacePicker({
   places,
   chosen,
@@ -3294,6 +3059,8 @@ function PlacePicker({
    * in it: the same figure the Triggers screen calls "How close counts", shown
    * where the choice is actually made instead of only where it was set.
    */
+  const chosenPlace = places.find((place) => place.id === chosen);
+
   return (
     <View style={styles.pickerRoot}>
       <View style={styles.askAtHead}>
@@ -3343,6 +3110,11 @@ function PlacePicker({
           </Pressable>
         );
       })}
+
+      {/* Under the list rather than inside a row: the strip is six chips wide
+          and a row has a single right-hand column, which the radius is already
+          in. Only for the place actually chosen — see `PlaceStayField`. */}
+      {chosenPlace && <PlaceStayField place={chosenPlace} />}
 
       {places.length === 0 && (
         <Text style={styles.pickerEmpty}>No places saved yet. Tap option menu (⋮) to add one.</Text>
@@ -3537,7 +3309,6 @@ function AskRow({
   isAnyExpanded,
   onToggleExpand,
   onChanged,
-  onManageTags,
   onOpenTriggers,
   onReveal,
   onFiled,
@@ -3549,8 +3320,6 @@ function AskRow({
   isAnyExpanded?: boolean;
   onToggleExpand: () => void;
   onChanged: () => void;
-  /** Opens the full tag list, where one can be renamed or deleted. */
-  onManageTags?: () => void;
   /** The full trigger editor, for the parts this row deliberately omits. */
   onOpenTriggers?: () => void;
   /** Scrolls the list to this row — see `revealRow`. */
@@ -3676,8 +3445,18 @@ function AskRow({
     raisedBy,
   );
 
+  /**
+   * Whether a fence raises this, which is not the same as being filed at one.
+   *
+   * `place` is deliberately not in here. `ask.placeId` files a question against
+   * a place and raises nothing — see `fenceOf` — so reading it as a fence made
+   * a question merely filed at the gym drop its hour from the line and lose
+   * the time picker below, leaving a row that said "every day" and named no
+   * moment at all. Every shape that really is raised at a place carries a
+   * trigger, and each of those is still caught here.
+   */
   const hasLocationTrigger =
-    !!fence || !!place || raisedBy.some((t) => t.when.kind === 'place') || raisedKind === 'place';
+    !!fence || raisedBy.some((t) => t.when.kind === 'place') || raisedKind === 'place';
 
   /**
    * When the row says it is asked.
@@ -3688,18 +3467,31 @@ function AskRow({
    * an hour nobody chose and nothing would ask at.
    */
   const routineOf = state.routines.find((r) => r.id === ask.routineId);
-  const summary = hasLocationTrigger
-    ? daysLabel(ask.days).toLowerCase()
-    : ask.noClock
-      ? [
-          routineOf
-            ? ask.blockAfter
-              ? `${Math.abs(ask.blockAfter)} min ${ask.blockAfter < 0 ? 'before' : 'after'} each ${routineOf.label} block`
-              : `with each ${routineOf.label} block`
-            : 'when its trigger fires',
-          daysLabel(ask.days).toLowerCase(),
-        ].join(' · ')
-      : [firesAt, daysLabel(ask.days).toLowerCase()].join(' · ');
+
+  /**
+   * The same line, built around whatever the routine is being called.
+   *
+   * Twice, because the routine is written as a hashtag on screen and as a
+   * plain word when the row is read aloud. `#meals` is the shape that says
+   * "this is the thing raising it" at a glance, and it is the wrong thing to
+   * hand a screen reader, which says the hash out loud as "number sign".
+   */
+  const saidAs = (routineName: string) =>
+    hasLocationTrigger
+      ? daysLabel(ask.days).toLowerCase()
+      : ask.noClock
+        ? [
+            routineOf
+              ? ask.blockAfter
+                ? `${Math.abs(ask.blockAfter)} min ${ask.blockAfter < 0 ? 'before' : 'after'} each ${routineName}`
+                : `with each ${routineName}`
+              : 'when its trigger fires',
+            daysLabel(ask.days).toLowerCase(),
+          ].join(' · ')
+        : [firesAt, daysLabel(ask.days).toLowerCase()].join(' · ');
+
+  const summary = saidAs(routineOf ? hashed(routineOf.label) : '');
+  const spokenSummary = saidAs(routineOf?.label ?? '');
 
   const carried = raisedBy.some((t) => triggerLive(state, t));
   // A bolt rather than the words. The chips underneath already name what
@@ -3710,6 +3502,12 @@ function AskRow({
       ? '⚡'
       : `${firesAt} · ⚡`
     : summary;
+  /** The same, with the routine as a word and the bolt as the word it stands for. */
+  const spokenAsked = carried
+    ? hasLocationTrigger
+      ? 'triggered'
+      : `${firesAt}, triggered`
+    : spokenSummary;
 
   /**
    * A silenced question says so, since the switch that said it is now inside.
@@ -3725,6 +3523,23 @@ function AskRow({
    * it is what the row is turned back on to.
    */
   const summaryLine = ask.enabled ? asked : `Off · ${asked}`;
+  /** What the row says when it is read out, rather than drawn. */
+  const spokenLine = ask.enabled ? spokenAsked : `Off · ${spokenAsked}`;
+
+  /**
+   * Whether the line above the chips has already named the routine.
+   *
+   * It has, in exactly one shape: a question with no clock of its own, hung on
+   * a routine, that is not being drawn as triggered — that is the branch which
+   * writes "with each Meals block". In every other shape the line is an hour,
+   * a bolt, or a day, and the chip is the only thing that says which routine
+   * this belongs to.
+   *
+   * Read off the same conditions that build the sentence rather than by
+   * looking for the name inside it: a routine called "Day" appears in "every
+   * day" without the sentence having named it once.
+   */
+  const lineNamesRoutine = !hasLocationTrigger && !carried && !!ask.noClock && !!routineOf;
 
   return (
     <View
@@ -3739,7 +3554,7 @@ function AskRow({
         onPress={onToggleExpand}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`${ask.question}. ${summaryLine}.`}
+        accessibilityLabel={`${ask.question}. ${spokenLine}.`}
         style={styles.askHead}
       >
         <View style={styles.askHeadText}>
@@ -3760,9 +3575,13 @@ function AskRow({
             {summaryLine}
           </Text>
           <View style={styles.inlineMetaRow}>
+            {/* The routine is dropped where the line above has already said
+                it: "with each Meals block" over a chip reading Meals is one
+                fact twice, on a row whose whole job is to be read at a
+                glance. See `lineNamesRoutine`. */}
             <Attached
               place={place}
-              routine={routine}
+              routine={lineNamesRoutine ? undefined : routine}
               triggers={raisedBy}
               category={expanded ? undefined : filedUnder}
               tags={expanded ? [] : worn}
@@ -3840,7 +3659,6 @@ function AskRow({
               actions.toggleTagOn({ kind: 'ask', id: ask.id }, tagId);
               onChanged();
             }}
-            onEdit={onManageTags}
             // The row's own Edit, not a second one of its own. It used to grow
             // its own lock and its own ⋮ directly under this row's — two
             // identical menus, stacked, and the top one did not open the
@@ -4052,92 +3870,9 @@ function AskRow({
  * the user reads constantly into a row they can destroy by mistake. Delete
  * asks twice, the way the question rows do.
  */
-/**
- * One filter row, drawn as a single control rather than a line of loose
- * buttons.
- *
- * The chips slide inside a recessed track instead of floating over the card,
- * so a row that scrolls looks like a row that scrolls: the ground stays put
- * and only the selection moves along it. The hairline along the bottom says
- * how much of the row is still off-screen, and appears only when some of it
- * is — a scrollbar under a row that fits is a promise of more that isn't
- * there.
- */
-function ChipEditor({
-  draft,
-  onDraft,
-  onSave,
-  onCancel,
-  onDelete,
-  confirming,
-  onConfirming,
-  noun,
-}: {
-  draft: string;
-  onDraft: (next: string) => void;
-  onSave: () => void;
-  onCancel: () => void;
-  onDelete: () => void;
-  confirming: boolean;
-  onConfirming: (next: boolean) => void;
-  noun: 'category' | 'tag';
-}) {
-  return (
-    <View style={styles.chipEditor}>
-      <View style={styles.filterInlineRow}>
-        <TextInput
-          value={draft}
-          onChangeText={(next) => {
-            onDraft(next);
-            onConfirming(false);
-          }}
-          placeholder={`Rename this ${noun}…`}
-          placeholderTextColor={color.inkFaint}
-          autoFocus
-          returnKeyType="done"
-          onSubmitEditing={onSave}
-          style={styles.filterInlineInput}
-          accessibilityLabel={`New name for this ${noun}`}
-        />
-        <Pressable
-          onPress={onSave}
-          disabled={!draft.trim()}
-          style={[styles.filterInlineAdd, !draft.trim() && styles.filterInlineAddOff]}
-          accessibilityRole="button"
-          accessibilityLabel="Save new name"
-        >
-          <Text style={styles.filterInlineAddText}>Save</Text>
-        </Pressable>
-      </View>
 
-      <View style={styles.chipEditorActions}>
-        <Pressable onPress={onCancel} hitSlop={8} accessibilityRole="button">
-          <Text style={styles.chipEditorCancel}>Cancel</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => {
-            if (!confirming) {
-              onConfirming(true);
-              return;
-            }
-            onDelete();
-          }}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={confirming ? `Confirm deleting this ${noun}` : `Delete this ${noun}`}
-        >
-          <Text style={styles.chipEditorDelete}>
-            {confirming
-              ? noun === 'category'
-                ? 'Sure? Tags inside are kept'
-                : 'Sure?'
-              : 'Delete'}
-          </Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-}
+/** The height of a chip on a filter rail — see `railChip`. */
+const RAIL_H = 30;
 
 const styles = StyleSheet.create({
   card: { padding: 16, marginTop: 8 },
@@ -4504,6 +4239,8 @@ const styles = StyleSheet.create({
   placeRadius: { ...type.small, fontSize: 12, color: color.inkSoft },
   placeRadiusOn: { fontFamily: font.semibold, color: color.primaryInk },
 
+  /** The stay, under the list of places rather than inside one of its rows. */
+  placeStay: { gap: 6, marginTop: 10 },
   pickerRoot: { marginTop: 14, gap: 6 },
   askAtRoot: { gap: 6 },
   askAtHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -4593,7 +4330,10 @@ const styles = StyleSheet.create({
   pickerTextOn: { color: color.primaryInk, fontFamily: font.semibold },
   pressed: { opacity: 0.7 },
 
-  attached: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 6 },
+  /** Two lines: what raises the question, then where it files — see `Attached`. */
+  attached: { gap: 4, marginTop: 6 },
+  /** One of those lines. Wraps within itself when a line runs long. */
+  attachedLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   chipIcon: { fontSize: 11 },
   metaChip: {
     flexDirection: 'row',
@@ -4601,6 +4341,22 @@ const styles = StyleSheet.create({
     gap: 4,
     borderRadius: radius.full,
     borderWidth: hairline.borderWidth,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    maxWidth: 220,
+  },
+  /**
+   * The heading: its glyph, its word, its colour, and no ring.
+   *
+   * Padded exactly like `metaTag`, so the two unringed things on this row
+   * line up with each other rather than each being level with a different
+   * neighbour. The horizontal padding stays, so the glyph does not sit hard
+   * against the chip before it.
+   */
+  metaHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 8,
     paddingVertical: 3,
     maxWidth: 220,
@@ -4691,6 +4447,10 @@ const styles = StyleSheet.create({
    * A chip used to carry a border, a fill, a shadow when lit, and a count in a
    * filled pill of its own — four decorations on a control the size of a word,
    * which is what made a row of them read as clutter rather than as choices.
+   *
+   * This one is for the chips that stand on the card itself — the lag picker.
+   * The two filter rails use `railChip`, which is transparent until it is
+   * chosen because it has `FilterRail`'s sunken ground to stand on.
    */
   filterChip: {
     flexDirection: 'row',
@@ -4703,42 +4463,61 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 7,
   },
-  /** A heading, chosen: solid, because it narrows everything below it. */
+  /** Chosen, on a chip with nothing behind it: solid, or it says nothing. */
   filterChipActive: {
     borderColor: color.primary,
     backgroundColor: color.primary,
   },
-  tagChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-  },
   /**
-   * A label, chosen: tinted rather than solid.
+   * A chip on one of the two filter rails, drawn the way Triggers draws its.
    *
-   * The two rows are not equals — a category narrows the tags under it — and
-   * drawing both selections identically said they were. Loud for the heading,
-   * quiet for the label under it, is the same order the rows are already in.
+   * The lit one used to be a solid accent pill, which made the filter the
+   * loudest thing on a screen whose job is to list the questions it filters —
+   * "All 19" in blue over the row of questions it was narrowing. Lifted out in
+   * white on the sunken ground instead: the ground is `FilterRail`'s own, the
+   * chosen chip is the only thing on it that rises, and nothing here is louder
+   * than the list below it.
+   *
+   * Kept apart from `filterChip`, which looks the same but is not: that one is
+   * used on the lag picker, which has no rail behind it. A transparent chip
+   * there would be a control drawn in nothing.
    */
-  tagChipActive: {
-    borderColor: color.primaryFixed,
-    backgroundColor: color.primaryFixed,
+  railChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    // Half the height rather than `radius.full`: a radius of 999 on a box this
+    // small is dropped on the Android release build and the pill comes out
+    // square — the same reason the tally and the nav pill say 15.
+    borderRadius: RAIL_H / 2,
+    borderWidth: hairline.borderWidth,
+    borderColor: 'transparent',
+    backgroundColor: 'transparent',
+    height: RAIL_H,
+    paddingHorizontal: 13,
   },
-  tagChipTextActive: {
+  railChipActive: {
+    backgroundColor: color.card,
+    borderColor: color.line,
+  },
+  railChipText: {
+    ...type.small,
+    fontSize: 12.5,
+    fontFamily: font.medium,
+    color: color.inkSoft,
+  },
+  railChipTextActive: {
     fontFamily: font.semibold,
-    color: color.primaryInk,
+    color: color.ink,
   },
-  chipCount: {
+  railCount: {
     ...type.small,
     fontSize: 11,
     fontFamily: font.medium,
     color: color.inkFaint,
   },
-  chipCountActive: {
-    color: 'rgba(255,255,255,0.7)',
-  },
-  tagChipCountActive: {
-    color: color.primaryInk,
-    opacity: 0.55,
+  railCountActive: {
+    color: color.inkSoft,
   },
   filterChipText: {
     ...type.small,
@@ -4757,11 +4536,6 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 2,
   },
-  filterRowTools: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
   /**
    * Add, and the menu beside it. A glyph, until it is doing something.
    *
@@ -4769,33 +4543,7 @@ const styles = StyleSheet.create({
    * as the lit blue filter chip and drawn with more contrast than it — so the
    * loudest thing on the page was a control most people press once a month.
    */
-  iconChip: {
-    width: 26,
-    height: 26,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: hairline.borderWidth,
-    borderColor: 'transparent',
-    backgroundColor: 'transparent',
-  },
-  iconChipNew: {
-    backgroundColor: 'transparent',
-    borderColor: 'transparent',
-  },
   /** Open, so it is the way back out — the one state worth drawing. */
-  iconChipOn: {
-    borderColor: color.primary,
-    backgroundColor: color.primary,
-  },
-  iconChipText: {
-    ...type.small,
-    fontSize: 17,
-    lineHeight: 19,
-    fontFamily: font.medium,
-    color: color.inkSoft,
-  },
-  iconChipTextOn: { color: color.onAccent },
   optionalHead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -4812,20 +4560,6 @@ const styles = StyleSheet.create({
   },
   optionalChevron: { ...type.small, fontSize: 12, color: color.inkFaint },
   // The way out of renaming, drawn as the one thing on the row that is on.
-  doneChip: {
-    borderRadius: radius.full,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.primary,
-    backgroundColor: color.primary,
-    paddingHorizontal: 11,
-    paddingVertical: 4,
-  },
-  doneChipText: {
-    ...type.small,
-    fontSize: 11,
-    fontFamily: font.semibold,
-    color: color.onAccent,
-  },
   stripEmpty: {
     ...type.small,
     fontSize: 11,
@@ -4833,72 +4567,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
     paddingVertical: 6,
   },
-  manageHint: {
-    ...type.small,
-    fontSize: 11,
-    color: color.inkFaint,
-    paddingHorizontal: 2,
-  },
-  chipEditable: {
-    borderStyle: 'dashed',
-    borderColor: color.inkFaint,
-    backgroundColor: color.card,
-  },
-  chipEditing: {
-    borderStyle: 'solid',
-    borderColor: color.primary,
-    backgroundColor: color.primaryFixed,
-  },
-  chipEditingText: { fontFamily: font.semibold, color: color.primaryInk },
   // All, while renaming: there is no row behind it to rename.
-  chipLocked: { opacity: 0.4 },
-  chipEditMark: { fontSize: 10, color: color.inkFaint },
-  chipEditor: {
-    gap: 8,
-    marginTop: 8,
-    padding: 10,
-    borderRadius: radius.lg,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
-  },
-  chipEditorActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
-  },
-  chipEditorCancel: { ...type.eyebrow, color: color.inkSoft },
-  chipEditorDelete: { ...type.eyebrow, color: color.danger },
-  filterInlineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 6,
-    paddingHorizontal: 2,
-  },
-  filterInlineInput: {
-    ...type.body,
-    fontSize: 13,
-    flex: 1,
-    color: color.ink,
-    borderRadius: radius.md,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  filterInlineAdd: {
-    backgroundColor: color.primary,
-    borderRadius: radius.md,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  filterInlineAddOff: { backgroundColor: color.inkFaint },
-  filterInlineAddText: { ...type.button, fontSize: 13, color: color.onAccent },
 });
 
 function QuestionAspectsEditor({
@@ -5458,8 +5127,16 @@ function QuestionAspectsEditor({
               they are the same chips, and a form that lists them one way here
               and another way there makes you read the row twice. */}
           <FilterRail>
+            {/* Named "Energy (1–5)" rather than "Energy", because the block
+                below this row has a card called Energy and the two are not the
+                same control: that one is pinned *beside* an answer and lands
+                on the day, this one *is* the answer and lands on the record.
+                The five-point suffix also puts it beside Rating, which is the
+                other scale and the thing it is most often reached for
+                instead. See `energyAnswer`. */}
             {formatChip('text', 'Text / Voice')}
             {formatChip('rating', 'Rating (1–5)')}
+            {formatChip('energy', 'Energy (1–5)')}
             {formatChip('yesno', 'Yes / No')}
             {formatChip('choice', 'Custom Choices')}
             {(isChoiceActive || options.length > 0) && choiceChips}
@@ -5587,6 +5264,7 @@ function QuestionAspectsEditor({
           <FilterRail>
             {rootFormatChip('text', 'Text / Voice')}
             {rootFormatChip('rating', 'Rating (1-5)')}
+            {rootFormatChip('energy', 'Energy (1-5)')}
             {rootFormatChip('yesno', 'Yes / No')}
             {rootFormatChip('choice', 'Custom Choices')}
             {(isChoiceActive || options.length > 0) && choiceChips}
@@ -5743,6 +5421,7 @@ function QuestionAspectsEditor({
                               { id: 'text', label: 'Text / Voice' },
                               { id: 'yesno', label: 'Yes / No' },
                               { id: 'rating', label: 'Rating (1–5)' },
+                              { id: 'energy', label: 'Energy (1–5)' },
                             ].map((fmt) => {
                               const active = (step.responseFormat ?? 'text') === fmt.id;
                               return (

@@ -48,7 +48,19 @@ export type Payload =
    * background task in `places/arrive.ts`, which stamps this same payload and
    * marks it `via: 'place'` so the rewrite below can tell the two apart.
    */
-  | { kind: 'trigger'; triggerId: string; via?: 'place' };
+  | { kind: 'trigger'; triggerId: string; via?: 'place' }
+  /**
+   * A place's stay timer, going off because the time asked for has run out.
+   *
+   * Like a place trigger, this is never scheduled here: it is armed by the
+   * background task the moment the fence reports an arrival, because that is
+   * the only moment anything knows the stay has started. Nothing in this file
+   * rewrites it — the rewrites below run on a schedule the journal describes,
+   * and a stay that is halfway through is a fact about right now that the
+   * journal does not contain. `disableAll` is the exception, and should be:
+   * switching reminders off means all of them.
+   */
+  | { kind: 'stay'; placeId: string };
 
 /**
  * Kept at the pre-rename id. Android never shows it — the user sees the
@@ -625,6 +637,7 @@ async function runDisableAll(): Promise<void> {
     await cancelKind('ask');
     await cancelKind('trigger');
     await cancelKind('break');
+    await cancelKind('stay');
   } catch {
     /* nothing to undo */
   }

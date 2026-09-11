@@ -67,11 +67,12 @@ import { QuestionsScreen, clearComposer } from './src/screens/QuestionsScreen';
 import { SpeakDialScreen } from './src/screens/SpeakDialScreen';
 import { SleepInsights } from './src/screens/SleepInsights';
 import { TimelineScreen } from './src/screens/TimelineScreen';
+import { CategoryLogScreen } from './src/screens/CategoryLogScreen';
 import { TagsScreen } from './src/screens/TagsScreen';
 import { TriggersScreen } from './src/screens/TriggersScreen';
 import { TemplatesScreen } from './src/screens/TemplatesScreen';
 import { InterviewScreen } from './src/screens/InterviewScreen';
-import { syncSleep } from './src/sleepSync';
+import { runDueAutomations, syncSleep } from './src/sleepSync';
 import { applyPulled, actions, getState, hydrate, isEmptyJournal, subscribeStore, unloadStore } from './src/store';
 import { cancelPush, pullState, resetSync, schedulePush } from './src/cloud';
 import { color, TRANSITION_MS, type } from './src/theme';
@@ -91,6 +92,7 @@ type Screen =
   | 'triggers'
   | 'templates'
   | 'tags'
+  | 'categoryLog'
   | 'dial';
 
 /** How far an entering screen travels, in px. */
@@ -187,7 +189,9 @@ export default function App() {
    * more than one place, and a screen would mean each of them navigating
    * somewhere rather than simply starting it.
    */
-  const [interview, setInterview] = React.useState<Template | null>(null);
+  const [interview, setInterview] = React.useState<
+    { template: Template; tagIds?: string[]; handsFree?: boolean } | null
+  >(null);
   /** The bell's sheet: what was asked and never answered. */
   const [noticesOpen, setNoticesOpen] = React.useState(false);
   const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
@@ -253,6 +257,14 @@ export default function App() {
   // Which horizon the calendar, day and metric views are reading.
   const [focus, setFocus] = React.useState<Domain>('personal');
   const [focusDay, setFocusDay] = React.useState<string>(dayKey());
+  /**
+   * The heading whose whole record is being read — see `CategoryLogScreen`.
+   *
+   * Held here rather than inside the screen because the screen is mounted by
+   * the route: which heading it is about is part of where you are, the same
+   * way `focusDay` is for the day detail.
+   */
+  const [loggedCategory, setLoggedCategory] = React.useState<string | null>(null);
   const [focusMetric, setFocusMetric] = React.useState<MetricKey>('nights');
   // Lifted out of the calendar so the month survives a trip into a detail view.
   const [cursor, setCursor] = React.useState<MonthCursor>(() => {
@@ -335,6 +347,12 @@ export default function App() {
       // Ahead of the check-in below, which stops asking how you slept the
       // moment the night it would ask about is already filed.
       void syncSleep();
+      // And again on its own, because `syncSleep` returns early on a phone
+      // with no Health Connect or with the reading switched off — and a rule
+      // about arriving somewhere, or about a routine's blocks, has nothing to
+      // do with the watch and must still run there. Idempotent: anything the
+      // sync already fired is marked, and this finds nothing left to do.
+      runDueAutomations();
     })();
 
     return () => {
@@ -586,6 +604,10 @@ export default function App() {
     const sub = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
       void syncSleep();
+      // The second of the two passes a rule gets. A rule held back until its
+      // own hour fires at the first look after that hour, which on a phone
+      // that is picked up all evening is the hour itself — see `runAutomations`.
+      runDueAutomations();
     });
     return () => sub.remove();
   }, [hydrated]);
@@ -641,6 +663,13 @@ export default function App() {
           setSpeaking(null);
           openCheckIn(true, undefined, undefined, payload.slotId);
         }
+        return;
+      }
+      // A stay timer is a nudge about the clock and carries no questions.
+      // Tapping it lands on the journal rather than opening a check-in that
+      // would have to invent something to ask.
+      if (payload.kind === 'stay') {
+        go('dashboard');
         return;
       }
       setIntent(null);
@@ -840,6 +869,27 @@ export default function App() {
             setDialOpen(false);
             setSpeaking({ type, domain, tagIds });
           }}
+          /* A seat with a template behind it asks instead of recording — the
+             same interview the Templates screen runs, started from the dial so
+             the questions you wrote are reachable without going and finding
+             them. What the seat files under travels in with it. */
+          onInterview={(template, tagIds) => {
+            setDialOpen(false);
+            // The seat's own labels where it has them, the template's where it
+            // has none. A seat was given its filing deliberately and for this
+            // seat, so it is the more specific of the two answers; a seat with
+            // nothing on it is not a decision to file nowhere.
+            //
+            // Hands-free, because of how it was reached: the dial is opened by
+            // holding the microphone down, which is what somebody does when
+            // they are walking, driving or cooking. Answering that with a text
+            // field would be asking them to put the thing down and read.
+            setInterview({
+              template,
+              tagIds: tagIds?.length ? tagIds : template.tagIds,
+              handsFree: true,
+            });
+          }}
           /* Which kinds the ring offers, changed from the ring. The screen
              behind this has always existed and nothing led to it, so the three
              words under the thumb read as the app's choice rather than one
@@ -917,6 +967,10 @@ export default function App() {
                 onBack={() => go('dashboard')}
                 onCheckIn={(target) => openCheckIn(true, undefined, target)}
                 onManageRoutines={() => go('triggers')}
+                onOpenCategory={(categoryId) => {
+                  setLoggedCategory(categoryId);
+                  go('categoryLog');
+                }}
                 onSpeak={(question, at) =>
                   setSpeaking({
                     type: question.type,
@@ -932,13 +986,34 @@ export default function App() {
               <QuestionsScreen
                 onBack={() => go('dashboard')}
                 onOpenTriggers={() => go('triggers')}
+                onOpenTags={() => go('tags')}
               />
             )}
             {screen === 'triggers' && (
               <TriggersScreen onBack={() => go('dashboard')} />
             )}
+            {/* Where a tag or a heading is made, renamed and deleted — and now
+                the only such place. Everywhere else picks from what is here:
+                a screen you went to in order to answer a question is a screen
+                where renaming the filing is a slip, not a plan. */}
+            {screen === 'tags' && <TagsScreen onBack={() => go('dashboard')} />}
+            {/* One heading read back over time, which the Timeline cannot do:
+                its whole shape is a single day. Back goes to the Timeline
+                rather than the dashboard, because that is where it opened
+                from and the filter there is still set to this heading. */}
+            {screen === 'categoryLog' && loggedCategory && (
+              <CategoryLogScreen
+                categoryId={loggedCategory}
+                onBack={() => go('timeline')}
+              />
+            )}
             {screen === 'templates' && (
-              <TemplatesScreen onBack={() => go('dashboard')} onRun={setInterview} />
+              <TemplatesScreen
+                onBack={() => go('dashboard')}
+                /* Run from its own screen, so what it files under is the
+                   template's own — see `Template.tagIds`. */
+                onRun={(template) => setInterview({ template, tagIds: template.tagIds })}
+              />
             )}
             {screen === 'dial' && (
               <SpeakDialScreen
@@ -959,7 +1034,12 @@ export default function App() {
             nobody is looking at. */}
         {interview && (
           <View style={styles.interview}>
-            <InterviewScreen template={interview} onDone={() => setInterview(null)} />
+            <InterviewScreen
+              template={interview.template}
+              tagIds={interview.tagIds}
+              handsFree={interview.handsFree}
+              onDone={() => setInterview(null)}
+            />
           </View>
         )}
 

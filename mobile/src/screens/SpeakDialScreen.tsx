@@ -13,7 +13,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
-import { TagManager } from '../components/TagManager';
 import { TagGlyph } from '../components/TagGlyph';
 import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { toast } from '../components/Toast';
@@ -22,6 +21,7 @@ import { actions, getState, useStore } from '../store';
 import { color, font, hairline, lift, radius, type } from '../theme';
 import { askId } from '../lib/prompts';
 import {
+  DIAL_MIC,
   DIAL_SEATS,
   MAX_DIAL_BASICS,
   MAX_DIAL_HOLD_TAGS,
@@ -30,10 +30,13 @@ import {
   hashed,
   ringSeats,
   isCategory,
+  seatTemplate,
+  seatTemplateId,
   tagsIn,
   type DialSeat,
   type EntryType,
   type Tag,
+  type Template,
 } from '../types';
 
 /** Made seats carry a `seat:` key; the app's own are named for their kind. */
@@ -73,6 +76,7 @@ function SeatEditor({
   seat,
   headings,
   labels,
+  templates,
   onClose,
 }: {
   /** The seat being changed, or undefined while one is being made. */
@@ -81,6 +85,8 @@ function SeatEditor({
   headings: Tag[];
   /** The labels it may wear, which are everything under a heading. */
   labels: Tag[];
+  /** The interviews written so far, as things a seat could ask. */
+  templates: Template[];
   onClose: () => void;
 }) {
   const made = !!seat && isMade(seat.key);
@@ -90,9 +96,30 @@ function SeatEditor({
   const [kind, setKind] = React.useState<string>(seat?.type ?? 'custom');
   const [tagIds, setTagIds] = React.useState<string[]>(seat?.tagIds ?? []);
   const [categoryId, setCategoryId] = React.useState<string | undefined>(seat?.categoryId);
+  /**
+   * What the seat asks: `auto`, `mic`, or a template id.
+   *
+   * `auto` is the absent entry rather than a stored value — see
+   * `setDialSeatTemplate` — and is written back as one.
+   */
+  const [asks, setAsks] = React.useState<string>(
+    (seat && getState().dial.seatTemplates?.[seat.key]) ?? 'auto',
+  );
   const [error, setError] = React.useState<string | null>(null);
 
   const chosen = new Set(tagIds);
+  /**
+   * What the name match finds for the name being typed, right now.
+   *
+   * Against `name` rather than the saved label, so renaming a seat to "Idea"
+   * shows the interview it is about to start asking before the seat is saved —
+   * which is the moment the answer is surprising if it is going to be.
+   */
+  const matched = seatTemplate(
+    { ...getState().dial, seatTemplates: {} },
+    templates,
+    { key: seat?.key ?? 'new', label: name.trim(), type: kind === 'custom' ? undefined : (kind as EntryType) },
+  );
   const toggleTag = (id: string) =>
     setTagIds((current) =>
       current.includes(id) ? current.filter((t) => t !== id) : [...current, id],
@@ -113,6 +140,7 @@ function SeatEditor({
         return;
       }
       actions.setDialSeatFiling(created.key, { categoryId, tagIds });
+      actions.setDialSeatTemplate(created.key, asks === 'auto' ? undefined : asks);
       // Made, not seated. The ring holds three and `toggleDialBasic` drops the
       // oldest to make room — doing that as a side effect of naming something
       // would take a seat away without ever having said so.
@@ -123,7 +151,7 @@ function SeatEditor({
 
     // A rename is only a clash against the *other* seats; a seat keeping its
     // own name while its tags change is not a duplicate of itself.
-    const clash = dialSeats(getState().dial).some(
+    const clash = dialSeats(getState().dial, getState().templates).some(
       (other) => other.key !== seat!.key && other.label.toLowerCase() === next.toLowerCase(),
     );
     if (clash) {
@@ -135,6 +163,7 @@ function SeatEditor({
     // The kind is a made seat's to change; the filing is every seat's.
     if (made) actions.updateDialSeat(seat!.key, { type });
     actions.setDialSeatFiling(seat!.key, { categoryId, tagIds });
+    actions.setDialSeatTemplate(seat!.key, asks === 'auto' ? undefined : asks);
     onClose();
   };
 
@@ -176,6 +205,42 @@ function SeatEditor({
           Files as {TYPE_LABEL[seat!.type as EntryType]}, and will go on doing so — renaming
           changes the word, not the kind.
         </Text>
+      )}
+
+      {/* What the tap does, for a seat that records something.
+          A seat is a shortcut to the microphone; a template is the same entry
+          arrived at by being asked. Offered per seat rather than per template
+          because the question is "what happens when I press this", and that is
+          a fact about the seat under the thumb. */}
+      {kind !== 'custom' && (
+        <>
+          <Select
+            label="Asks with"
+            title="What happens when this seat is tapped?"
+            value={asks}
+            options={[
+              {
+                value: 'auto',
+                label: 'The template of the same name',
+                note: matched ? `Asks “${matched.label}”` : 'None written — opens the mic',
+              },
+              { value: DIAL_MIC, label: 'Just the microphone', note: 'Records, asks nothing' },
+              ...templates.map((template) => ({
+                value: template.id,
+                label: template.label,
+                note:
+                  template.questions.length === 0
+                    ? 'No questions yet'
+                    : `${template.questions.length} question${template.questions.length === 1 ? '' : 's'}`,
+              })),
+            ]}
+            onChange={setAsks}
+          />
+          <Text style={styles.hint}>
+            A template is read out one question at a time, and the answers are written up as one
+            entry. The microphone is the short way: you say it, it files.
+          </Text>
+        </>
       )}
 
       {/* Every seat, the app's own included. Filing used to be something only
@@ -318,14 +383,19 @@ export function SpeakDialScreen({
   const insets = useSafeAreaInsets();
   const state = useStore();
   const { dial } = state;
-  const [tagManagerOpen, setTagManagerOpen] = React.useState(false);
   /** The seat whose editor is open, by key, or null while none is. */
   const [editing, setEditing] = React.useState<string | null>(null);
   /** Whether the editor below the chips is making a seat rather than changing one. */
   const [making, setMaking] = React.useState(false);
 
-  /** Every seat on offer: the app's own under whatever they are called, then the made ones. */
-  const seats = React.useMemo(() => dialSeats(dial), [dial]);
+  /**
+   * Every seat on offer: the app's own under whatever they are called, then
+   * the made ones, then the templates.
+   *
+   * A template is a seat in its own right — it already carries a name, a kind
+   * and its filing, which is the whole of what a seat is. See `dialSeats`.
+   */
+  const seats = React.useMemo(() => dialSeats(dial, state.templates), [dial, state.templates]);
   /**
    * Where each chosen seat sits on the ring, by key.
    *
@@ -336,9 +406,9 @@ export function SpeakDialScreen({
    */
   const ringAt = React.useMemo(() => {
     const at = new Map<string, number>();
-    ringSeats(dial).forEach((seat, i) => at.set(seat.key, i));
+    ringSeats(dial, state.templates).forEach((seat, i) => at.set(seat.key, i));
     return at;
-  }, [dial]);
+  }, [dial, state.templates]);
 
   /**
    * Resolved rather than held, so a seat deleted from under an open editor
@@ -393,7 +463,7 @@ export function SpeakDialScreen({
    */
   const dropAt = React.useCallback(
     (key: string, dx: number, dy: number) => {
-      const list = dialSeats(getState().dial);
+      const list = dialSeats(getState().dial, getState().templates);
       const from = list.findIndex((seat) => seat.key === key);
       const me = rects.current[key];
       if (from < 0 || !me) return;
@@ -491,12 +561,6 @@ export function SpeakDialScreen({
 
   const headerMenuItems = React.useMemo(
     () => [
-      {
-        key: 'tags',
-        label: 'Manage Tags & Categories',
-        emoji: '🏷️',
-        onPress: () => setTagManagerOpen(true),
-      },
       ...(onOpenQuestions
         ? [
             {
@@ -583,6 +647,8 @@ export function SpeakDialScreen({
               const at = ringAt.get(basic.key) ?? -1;
               const on = at >= 0;
               const held = armed === basic.key;
+              /** Whether this seat is a template, which asks rather than records. */
+              const asks = seatTemplateId(basic.key) !== undefined;
               const gesture = responders.get(basic.key);
 
               return (
@@ -634,20 +700,33 @@ export function SpeakDialScreen({
                         thumb is the thing that matters about this ring, and a
                         tick says only that it is on. */}
                     {on && <Text style={styles.seatNumber}>{at + 1}</Text>}
-                    <Text style={[styles.seatText, on && styles.seatTextOn]}>{basic.label}</Text>
+                    <Text style={[styles.seatText, on && styles.seatTextOn]}>
+                      {/* Which seats ask and which record, said on the chip.
+                          It is the one fact about a seat you cannot work out
+                          from its word, and it changes what pressing it does. */}
+                      {asks ? '🎙 ' : ''}
+                      {basic.label}
+                    </Text>
                   </Pressable>
 
-                  <Pressable
-                    onPress={() => {
-                      setMaking(false);
-                      setEditing((current) => (current === basic.key ? null : basic.key));
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Edit ${basic.label}`}
-                    style={({ pressed }) => [styles.seatEdit, pressed && styles.pressed]}
-                  >
-                    <Text style={[styles.seatEditGlyph, on && styles.seatTextOn]}>✎</Text>
-                  </Pressable>
+                  {/* A template seat has no editor here, and should not: its
+                      name, its kind and where it files are all the template's,
+                      and a second place to change them is a second answer to
+                      disagree with the first. It is edited on Templates; the
+                      dial only decides whether it is on the ring. */}
+                  {!asks && (
+                    <Pressable
+                      onPress={() => {
+                        setMaking(false);
+                        setEditing((current) => (current === basic.key ? null : basic.key));
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit ${basic.label}`}
+                      style={({ pressed }) => [styles.seatEdit, pressed && styles.pressed]}
+                    >
+                      <Text style={[styles.seatEditGlyph, on && styles.seatTextOn]}>✎</Text>
+                    </Pressable>
+                  )}
                 </Animated.View>
               );
             })}
@@ -669,7 +748,12 @@ export function SpeakDialScreen({
           </View>
 
           {making && (
-            <SeatEditor headings={headings} labels={labels} onClose={() => setMaking(false)} />
+            <SeatEditor
+              headings={headings}
+              labels={labels}
+              templates={state.templates}
+              onClose={() => setMaking(false)}
+            />
           )}
           {editingSeat && (
             <SeatEditor
@@ -680,6 +764,7 @@ export function SpeakDialScreen({
               seat={editingSeat}
               headings={headings}
               labels={labels}
+              templates={state.templates}
               onClose={() => setEditing(null)}
             />
           )}
@@ -839,9 +924,6 @@ export function SpeakDialScreen({
         </Text>
       </ScrollView>
 
-      {tagManagerOpen && (
-        <TagManager onClose={() => setTagManagerOpen(false)} />
-      )}
     </View>
   );
 }

@@ -27,6 +27,14 @@ export type Destination =
  * them: the calendar from the day header's icon, sleep insights from the
  * Personal horizon. A menu listing everywhere is a table of contents; this one
  * lists the places you decide what the app asks.
+ *
+ * Tags is absent for the same reason, and it is the newest of them. Making a
+ * heading and a label is not deciding what the app asks — it is the vocabulary
+ * the asking is filed in, and it is only ever wanted while you are filing
+ * something. So it is reached from the screen that raises it: the ⋮ on
+ * Questions, beside the questions being filed. `'tags'` stays in the union
+ * above, because that is every screen the four tabs do not reach, not every
+ * screen this list prints.
  */
 export const DESTINATIONS: { key: Destination; label: string; hint: string }[] = [
   {

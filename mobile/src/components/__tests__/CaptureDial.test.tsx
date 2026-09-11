@@ -300,3 +300,133 @@ describe('the outer ring while a seat is held', () => {
     expect(screen.getByLabelText('Answer: How did you sleep?')).toBeOnTheScreen();
   });
 });
+
+/**
+ * A seat that asks instead of recording.
+ *
+ * A template is the same entry arrived at by being asked: the questions are
+ * read out one at a time and the answers written up as one record. The dial is
+ * where people reach when they want to file something, so the interviews they
+ * wrote have to be reachable from it — and the seat that already says "Idea"
+ * is where an interview called "Idea" belongs.
+ */
+describe('a seat with a template behind it', () => {
+  const openDial = async (onInterview = jest.fn(), onPick = jest.fn()) => {
+    await render(
+      <CaptureDial
+        open
+        pending={[]}
+        onPick={onPick}
+        onInterview={onInterview}
+        onCustom={() => {}}
+        onAsk={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    return { onInterview, onPick };
+  };
+
+  /** A template with a question in it, so the name match will offer it. */
+  const write = (label: string, question = 'What is the idea?') => {
+    const template = actions.addTemplate(label)!;
+    actions.addTemplateQuestion(template.id, question);
+    return getState().templates.find((t) => t.id === template.id)!;
+  };
+
+  it('asks the template that shares the seat’s name', async () => {
+    const template = write('Idea');
+    const { onInterview, onPick } = await openDial();
+
+    await fireEvent.press(screen.getByLabelText(/^Answer questions about idea/));
+
+    expect(onInterview).toHaveBeenCalledWith(template, undefined);
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('records as it always did when nothing shares the name', async () => {
+    write('Workout debrief');
+    const { onInterview, onPick } = await openDial();
+
+    await fireEvent.press(screen.getByLabelText(IDEA));
+
+    expect(onPick).toHaveBeenCalled();
+    expect(onInterview).not.toHaveBeenCalled();
+  });
+
+  it('leaves an empty template alone', async () => {
+    // Nothing to ask: the run would end the moment it opened, which reads as
+    // the dial being broken rather than as a template being unfinished.
+    actions.addTemplate('Idea');
+    const { onInterview, onPick } = await openDial();
+
+    await fireEvent.press(screen.getByLabelText(IDEA));
+
+    expect(onPick).toHaveBeenCalled();
+    expect(onInterview).not.toHaveBeenCalled();
+  });
+
+  it('takes a seat pinned to the microphone at its word', async () => {
+    write('Idea');
+    actions.setDialSeatTemplate('idea', 'mic');
+    const { onInterview, onPick } = await openDial();
+
+    await fireEvent.press(screen.getByLabelText(IDEA));
+
+    expect(onPick).toHaveBeenCalled();
+    expect(onInterview).not.toHaveBeenCalled();
+  });
+
+  it('asks the template it was pointed at, whatever it is called', async () => {
+    const debrief = write('Workout debrief', 'How did it go?');
+    actions.setDialSeatTemplate('idea', debrief.id);
+    const { onInterview } = await openDial();
+
+    await fireEvent.press(screen.getByLabelText(/^Answer questions about idea/));
+
+    expect(onInterview).toHaveBeenCalledWith(debrief, undefined);
+  });
+
+  it('falls back to the microphone once that template is deleted', async () => {
+    const debrief = write('Workout debrief');
+    actions.setDialSeatTemplate('idea', debrief.id);
+    actions.removeTemplate(debrief.id);
+    const { onInterview, onPick } = await openDial();
+
+    await fireEvent.press(screen.getByLabelText(IDEA));
+
+    expect(onPick).toHaveBeenCalled();
+    expect(onInterview).not.toHaveBeenCalled();
+    // And the binding is let go of, so the settings agree with the dial.
+    expect(getState().dial.seatTemplates?.idea).toBeUndefined();
+  });
+
+  it('carries the label chosen on a hold into the interview', async () => {
+    const template = write('Idea');
+    const tag = offer('work');
+    const { onInterview } = await openDial();
+
+    await fireEvent(screen.getByLabelText(/^Answer questions about idea/), 'longPress');
+    await fireEvent.press(screen.getByLabelText('File it under work'));
+
+    expect(onInterview).toHaveBeenCalledWith(template, [tag.id]);
+  });
+
+  it('records when the caller has nowhere to put an interview', async () => {
+    write('Idea');
+    const onPick = jest.fn();
+    await render(
+      <CaptureDial
+        open
+        pending={[]}
+        onPick={onPick}
+        onCustom={() => {}}
+        onAsk={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    await fireEvent.press(screen.getByLabelText(IDEA));
+
+    expect(onPick).toHaveBeenCalled();
+  });
+});

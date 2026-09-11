@@ -4,6 +4,8 @@ import {
   sleepSyncStatus,
   SLEEP_SYNC_SUPPORTED,
 } from './health';
+import { dueAutomations } from './lib/automations';
+import { dayKey } from './lib/date';
 import { actions, getState } from './store';
 
 /**
@@ -67,8 +69,41 @@ export async function syncSleep(): Promise<number> {
     if (metrics.status === 'fulfilled') actions.importMetrics(metrics.value);
 
     actions.setSleepSync({ lastAt: Date.now() });
+    // The figures have just landed, which is the first of the two moments a
+    // rule is evaluated — see `runAutomations`. Here rather than in the app's
+    // launch effect because "the data changed" is this module's news to have,
+    // and a rule about steps read before the steps arrived is a rule that
+    // waits a day for no reason.
+    runDueAutomations();
     return nights.status === 'fulfilled' ? nights.value.length : 0;
   } catch {
     return 0;
   }
+}
+
+/**
+ * Evaluates the rules against today, and applies whatever is true.
+ *
+ * Safe to call as often as you like: `dueAutomations` skips anything already
+ * marked as fired, so the second call of a day finds nothing to do. That is
+ * what lets this sit on the foreground path, which runs every time the app is
+ * looked at.
+ *
+ * Yesterday as well as today, and only yesterday. A rule with an evening hour
+ * on a phone not opened until the morning would otherwise never fire at all —
+ * its hour passed while nothing was running — and the day it was about is
+ * still recent enough to be worth a line. Further back is deliberately not
+ * caught up: a fortnight away from the app should not fill the journal with
+ * two weeks of rules firing at once.
+ */
+export function runDueAutomations(now: Date = new Date()): number {
+  const today = dayKey(now);
+  const before = new Date(now);
+  before.setDate(before.getDate() - 1);
+
+  let fired = 0;
+  for (const date of [dayKey(before), today]) {
+    fired += actions.runAutomations(date, dueAutomations(getState(), date, now));
+  }
+  return fired;
 }

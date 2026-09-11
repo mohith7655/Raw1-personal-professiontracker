@@ -33,4 +33,36 @@ describe('hashed', () => {
   it('is stable applied twice, since a rendered label can be re-rendered', () => {
     expect(hashed(hashed('gym'))).toBe('#gym');
   });
+
+  /**
+   * A tag is written the way a hashtag is written.
+   *
+   * Labels typed on different days came out as "#Sleep #meal #Workout" — the
+   * same kind of thing in three shapes, which reads as three kinds of thing.
+   * Lower case is the one form that does not depend on how carefully somebody
+   * was typing.
+   */
+  describe('case', () => {
+    it('draws a tag in lower case however it was typed', () => {
+      expect(hashed('Sleep')).toBe('#sleep');
+      expect(hashed('WORKOUT')).toBe('#workout');
+      expect(hashed('Deep Work')).toBe('#deep work');
+    });
+
+    it('folds the case of a hash somebody typed themselves too', () => {
+      expect(hashed('#Habits')).toBe('#habits');
+    });
+
+    it('is still stable applied twice', () => {
+      expect(hashed(hashed('Sleep'))).toBe('#sleep');
+    });
+
+    it('changes only what is drawn, never what is stored', () => {
+      // The label is the user's word. This is how it is shown, and renaming a
+      // tag still offers back exactly what they typed — see `TagsScreen`.
+      const label = 'Deep Work';
+      expect(hashed(label)).toBe('#deep work');
+      expect(label).toBe('Deep Work');
+    });
+  });
 });

@@ -3,8 +3,9 @@ import React from 'react';
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { extractEntries, isApiConfigured, summariseMeeting, transcribe } from '../ai';
+import { extractEntries, summariseMeeting, transcribe } from '../ai';
 import { describe, restamp, spokenAs, type SpokenEntry } from '../lib/extract';
+import { whyUnheard, type Unheard } from '../lib/heard';
 import {
   headingOf,
   meetingOf,
@@ -202,33 +203,35 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   const finish = React.useCallback(async () => {
     setPhase('transcribing');
     let words = '';
+    /** Why there are no words, when there are none. */
+    let unheard: Unheard | null = null;
     let broke = false;
 
     try {
       live.current = false;
       await recorder.stop();
-      const uri = recorder.uri;
-      const clip = uri ? await readClip(uri) : null;
-      words = (clip ? await transcribe(clip.base64, clip.mime) : null) ?? '';
+      const got = await readClip(recorder.uri ?? '');
+      if ('why' in got) {
+        unheard = got.why;
+      } else {
+        const heard = await transcribe(got.clip.base64, got.clip.mime);
+        if ('text' in heard) words = heard.text;
+        else unheard = heard.why;
+      }
     } catch {
       broke = true;
     } finally {
       await closeMic();
     }
 
-    // Silence, breakage and a build with no server all read the same from
-    // here, so say which it was. The third is the one worth naming: it is not
-    // a failure of this recording but of how the app was built, and "Nothing
-    // to transcribe" sent people looking at their microphone for it.
+    // Every way this ends without words used to read the same from here, and
+    // "Nothing to transcribe" is only true of the last of them. A build with
+    // no server, a clip that never got written, a request that never landed —
+    // all of them sent people looking at a microphone that was working. See
+    // `Unheard` for the whole list and what each one says.
     if (!words) {
       if (alive.current) {
-        toast(
-          !isApiConfigured
-            ? 'Voice needs a server — set EXPO_PUBLIC_API_URL'
-            : broke
-              ? 'Transcription failed'
-              : 'Nothing to transcribe',
-        );
+        toast(broke ? 'Transcription failed' : whyUnheard(unheard ?? 'silent'));
         onClose();
       }
       return;

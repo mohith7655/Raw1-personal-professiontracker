@@ -5,6 +5,7 @@ import { Chronogram } from '../components/Chronogram';
 import { Card, EmptyState, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { emotionLabel } from '../lib/emotion';
+import { withEnergyFaces } from '../lib/energy';
 import { clockNow, hoursLabel, shortDate } from '../lib/date';
 import { dayHeading } from '../lib/group';
 import { deepRatio } from '../lib/sleep';
@@ -112,9 +113,16 @@ function PersonalDay({ state, date }: { state: ReturnType<typeof useStore>; date
           meals.map((meal, i) => (
             <View key={meal.id} style={[styles.row, i > 0 && styles.divider]}>
               <Text style={styles.rowTime}>{meal.time}</Text>
-              <Text style={styles.rowBody}>
-                {meal.kind ? `${MEAL_LABEL[meal.kind]} · ${meal.text}` : meal.text}
-              </Text>
+              {/* The entry, and under it whatever was added by hand after the
+                  fact — the same shape a person's note already reads in, and
+                  for the same reason: it is about the record rather than part
+                  of it. See `Idea.aside`. */}
+              <View style={styles.rowStack}>
+                <Text style={styles.rowBody}>
+                  {meal.kind ? `${MEAL_LABEL[meal.kind]} · ${meal.text}` : meal.text}
+                </Text>
+                {!!meal.aside && <Text style={styles.caption}>{meal.aside}</Text>}
+              </View>
             </View>
           ))
         )}
@@ -135,6 +143,7 @@ function PersonalDay({ state, date }: { state: ReturnType<typeof useStore>; date
                 <Text style={styles.caption} numberOfLines={2}>
                   {person.note}
                 </Text>
+                {!!person.aside && <Text style={styles.caption}>{person.aside}</Text>}
               </View>
               {person.followedUp && <Text style={styles.check}>✓</Text>}
             </View>
@@ -162,7 +171,12 @@ function ProfessionalDay({ state, date }: { state: ReturnType<typeof useStore>; 
           meetings.map((meeting, i) => (
             <View key={meeting.id} style={[styles.row, i > 0 && styles.divider]}>
               <Text style={styles.rowTime}>{meeting.time}</Text>
-              <Text style={[styles.rowBody, meeting.attended && styles.faded]}>{meeting.title}</Text>
+              <View style={styles.rowStack}>
+                <Text style={[styles.rowBody, meeting.attended && styles.faded]}>
+                  {meeting.title}
+                </Text>
+                {!!meeting.aside && <Text style={styles.caption}>{meeting.aside}</Text>}
+              </View>
               {meeting.attended && <Text style={styles.check}>✓</Text>}
             </View>
           ))
@@ -179,7 +193,10 @@ function ProfessionalDay({ state, date }: { state: ReturnType<typeof useStore>; 
           tasks.map((task, i) => (
             <View key={task.id} style={[styles.row, i > 0 && styles.divider]}>
               <Text style={styles.rowTime}>{clockNow(new Date(task.ts))}</Text>
-              <Text style={[styles.rowBody, task.done && styles.struck]}>{task.text}</Text>
+              <View style={styles.rowStack}>
+                <Text style={[styles.rowBody, task.done && styles.struck]}>{task.text}</Text>
+                {!!task.aside && <Text style={styles.caption}>{task.aside}</Text>}
+              </View>
             </View>
           ))
         )}
@@ -195,7 +212,15 @@ function ProfessionalDay({ state, date }: { state: ReturnType<typeof useStore>; 
           ideas.map((idea, i) => (
             <View key={idea.id} style={[styles.row, i > 0 && styles.divider]}>
               <Text style={styles.rowTime}>{clockNow(new Date(idea.ts))}</Text>
-              <Text style={[styles.rowBody, styles.mono]}>{idea.text}</Text>
+              <View style={styles.rowStack}>
+                {/* Read the same way the timeline reads it — an energy answer
+                    is a face here too, or the same record says two things on
+                    two pages. See `withEnergyFaces`. */}
+                <Text style={[styles.rowBody, styles.mono]}>
+                  {withEnergyFaces(state, idea.text)}
+                </Text>
+                {!!idea.aside && <Text style={styles.caption}>{idea.aside}</Text>}
+              </View>
             </View>
           ))
         )}

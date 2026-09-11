@@ -1,4 +1,4 @@
-import { daysLabel, type Place, type State, type Trigger } from '../types';
+import { clampStay, daysLabel, type Place, type State, type Trigger } from '../types';
 import { anchorTime } from './asks';
 import { fromMinutes, minutesOfDay } from './date';
 
@@ -94,14 +94,32 @@ export function describe(state: State, trigger: Trigger): TriggerLine {
   }
 
   const place = placeOf(state, trigger.when.placeId);
-  const verb = trigger.when.on === 'arrive' ? 'arriving at' : 'leaving';
   const wait = trigger.when.after > 0 ? `${spanLabel(trigger.when.after)} after ` : 'On ';
+  /**
+   * A stay reads off the place's own timer, so the phrase names the length
+   * rather than the crossing: "after 45m at the gym" is what was set, where
+   * "on staying at the gym" is not a thing anyone said.
+   *
+   * A place with no timer is the one broken case this line has to carry: the
+   * trigger is set up, switched on, and can never fire, and the only place
+   * that is visible is here.
+   */
+  const stayed = place && clampStay(place.stayMinutes);
+  const phrase =
+    trigger.when.on === 'stay'
+      ? stayed === undefined
+        ? `After your time at ${place?.name} — no time set yet`
+        : `${wait === 'On ' ? 'After ' : wait}${spanLabel(stayed)} at ${place?.name}`
+      : `${wait}${trigger.when.on === 'arrive' ? 'arriving at' : 'leaving'} ${place?.name}`;
   return {
     trigger,
     at: null,
-    when: place ? `${wait}${verb} ${place.name}` : 'That place has been deleted',
+    when: place ? phrase : 'That place has been deleted',
     count,
-    broken: !place || (trigger.askIds.length > 0 && count === 0),
+    broken:
+      !place ||
+      (trigger.when.on === 'stay' && stayed === undefined) ||
+      (trigger.askIds.length > 0 && count === 0),
   };
 }
 
@@ -115,6 +133,13 @@ export function describe(state: State, trigger: Trigger): TriggerLine {
  */
 export function crossingLabel(trigger: Trigger): string | null {
   if (trigger.when.kind !== 'place') return null;
+  if (trigger.when.on === 'stay') {
+    // The length lives on the place, which this does not have — so it says
+    // what the trigger waits for and leaves the number to `describe`.
+    return trigger.when.after > 0
+      ? `${spanLabel(trigger.when.after)} after your time there`
+      : 'after your time there';
+  }
   const verb = trigger.when.on === 'arrive' ? 'arriving' : 'leaving';
   return trigger.when.after > 0
     ? `${spanLabel(trigger.when.after)} after ${verb}`

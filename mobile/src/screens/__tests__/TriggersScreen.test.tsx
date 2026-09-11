@@ -40,6 +40,79 @@ describe('routines and places', () => {
 });
 
 /**
+ * What a saved place carries beyond where it is.
+ *
+ * A rating is what you made of it, edited on the place's own row and read back
+ * on it shut — a setting you have to expand a row to see is one you will not
+ * remember making.
+ *
+ * The stay is no longer among them. How long you mean to be somewhere is asked
+ * beside the question that waits on it, which is the Questions screen — see
+ * `PlaceStayField` there, and the tests under "how long a place is timed for".
+ * It still reads back on the shut row, because whether a place is timed at all
+ * is a fact worth seeing in the list of them.
+ */
+describe('a saved place', () => {
+  const openPlace = async () => {
+    const place = actions.addPlace('Gym', '', 51.5, -0.1, 150, 'gym');
+    await open();
+    await fireEvent.press(screen.getByLabelText(/^Places/));
+    await fireEvent.press(screen.getByText('Gym'));
+    return place;
+  };
+
+  const saved = (id: string) => getState().places.find((p) => p.id === id);
+
+  it('reads a stay back on the shut row, wherever it was set', async () => {
+    // Never expanded: set on the Questions screen now, and whether a place is
+    // timed at all is still worth seeing in the list of places.
+    const place = actions.addPlace('Gym', '', 51.5, -0.1, 150, 'gym');
+    actions.updatePlace(place.id, { stayMinutes: 45 });
+    await open();
+    await fireEvent.press(screen.getByLabelText(/^Places/));
+
+    expect(screen.getByText(/⏱ 45m/)).toBeOnTheScreen();
+  });
+
+  it('no longer offers the strip that set it', async () => {
+    await openPlace();
+
+    // Asked twice here once — while naming the place, and per saved row — and
+    // neither is the moment it means anything.
+    expect(screen.queryByLabelText('Spend 45m at Gym')).not.toBeOnTheScreen();
+    expect(screen.queryByText('TIME TO SPEND HERE')).not.toBeOnTheScreen();
+  });
+
+  it('takes a rating out of five, and reads it back shut', async () => {
+    const place = await openPlace();
+
+    await fireEvent.press(screen.getByLabelText('Rate Gym 4 out of 5'));
+
+    expect(saved(place.id)?.rating).toBe(4);
+    expect(screen.getByText(/★★★★/)).toBeOnTheScreen();
+  });
+
+  it('clears the rating on the star already lit', async () => {
+    const place = await openPlace();
+
+    await fireEvent.press(screen.getByLabelText('Rate Gym 3 out of 5'));
+    // The third star now offers the way back rather than the same score again.
+    await fireEvent.press(screen.getByLabelText('Clear the rating on Gym'));
+
+    expect(saved(place.id)?.rating).toBeUndefined();
+  });
+
+  it('leaves a stay alone when the rating changes', async () => {
+    const place = await openPlace();
+    actions.updatePlace(place.id, { stayMinutes: 60 });
+
+    await fireEvent.press(screen.getByLabelText('Rate Gym 5 out of 5'));
+
+    expect(saved(place.id)).toMatchObject({ stayMinutes: 60, rating: 5 });
+  });
+});
+
+/**
  * A time slot says when part of the day happens. How close a place counts, and
  * which questions ride on a slot, are both asked elsewhere now.
  */
@@ -316,5 +389,58 @@ describe('deleting a routine', () => {
     // A question is filed to a routine, not held inside it: it goes back to
     // being asked by the clock rather than away. See `routineSilences`.
     expect(getState().asks.find((a) => a.id === ask.id)).toBeDefined();
+  });
+});
+
+/**
+ * What a place actually raises, on the row that lists it.
+ *
+ * A routine's shut row has said "3 slots · 2 questions · Every day" for a
+ * while. A place's said its address and nothing else, so the one asking four
+ * questions and the one sitting there since it was made read identically —
+ * and the count is the only thing on the row that says whether it is doing
+ * anything.
+ */
+describe('how many questions a place raises', () => {
+  const openPlaces = async () => {
+    await open();
+    await fireEvent.press(screen.getByLabelText(/^Places/));
+  };
+
+  it('counts the questions assigned to it', async () => {
+    const gym = actions.addPlace('Club Studio', '', 51.5, -0.1, 150, 'gym');
+    const ask = actions.addAsk('Did you go to the gym?', '20:00', 'idea')!;
+    actions.updateAsk(ask.id, { placeId: gym.id });
+
+    await openPlaces();
+
+    expect(screen.getByText(/1 question$/)).toBeOnTheScreen();
+  });
+
+  it('counts the ones hung on a fence that watches it', async () => {
+    const gym = actions.addPlace('Club Studio', '', 51.5, -0.1, 150, 'gym');
+    const a = actions.addAsk('How was the workout?', '20:00', 'idea')!;
+    const b = actions.addAsk('Did you stretch?', '20:05', 'idea')!;
+    actions.addTrigger(
+      '10 min after leaving Club Studio',
+      { kind: 'place', placeId: gym.id, on: 'leave', after: 10 },
+      [a.id, b.id],
+      {},
+    );
+
+    await openPlaces();
+
+    expect(screen.getByText(/2 questions$/)).toBeOnTheScreen();
+  });
+
+  it('says nothing rather than "0 questions" on a place nothing uses', async () => {
+    actions.addPlace('Club Studio', '', 51.5, -0.1, 150, 'gym');
+
+    await openPlaces();
+
+    // A place made and not yet hung on is the ordinary case, not a gap to be
+    // reported — the same rule the filing line follows.
+    expect(screen.queryByText(/0 questions/)).not.toBeOnTheScreen();
+    expect(screen.getByText('51.5000, -0.1000')).toBeOnTheScreen();
   });
 });

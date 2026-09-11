@@ -128,3 +128,115 @@ describe('newestFirst', () => {
     expect(read.map((e) => e.title)).toEqual(['This morning', 'Yesterday evening']);
   });
 });
+
+/**
+ * A night, and the half a watch cannot measure.
+ *
+ * The hours are the watch's account of the night. How it left you is
+ * `Night.feel`, and why it went that way is `Night.aside` — and neither was
+ * anywhere on the timeline, so a run of five-hour nights read identically
+ * whether they wrecked you or not. That is the whole reason the two scales are
+ * asked for, and the row was throwing the answer away.
+ */
+describe('what a night says on the timeline', () => {
+  const night = () => buildTimeline(getState()).find((event) => event.kind === 'Sleep')!;
+
+  const sleep = (date: string) => {
+    actions.logSleep(8.3, 1, date);
+    return date;
+  };
+
+  it('says the hours, as it always did', () => {
+    sleep('2026-09-10');
+
+    expect(night().title).toBe('8.3h slept');
+    expect(night().detail).toMatch(/1h 00m deep/);
+  });
+
+  it('says how the night left you, once it has been said', () => {
+    const date = sleep('2026-09-10');
+
+    actions.setNightFeel(date, { mood: 4, energy: 2 });
+
+    // The faces, not the words for them. Told apart without labels because
+    // the two scales do not share a set of glyphs — mood is the faces, energy
+    // is the monkeys — which is the pairing the check-in timeline has always
+    // drawn beside the hours of this same night.
+    expect(night().detail).toContain('🙂');
+    expect(night().detail).toContain('🐒');
+  });
+
+  it('leaves a scale off rather than guessing at it', () => {
+    const date = sleep('2026-09-10');
+
+    actions.setNightFeel(date, { mood: 4 });
+
+    // A night measured and never rated is a shorter line, not a line with a
+    // gap in it — and certainly not one claiming an energy nobody gave.
+    expect(night().detail).toContain('🙂');
+    for (const monkey of ['🙈', '🐒', '🦧', '🐵', '🦍']) {
+      expect(night().detail).not.toContain(monkey);
+    }
+  });
+
+  it('carries the note written about it', () => {
+    const date = sleep('2026-09-10');
+
+    actions.setNightAside(date, 'Cat woke me at four');
+
+    expect(night().aside).toBe('Cat woke me at four');
+  });
+
+  it('drops the note when it is emptied rather than storing a blank', () => {
+    const date = sleep('2026-09-10');
+    actions.setNightAside(date, 'Cat woke me at four');
+
+    actions.setNightAside(date, '   ');
+
+    expect(night().aside).toBeUndefined();
+    expect(getState().nights[0].aside).toBeUndefined();
+  });
+});
+
+/**
+ * What survives a night being measured again.
+ *
+ * The watch corrects its own numbers and has nothing to say about how the
+ * night felt or what was written about it. Both are answers somebody gave, and
+ * the next sync must not wipe them.
+ */
+describe('a note on a night that gets re-measured', () => {
+  const NIGHT = {
+    date: '2026-09-10',
+    total: 8.3,
+    deep: 1,
+    bed: '00:40',
+    wake: '08:59',
+    source: 'health' as const,
+  };
+
+  it('rides across a fresh read from the watch', () => {
+    actions.importNights([NIGHT]);
+    actions.setNightAside(NIGHT.date, 'Cat woke me at four');
+    actions.setNightFeel(NIGHT.date, { mood: 2 });
+
+    actions.importNights([{ ...NIGHT, total: 7.9, deep: 0.8 }]);
+
+    const kept = getState().nights.find((n) => n.date === NIGHT.date)!;
+    expect(kept.total).toBe(7.9);
+    expect(kept.aside).toBe('Cat woke me at four');
+    expect(kept.feel?.mood).toBe(2);
+  });
+
+  it('rides across the hours being corrected by hand', () => {
+    actions.importNights([NIGHT]);
+    actions.setNightAside(NIGHT.date, 'Cat woke me at four');
+
+    actions.setNightHours(NIGHT.date, '01:00', '08:00');
+
+    const kept = getState().nights.find((n) => n.date === NIGHT.date)!;
+    expect(kept.bed).toBe('01:00');
+    expect(kept.aside).toBe('Cat woke me at four');
+  });
+});
+

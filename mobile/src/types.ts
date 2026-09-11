@@ -49,8 +49,29 @@ export const FEEL_SCALE = [1, 2, 3, 4, 5] as const;
 export const MOOD_FACES = ['😢', '🙁', '😐', '🙂', '😄'];
 export const MOOD_WORDS = ['Rough', 'Low', 'Okay', 'Good', 'Great'];
 
-export const ENERGY_FACES = ['🪫', '🥱', '😐', '⚡', '🚀'];
-export const ENERGY_WORDS = ['Drained', 'Tired', 'Okay', 'Charged', 'Buzzing'];
+/**
+ * Energy, as five monkeys.
+ *
+ * The old row was five unrelated pictures — a flat battery, a yawn, a neutral
+ * face, a lightning bolt, a rocket — which asked the eye to rank a battery
+ * against a rocket and gave it nothing to rank them by. One creature through
+ * five states is a scale you read rather than decode: the same animal, slumped
+ * to upright to unstoppable.
+ *
+ * It also stops the middle of this row being the identical `😐` as the middle
+ * of the mood row, which is the one place the two scales could be mistaken for
+ * each other.
+ *
+ * ── One caveat ──────────────────────────────────────────────────────────
+ * The orangutan is Emoji 12.0, which Android only carries from 10 onwards.
+ * This app's `minSdkVersion` is 26 — Android 8 — so on an 8 or a 9 the middle
+ * step draws as an empty box. Every other face here is Emoji 3.0 or older and
+ * safe to the floor. Worth knowing before this row is redrawn: the whole
+ * usable monkey set below Emoji 12 is `🙈 🙉 🙊 🐒 🐵 🦍`, and the three
+ * see/hear/speak faces are too alike to read as separate steps.
+ */
+export const ENERGY_FACES = ['🙈', '🐒', '🦧', '🐵', '🦍'];
+export const ENERGY_WORDS = ['Dead', 'Low', 'Okay', 'High', 'Max'];
 
 /**
  * Kept for the days already tagged with them.
@@ -95,6 +116,18 @@ export type Night = {
    * both.
    */
   feel?: DayFeel;
+  /**
+   * A line written about the night, in words a scale cannot hold.
+   *
+   * "Cat woke me at four", "first night off the new pillow" — the reason a
+   * number was what it was. The watch measures hours and `feel` scores how
+   * they left you; neither can say why, and why is the half worth reading back
+   * when a run of bad nights needs explaining.
+   *
+   * Like `feel`, it is not a measurement, so it survives the hours being
+   * corrected by hand and re-read from the watch — see `importNights`.
+   */
+  aside?: string;
 };
 
 /**
@@ -165,6 +198,20 @@ export type SleepSync = {
    * they are allowed to.
    */
   off?: boolean;
+  /**
+   * Whether the offer to connect has been waved away.
+   *
+   * The app offers once, where the watch's data would have gone — see
+   * `ConnectHealth` — rather than leaving the connection to be discovered in
+   * Account. "Not now" has to stick, or an offer shown wherever it is relevant
+   * becomes an offer shown constantly.
+   *
+   * Deliberately not the same as `off`. `off` is a working sync switched off
+   * and means "do not read"; this is an offer declined before there was
+   * anything to switch, and the Account toggle still connects normally. A
+   * refusal here is never read as consent withdrawn.
+   */
+  declined?: boolean;
 };
 
 export const DEFAULT_SLEEP_SYNC: SleepSync = { enabled: false, lastAt: null };
@@ -191,6 +238,8 @@ export type Meal = {
   time: string;
   text: string;
   kind?: MealKind;
+  /** A line added by hand after the fact — see `Idea.aside`. */
+  aside?: string;
   /** Ids from `state.tags`. Absent on everything filed before tags existed. */
   tagIds?: string[];
   /**
@@ -220,6 +269,8 @@ export type Person = {
   followedUp: boolean;
   /** Local notification id, so closing a follow-up can cancel its reminder. */
   reminderId?: string | null;
+  /** A line added by hand after the fact — see `Idea.aside`. */
+  aside?: string;
   /** Ids from `state.tags` — a person is labelled like anything else. */
   tagIds?: string[];
   /**
@@ -237,6 +288,24 @@ export type Idea = {
   id: string;
   ts: number;
   text: string;
+  /**
+   * A line added by hand after the fact, kept apart from the entry itself.
+   *
+   * The text above is the record of what was captured — what was said in an
+   * interview, or typed at the sheet. This is what the person added afterwards
+   * looking at it, and the two are different kinds of thing: one is testimony,
+   * the other is an annotation on it. Folded together they read as one
+   * statement, and a month later there is no telling which half was said.
+   *
+   * Called `aside` rather than `note` because `note` is already the *body* on
+   * `Person` and `Meeting` — the capture kept whole — and one word meaning
+   * both the record and a remark about the record is the confusion this field
+   * exists to avoid.
+   *
+   * Absent on everything filed before this, and on every entry nobody chose to
+   * annotate, which is most of them.
+   */
+  aside?: string;
   tagIds?: string[];
   /**
    * The routine that raised the question this answers — see `Routine`.
@@ -253,6 +322,8 @@ export type Task = {
   ts: number;
   text: string;
   done: boolean;
+  /** A line added by hand after the fact — see `Idea.aside`. */
+  aside?: string;
   tagIds?: string[];
   /**
    * The routine that raised the question this answers — see `Routine`.
@@ -278,6 +349,8 @@ export type Meeting = {
    * else, which is how every meeting filed before this read.
    */
   note?: string;
+  /** A line added by hand after the fact — see `Idea.aside`. */
+  aside?: string;
   /** Ids from `state.tags`. */
   tagIds?: string[];
   /**
@@ -368,7 +441,18 @@ export function daysLabel(days: Days): string {
  * Absent means nothing has been attached, which is every built-in until
  * someone says otherwise.
  */
-export type AskResponseFormat = 'text' | 'yesno' | 'rating' | 'choice';
+/**
+ * How a question is answered.
+ *
+ * `energy` is a scale rather than a count, and it is deliberately its own
+ * format rather than a `rating` that happens to be about energy. A rating
+ * writes a number onto the record — "3" out of five of something unnamed —
+ * where a scale writes a level, and the level is the thing worth reading back
+ * a month later. See `energyAnswer` for what it puts on the record, and
+ * `Ask.withEnergy` for the other, older way energy reaches a question: pinned
+ * *beside* an answer rather than being one.
+ */
+export type AskResponseFormat = 'text' | 'yesno' | 'rating' | 'choice' | 'energy';
 
 export type FlowStep = {
   id: string;
@@ -412,6 +496,135 @@ export const DEFAULT_VOICE: Voice = 'alloy';
  * at the end of the run, on the entry, not here: filing is about the thing
  * that was said, and the template does not know it yet.
  */
+/**
+ * A rule that writes into the journal without being asked.
+ *
+ * The third kind of question, and the one that is not a question: a simple
+ * question asks you something, a detailed one asks you several, and this one
+ * asks the phone. Sleep has always arrived this way — the watch records it,
+ * Health Connect hands it over, and the journal has a night in it before
+ * anybody is awake to be asked — and an automation is that arrangement offered
+ * for everything else the phone already knows.
+ *
+ * Two halves, and they are deliberately the shape of a sentence: WHEN
+ * something is so, THEN record this. Neither half is much use alone — a
+ * condition with nothing behind it is a notification, and an action with no
+ * condition is just an entry — so they are written together and stored
+ * together.
+ */
+export type Automation = {
+  id: string;
+  /** What the rule is called on its row. Never shown on what it files. */
+  label: string;
+  /**
+   * A rule that is off is never evaluated and never fires.
+   *
+   * The same switch a question carries, for the same reason: a rule you are
+   * unsure about wants turning off for a week, and deleting it loses the
+   * wording you spent ten minutes on.
+   */
+  enabled: boolean;
+  when: AutomationWhen;
+  then: AutomationThen;
+  /**
+   * The hour of the day's final pass — see `runAutomations`.
+   *
+   * A rule is evaluated twice: the moment the watch's figures land, so the
+   * entry is there by the time you look, and once more at this hour, because
+   * a day's numbers are not finished until the day is. Absent means the data
+   * pass alone, which is right for a rule watching a crossing rather than a
+   * total.
+   */
+  at?: string;
+  /** The days it runs on. Absent is every day — the same rule `Ask.days` uses. */
+  days?: number[];
+  /** The heading what it files lands under. */
+  categoryId?: string;
+  /** The labels it carries, alongside the heading. */
+  tagIds?: string[];
+};
+
+/**
+ * The measures a rule can watch.
+ *
+ * Every one of them is a field of `DayMetrics` or of `Night`, so a rule can
+ * only ever be written about something the phone actually records. Offering
+ * more than that would be a builder that lets you write a rule which can never
+ * be true.
+ */
+export const AUTOMATION_MEASURES = [
+  'steps',
+  'distance',
+  'floors',
+  'activeCalories',
+  'exerciseMinutes',
+  'restingHr',
+  'hrv',
+  'spo2',
+  'hydration',
+  'sleepHours',
+  'deepHours',
+] as const;
+
+export type AutomationMeasure = (typeof AUTOMATION_MEASURES)[number];
+
+/** What each measure is called, and the unit it is read in. */
+export const MEASURE_LABEL: Record<AutomationMeasure, string> = {
+  steps: 'Steps',
+  distance: 'Distance (m)',
+  floors: 'Floors',
+  activeCalories: 'Active calories',
+  exerciseMinutes: 'Exercise (min)',
+  restingHr: 'Resting heart rate',
+  hrv: 'HRV (ms)',
+  spo2: 'Blood oxygen (%)',
+  hydration: 'Water (ml)',
+  sleepHours: 'Sleep (hours)',
+  deepHours: 'Deep sleep (hours)',
+};
+
+/**
+ * What has to be so for a rule to fire.
+ *
+ * `recorded` is the plain case and the one the whole feature was asked for:
+ * the watch reported this at all. The two comparisons are for the rules worth
+ * writing about a number rather than about its arrival — a long walk, a night
+ * under six hours.
+ */
+export type AutomationWhen =
+  | { kind: 'metric'; measure: AutomationMeasure; test: 'recorded' }
+  | { kind: 'metric'; measure: AutomationMeasure; test: 'over' | 'under'; value: number }
+  /** Arriving at or leaving a place — the fences the app already watches. */
+  | { kind: 'place'; placeId: string; on: 'arrive' | 'leave' }
+  /** Every block of a routine having been through — the day's shape, not a clock. */
+  | { kind: 'routine'; routineId: string };
+
+/**
+ * What a rule does once it is true.
+ *
+ * Filing an entry is the automatic half — the journal gains a line nobody
+ * typed. Raising a question is the half-automatic one: the phone noticed, and
+ * what it noticed is worth a sentence only you can write. Both were wanted,
+ * and which one a rule is turns on whether the interesting part is the number
+ * or what you make of it.
+ */
+export type AutomationThen =
+  | {
+      kind: 'entry';
+      /** Which of the journal's lists the line lands in. */
+      type: EntryType;
+      /**
+       * What it says, with `{value}` standing in for the measure.
+       *
+       * "Walked {value} steps" rather than a number on its own: a timeline of
+       * bare figures is a timeline you have to remember the rules to read. The
+       * placeholder is filled at the moment it files, so the entry keeps the
+       * figure it was written about even if the day's total moves later.
+       */
+      text: string;
+    }
+  | { kind: 'ask'; question: string };
+
 export type Template = {
   id: string;
   /** What it is called, and what the list of them is read by. */
@@ -422,6 +635,21 @@ export type Template = {
   questions: string[];
   /** The voice that reads them aloud. */
   voice: Voice;
+  /**
+   * Where a run of it files, before a word is said.
+   *
+   * One flat list with the heading among the labels, the same shape a
+   * check-in and a question use — see `lib/filing`. A template is written once
+   * and run many times, and the filing is a fact about the template rather
+   * than a decision to be made again at the end of every run: a Meeting
+   * template files under Work every time, or it was never a Meeting template.
+   *
+   * Absent, and a run starts filed nowhere — which is what every template made
+   * before this did, and still a perfectly good answer. It is where the run
+   * starts, not where it is stuck: the filing card at the end of an interview
+   * still shows these and they can still be taken off.
+   */
+  tagIds?: string[];
 };
 
 export type Ask = {
@@ -609,6 +837,33 @@ export type Place = {
   kind?: PlaceKind;
   /** Ids from `state.tags`, so saved places can be filed with the journal. */
   tagIds?: string[];
+  /**
+   * How long you mean to spend here, in minutes. Absent is no timer.
+   *
+   * The one number about a place the phone cannot work out and the user can:
+   * a radius is a fact about the building, and this is an intention about the
+   * visit. Forty minutes at the gym is a decision, not a measurement, which is
+   * why it is typed rather than inferred from how long past visits ran.
+   *
+   * It belongs to the place rather than to a trigger, because it is the same
+   * intention however many questions happen to be watching the door. Arriving
+   * starts it; the notification is scheduled for the moment it runs out and
+   * cancelled if you leave before then — see `onArrival`.
+   */
+  stayMinutes?: number;
+  /**
+   * What you make of the place, from one star to five. Absent is unrated.
+   *
+   * A judgement rather than a fact, which is why it is a number the user sets
+   * and nothing infers. It sits on the place and not on the visit, because it
+   * answers "is this cafe any good" — a thing that holds across visits — where
+   * a per-visit score would be asking how the last hour went, which is what
+   * the journal itself is for.
+   *
+   * Unrated is the common case and stays cheap: a place is worth saving long
+   * before it is worth an opinion, and nothing in the app requires one.
+   */
+  rating?: number;
 };
 
 /**
@@ -657,6 +912,52 @@ export const PLACE_FALLBACK: PlaceKind = 'other';
 export const DEFAULT_PLACE_RADIUS = 150;
 
 /**
+ * The stays worth offering as a tap, in minutes.
+ *
+ * Presets and not a wheel, because almost every intention anyone has about a
+ * place is one of these: half an hour, an hour, an afternoon. The typed field
+ * beside them is what the list cannot cover — the forty minutes that is
+ * neither thirty nor forty-five — and it is the reason the list can stay
+ * short rather than trying to be complete.
+ */
+export const STAY_PRESETS = [15, 30, 45, 60, 90, 120, 180, 240];
+
+/** Stars a place can be given. Five, because that is the scale everyone already reads. */
+export const MAX_PLACE_STARS = 5;
+
+/**
+ * A star rating made safe to store — or `undefined` for no opinion at all.
+ *
+ * Zero clears rather than storing a nought, because "unrated" and "rated
+ * zero" are different statements and only the first is one anybody means. A
+ * half star rounds to a whole one: the scale has five points and storing 3.5
+ * would put a place somewhere the strip cannot draw or a tap ever reproduce.
+ */
+export function clampStars(stars: number | null | undefined): number | undefined {
+  if (stars === null || stars === undefined) return undefined;
+  if (!Number.isFinite(stars) || stars < 1) return undefined;
+  return Math.min(MAX_PLACE_STARS, Math.max(1, Math.round(stars)));
+}
+
+/** Minutes. Under five a fence cannot resolve the difference; over a day is not a visit. */
+export const MIN_STAY_MINUTES = 5;
+export const MAX_STAY_MINUTES = 1440;
+
+/**
+ * A typed stay, made safe to store — or `undefined` for no timer at all.
+ *
+ * Empty is a real answer here and means "do not time this place", which is why
+ * it clears rather than falling back to a default. Anything else is pulled
+ * into range: a fence that reports a crossing minutes late cannot honour a
+ * two-minute stay, and a notification a week out is not a timer.
+ */
+export function clampStay(minutes: number | null | undefined): number | undefined {
+  if (minutes === null || minutes === undefined) return undefined;
+  if (!Number.isFinite(minutes) || minutes <= 0) return undefined;
+  return Math.round(Math.min(MAX_STAY_MINUTES, Math.max(MIN_STAY_MINUTES, minutes)));
+}
+
+/**
  * What sets a trigger off.
  *
  * `time` is the clock, and it reuses `AskAnchor` so "ten minutes after work
@@ -669,7 +970,25 @@ export const DEFAULT_PLACE_RADIUS = 150;
  */
 export type TriggerWhen =
   | { kind: 'time'; time: string; anchor?: AskAnchor }
-  | { kind: 'place'; placeId: string; on: 'arrive' | 'leave'; after: number };
+  | { kind: 'place'; placeId: string; on: PlaceCrossing; after: number };
+
+/**
+ * What about a visit raises the question.
+ *
+ * `arrive` and `leave` are the two edges of the fence and are what the phone
+ * can actually observe. `stay` is the third thing people mean and neither edge
+ * says: *after the time I meant to spend here* — the forty minutes at the gym,
+ * the hour at the office — which is the moment the visit has happened rather
+ * than merely started.
+ *
+ * It reads the place's own `stayMinutes` rather than carrying a length of its
+ * own, because the stay is one intention about the visit and not one per
+ * question: three questions hanging off "after my hour at the gym" should not
+ * be able to disagree about how long the hour is. A `stay` trigger on a place
+ * with no timer set has nothing to wait for and does not fire — see `planOf`,
+ * and the note the trigger form shows for it.
+ */
+export type PlaceCrossing = 'arrive' | 'leave' | 'stay';
 
 /**
  * A named set of questions and the thing that raises them.
@@ -1041,19 +1360,36 @@ export const DEFAULT_SLOT_TIMES: Record<SlotName, string> = {
 };
 
 /**
- * How a tag reads on screen: a hash, then the label.
+ * How a hashtag reads on screen: a hash, then the word.
  *
- * Only tags, never the categories above them. A category is a heading — the
- * thing a group of labels is filed under — and the two are told apart on every
+ * Tags, and the routine that raises a question — which is written this way in
+ * the line under it, "with each #meals", where the shape is what says at a
+ * glance that this is the thing raising it rather than more prose.
+ *
+ * Never the categories above them, though. A category is a heading — the thing
+ * a group of labels is filed under — and the two are told apart on every
  * screen by being drawn differently. "#Health" alongside "#gym" would flatten
  * a hierarchy the whole filing model rests on.
  *
  * Idempotent, so a label somebody typed with a hash of their own comes back
  * with one hash rather than two, and an empty label stays empty rather than
  * becoming a lone "#".
+ *
+ * ── Lower case, always ──────────────────────────────────────────────────
+ * A tag is written the way a hashtag is written, and a row of them typed on
+ * different days came out as "#Sleep #meal #Workout" — the same kind of thing
+ * in three shapes, which reads as three kinds of thing. Lower case is the one
+ * form that does not depend on how carefully somebody was typing, and it
+ * settles the difference at the only place tags are drawn.
+ *
+ * Case is folded here rather than on the way in, because the label is the
+ * user's word and this is only how it is shown. Renaming a tag still offers
+ * back exactly what they typed, and a tag made as "Deep Work" is still stored
+ * as "Deep Work" — see `TagsScreen`. Categories are untouched: they are drawn
+ * by their own label, never through this.
  */
 export function hashed(label: string): string {
-  const text = label.trim();
+  const text = label.trim().toLowerCase();
   if (!text) return '';
   return text.startsWith('#') ? text : `#${text}`;
 }
@@ -1267,7 +1603,79 @@ export type DialSettings = {
    * appear.
    */
   seatOrder: string[];
+  /**
+   * Which template a seat asks, by key.
+   *
+   * A seat is a shortcut to a recording: tap Idea, the microphone opens, you
+   * say the thing. A template is the other way of getting the same entry — the
+   * questions are read out one at a time and the answers are written up as one
+   * record. Both end in an idea; only one of them asks you anything.
+   *
+   * Held here so the dial can offer either without the seats splitting into
+   * two kinds of seat. The value is a template id, or `DIAL_MIC` for a seat
+   * pinned to the microphone. Absent is the interesting case: a seat with
+   * nothing said about it asks the template that shares its name, which is why
+   * writing a template called "Idea" is all it takes for the Idea seat to
+   * start asking it — see `seatTemplate`.
+   */
+  seatTemplates?: Record<string, string>;
 };
+
+/**
+ * The value that means "this seat opens the microphone, whatever is written".
+ *
+ * A stored sentinel rather than an absent entry, because absent already means
+ * something here: it is the seat that has not been spoken about, which follows
+ * its own name. Turning the asking *off* is a decision, and a decision the
+ * user made has to survive them writing a template with the same name later.
+ */
+export const DIAL_MIC = 'mic';
+
+/**
+ * The template one seat asks, or undefined for a seat that just records.
+ *
+ * The name match is deliberate and is not a guess about intent: a template is
+ * a thing the user wrote and named, and a seat is a word the user chose. Two
+ * of them reading the same word are the same idea said twice — the alternative
+ * is writing "Idea", walking to the dial settings, and pointing the Idea seat
+ * at it, which is a step that exists only because the app declined to notice.
+ *
+ * Anything explicit outranks it, in both directions: a seat may be pointed at
+ * a template with a different name, and may be pinned to the microphone with
+ * `DIAL_MIC` while a template of its name sits right there.
+ *
+ * An empty template is not offered to the name match. A run of one has nothing
+ * to ask and ends the moment it opens, and a seat that flashes a screen and
+ * files nothing reads as the dial being broken; bound by hand it still opens,
+ * because that is a template mid-writing rather than a coincidence of names.
+ *
+ * `custom` is left out for the same reason it records nothing: it is the door
+ * to the capture sheet, and a door does not have a kind to interview about.
+ */
+export function seatTemplate(
+  dial: DialSettings,
+  templates: Template[],
+  seat: DialSeat,
+): Template | undefined {
+  // A seat that *is* a template needs no match and takes no binding: it was
+  // put on the ring by its own name, and the only honest answer to "what does
+  // this ask" is the template it was named for. Deleted, it resolves to
+  // nothing and the seat stops being offered at all — see `dialSeats`.
+  const own = seatTemplateId(seat.key);
+  if (own) return templates.find((t) => t.id === own);
+
+  if (!seat.type) return undefined;
+  const bound = dial.seatTemplates?.[seat.key];
+  if (bound === DIAL_MIC) return undefined;
+  // A binding whose template has been deleted falls to the microphone rather
+  // than back to the name match: the seat was spoken for, and the answer to
+  // "that one" going missing is not "this other one".
+  if (bound) return templates.find((t) => t.id === bound);
+  const named = templates.find(
+    (t) => t.label.trim().toLowerCase() === seat.label.trim().toLowerCase(),
+  );
+  return named && named.questions.length > 0 ? named : undefined;
+}
 
 /**
  * One seat the inner ring can offer.
@@ -1318,6 +1726,9 @@ export const DEFAULT_DIAL: DialSettings = {
   seatFiling: {},
   // The app's order, until it is rearranged.
   seatOrder: [],
+  // Nothing said about which seat asks what, which leaves every seat following
+  // its own name — see `seatTemplate`.
+  seatTemplates: {},
 };
 
 /** What the inner ring may be filled from. Sleep is left out — see `BASICS`. */
@@ -1343,8 +1754,16 @@ export const DIAL_BASICS: { key: string; label: string; type?: EntryType }[] = [
  *
  * Built-ins first so the order the app ships in survives; a made seat is an
  * addition to the vocabulary, not a reshuffle of it.
+ *
+ * Templates come last and are seats in their own right, under a `template:`
+ * key. A template already knows what it is called, which kind it files as and
+ * where it files — see `Template.tagIds` — which is the whole of what a seat
+ * is, so asking the user to make a seat and then point it at the template was
+ * asking them to say the same thing twice. One that asks nothing is left out:
+ * a run of it ends the moment it opens, and a seat that flashes a screen and
+ * files nothing reads as the dial being broken.
  */
-export function dialSeats(dial: DialSettings): DialSeat[] {
+export function dialSeats(dial: DialSettings, templates: Template[] = []): DialSeat[] {
   const filed = (seat: DialSeat): DialSeat => {
     const filing = dial.seatFiling?.[seat.key];
     return {
@@ -1361,7 +1780,18 @@ export function dialSeats(dial: DialSettings): DialSeat[] {
     ...basic,
     label: dial.labels?.[basic.key]?.trim() || basic.label,
   }));
-  const all = [...renamed, ...(dial.customSeats ?? [])].map(filed);
+  // A template's own filing is what the seat files under, unless the dial has
+  // been told otherwise for that seat — the same override every other seat has.
+  const asked: DialSeat[] = templates
+    .filter((template) => template.questions.length > 0)
+    .map((template) => ({
+      key: templateSeatKey(template.id),
+      label: template.label,
+      type: template.type,
+      tagIds: template.tagIds,
+    }));
+
+  const all = [...renamed, ...(dial.customSeats ?? []), ...asked].map(filed);
 
   const order = dial.seatOrder ?? [];
   if (order.length === 0) return all;
@@ -1378,20 +1808,43 @@ export function dialSeats(dial: DialSettings): DialSeat[] {
 }
 
 /**
+ * A template's seat key, and the template id inside one.
+ *
+ * A pair rather than a bare string, because the ring stores keys and nothing
+ * else: a seat that has fallen off the end of `basics` has to be recognisable
+ * as this template's from the key alone, and a template deleted out from under
+ * the ring has to stop resolving rather than resolve to something else.
+ */
+export const TEMPLATE_SEAT = 'template:';
+
+export function templateSeatKey(templateId: string): string {
+  return `${TEMPLATE_SEAT}${templateId}`;
+}
+
+/** The template a seat key names, or undefined for a key that names no template. */
+export function seatTemplateId(key: string): string | undefined {
+  return key.startsWith(TEMPLATE_SEAT) ? key.slice(TEMPLATE_SEAT.length) : undefined;
+}
+
+/**
  * The seats on the ring, nearest the thumb first.
  *
  * `basics` says which seats are on it; the arrangement says in what order. So
  * the ring cannot disagree with the list you arranged it from — there is one
  * order and both read it.
  */
-export function ringSeats(dial: DialSettings): DialSeat[] {
+export function ringSeats(dial: DialSettings, templates: Template[] = []): DialSeat[] {
   const chosen = new Set(dial.basics);
-  return dialSeats(dial).filter((seat) => chosen.has(seat.key));
+  return dialSeats(dial, templates).filter((seat) => chosen.has(seat.key));
 }
 
 /** One seat by key, or undefined once it has been deleted from under a ring. */
-export function dialSeat(dial: DialSettings, key: string): DialSeat | undefined {
-  return dialSeats(dial).find((seat) => seat.key === key);
+export function dialSeat(
+  dial: DialSettings,
+  key: string,
+  templates: Template[] = [],
+): DialSeat | undefined {
+  return dialSeats(dial, templates).find((seat) => seat.key === key);
 }
 
 /**
@@ -1457,6 +1910,23 @@ export type State = {
   asks: Ask[];
   /** Named interviews, run on demand rather than scheduled — see `Template`. */
   templates: Template[];
+  /**
+   * Rules that write into the journal without being asked — see `Automation`.
+   *
+   * Absent on every journal written before they existed, which is why the
+   * readers default it: a rule nobody has written is an empty list, not a
+   * missing field to guard at each use.
+   */
+  automations?: Automation[];
+  /**
+   * Which automations have already fired, by day — `{ '2026-09-12': ['id'] }`.
+   *
+   * The whole of what makes a rule run once rather than every time the app
+   * comes to the foreground. Kept beside the rules rather than on them: a rule
+   * carries what it does, and this is the record of it having been done, which
+   * is a fact about a day.
+   */
+  automationRuns?: Record<string, string[]>;
   /** What the two rings hold when the microphone is held — see `DialSettings`. */
   dial: DialSettings;
   /** Places the phone should recognise, for location triggers. */

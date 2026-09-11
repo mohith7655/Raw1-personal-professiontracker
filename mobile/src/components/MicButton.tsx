@@ -2,7 +2,8 @@ import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from 'expo-
 import React from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { isApiConfigured, transcribe } from '../ai';
+import { transcribe } from '../ai';
+import { whyUnheard } from '../lib/heard';
 import { color, hairline, radius, type } from '../theme';
 import { closeMic, MAX_SECONDS, openMic, readClip } from '../voice';
 import { toast } from './Toast';
@@ -19,10 +20,20 @@ type Phase = 'idle' | 'recording' | 'transcribing';
  */
 export function MicButton({
   onText,
+  onOpen,
   disabled,
   label = 'Speak',
 }: {
   onText: (text: string) => void;
+  /**
+   * Called the moment before the microphone opens.
+   *
+   * For screens with something of their own to quieten first. The interview
+   * reads its questions out loud, and a recorder started over the top of one
+   * records the phone asking the question — so it hushes here rather than
+   * making the reader wait for the voice to finish before they may answer.
+   */
+  onOpen?: () => void;
   disabled?: boolean;
   /** Suppressed while recording, where the elapsed count matters more. */
   label?: string;
@@ -38,12 +49,27 @@ export function MicButton({
   const seconds = Math.floor((status.durationMillis ?? 0) / 1000);
   const pulse = usePulse(phase === 'recording');
 
+  /** Whether this take was ever seen recording. Reset when the next one starts. */
+  const wentLive = React.useRef(false);
+  if (phase === 'recording' && (status.isRecording || (status.durationMillis ?? 0) > 0)) {
+    wentLive.current = true;
+  }
+
+  // Same reason as the sink: the screen re-renders under this callback.
+  const hushFirst = React.useRef(onOpen);
+  hushFirst.current = onOpen;
+
   const start = React.useCallback(async () => {
+    hushFirst.current?.();
     if (!(await openMic())) {
       toast('Microphone permission denied');
       return;
     }
     try {
+      // Cleared before the recorder is touched, not after it is running: a
+      // `prepareToRecordAsync` that throws would otherwise leave the last
+      // take's verdict standing over the next one.
+      wentLive.current = false;
       await recorder.prepareToRecordAsync();
       recorder.record();
       setPhase('recording');
@@ -57,12 +83,23 @@ export function MicButton({
     setPhase('transcribing');
     try {
       await recorder.stop();
-      const uri = recorder.uri;
-      const clip = uri ? await readClip(uri) : null;
-      const text = clip ? await transcribe(clip.base64, clip.mime) : null;
-      if (text) sink.current(text);
-      // A build with no proxy is not a recording that picked up nothing.
-      else toast(isApiConfigured ? 'Nothing to transcribe' : 'Voice needs a server');
+
+      // A take the recorder never once reported as live is a microphone that
+      // never opened, not a room that was quiet. `record()` is a silent no-op
+      // on Android when the recorder is not prepared — it throws nothing, and
+      // the countdown runs on regardless — so this is the only place that
+      // shows up, and it is worth telling apart from a clip that held no words.
+      const got = wentLive.current
+        ? await readClip(recorder.uri ?? '')
+        : ({ why: 'no-clip' } as const);
+      if ('why' in got) {
+        toast(whyUnheard(got.why));
+        return;
+      }
+
+      const heard = await transcribe(got.clip.base64, got.clip.mime);
+      if ('text' in heard) sink.current(heard.text);
+      else toast(whyUnheard(heard.why));
     } catch {
       toast('Transcription failed');
     } finally {

@@ -2,20 +2,21 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Card } from '../components/primitives';
+import { FilingPicker } from '../components/FilingPicker';
 import { FilterRail } from '../components/FilterRail';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
 import { toast } from '../components/Toast';
 import { isApiConfigured } from '../ai';
+import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
 import { hush, say, type Said } from '../speech';
 import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 import {
-  PROFESSIONAL_TYPES,
-  PERSONAL_TYPES,
-  TYPE_LABEL,
+  categoriesOf,
+  hashed,
+  tagsIn,
   VOICES,
-  type EntryType,
   type Template,
   type Voice,
 } from '../types';
@@ -23,8 +24,11 @@ import {
 /**
  * The interviews you have written, and the screen that writes them.
  *
- * A template is a list of questions, a kind of record they file as, and a
- * voice that reads them out. It is deliberately not a question on the
+ * A template is a list of questions, a heading they file under, and a voice
+ * that reads them out. Which of the journal's lists a run becomes is no longer
+ * asked — it files as an Idea, and the heading says what it was about, the
+ * same settlement the new-question form reached. It is deliberately not a
+ * question on the
  * Questions screen — nothing here is scheduled, and a template carrying an
  * hour it never fires at would be a form asking to be filled in for no reason.
  * See `Template`.
@@ -41,12 +45,11 @@ import {
 const WHY: Record<Exclude<Said, 'spoke'>, string> = {
   'no-server': 'No server set for this build, so nothing can be read out.',
   'no-voice': 'The server has no voice endpoint yet — deploy it and this will speak.',
+  // Never shown: a sample stopped on purpose has nothing to explain. Here
+  // because the map is exhaustive over `Said`, which is what makes a new way
+  // of failing impossible to add without a sentence for it.
+  cut: '',
 };
-
-/** The kinds a run can file as. Emotion and sleep answer on their own scales. */
-const KINDS: EntryType[] = [...PROFESSIONAL_TYPES, ...PERSONAL_TYPES].filter(
-  (kind) => kind !== 'emotion' && kind !== 'sleep',
-);
 
 export function TemplatesScreen({
   onBack,
@@ -138,18 +141,66 @@ export function TemplatesScreen({
 }
 
 function TemplateRow({ template, onRun }: { template: Template; onRun: () => void }) {
+  // The headings and labels to pick from live in the store, and this row is
+  // the only part of the screen that reads them.
+  const state = useStore();
   const [open, setOpen] = React.useState(false);
   const [confirming, setConfirming] = React.useState(false);
   const [draft, setDraft] = React.useState('');
   /** Which voice is being previewed, so two taps cannot talk over each other. */
   const [trying, setTrying] = React.useState<Voice | null>(null);
 
+  /** What it files under now, and the heading found among those labels. */
+  const filed = template.tagIds ?? [];
+  const filedUnder = chosenCategory(state, filed);
+
+  /**
+   * The filing, in the words it was chosen by.
+   *
+   * On the shut row rather than only inside the editor, because filing is the
+   * one setting here whose effect lands somewhere else — the questions and the
+   * voice both show up during the run itself, and where the entry ended up
+   * does not. A row saying only how many questions it holds is a template you
+   * have to open to find out where its runs have been going.
+   *
+   * The heading first and bare, its labels after and hashed: the same order
+   * and the same shapes the picker below draws them in, so the shut row and
+   * the open one are recognisably about the same thing.
+   *
+   * Resolved against the pool the picker offers rather than against the ids
+   * alone, so a label deleted from the Tags screen simply stops being listed
+   * instead of showing as a dead id.
+   */
+  const filedIn = React.useMemo(() => {
+    const pool = tagsIn(state.tags, 'question');
+    const named = (template.tagIds ?? [])
+      .map((id) => pool.find((tag) => tag.id === id))
+      .filter((tag): tag is (typeof pool)[number] => tag !== undefined);
+    // The heading to the front, wherever it happens to sit in the list.
+    named.sort((a, b) => Number(b.id === filedUnder) - Number(a.id === filedUnder));
+    return named.map((tag) => (tag.id === filedUnder ? tag.label : hashed(tag.label))).join(' ');
+  }, [filedUnder, state.tags, template.tagIds]);
+
   const count = template.questions.length;
   const inside = [
     count === 0 ? 'No questions yet' : `${count} ${count === 1 ? 'question' : 'questions'}`,
-    `files as ${TYPE_LABEL[template.type].toLowerCase()}`,
+    // The kind is no longer said here, because it is no longer asked — see the
+    // note where the strip used to be. A summary line reporting a setting with
+    // no control behind it is a fact the reader can do nothing with, on the one
+    // row whose whole job is to be skimmed.
     template.voice,
-  ].join(' · ');
+    // Left out entirely when nothing is filed, rather than said as "nowhere":
+    // an unfiled template is the ordinary case, not a gap to be reported.
+    filedIn,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  /** The same list with one label taken on or off it. */
+  const toggleTag = (tagId: string) =>
+    actions.updateTemplate(template.id, {
+      tagIds: filed.includes(tagId) ? filed.filter((id) => id !== tagId) : [...filed, tagId],
+    });
 
   const addQuestion = () => {
     const asked = draft.trim();
@@ -170,7 +221,9 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
     setTrying(voice);
     const how = await say(template.questions[0] ?? `This is ${voice}.`, voice);
     setTrying(null);
-    if (how !== 'spoke') toast(WHY[how]);
+    // 'cut' is another sample already starting — tapping down a list of voices
+    // is how this control is used, and each tap stops the one before it.
+    if (how !== 'spoke' && how !== 'cut') toast(WHY[how]);
   };
 
   /**
@@ -187,6 +240,7 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
       template.voice,
     );
     setTrying(null);
+    if (how === 'cut') return;
     toast(how === 'spoke' ? 'That is what a run will sound like.' : WHY[how]);
   };
 
@@ -287,24 +341,50 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
             </Pressable>
           </View>
 
-          <Text style={styles.eyebrow}>WHAT A RUN FILES AS</Text>
-          <FilterRail>
-            {KINDS.map((kind) => {
-              const on = template.type === kind;
-              return (
-                <Pressable
-                  key={kind}
-                  onPress={() => actions.updateTemplate(template.id, { type: kind })}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: on }}
-                  accessibilityLabel={`Files as ${TYPE_LABEL[kind]}`}
-                  style={[styles.chip, on && styles.chipOn]}
-                >
-                  <Text style={[styles.chipText, on && styles.chipTextOn]}>{TYPE_LABEL[kind]}</Text>
-                </Pressable>
-              );
-            })}
-          </FilterRail>
+          {/* The kind a run files as is no longer asked.
+
+              It was a row of five — Idea, Task, Meeting, Meal, Person — and it
+              is the app's own vocabulary for which of its lists a record lands
+              in, put next to a heading row that is the reader's vocabulary for
+              the same thing. Two rows, two sets of words, one decision, and
+              picking from both meant answering the same question twice in
+              languages that rarely agree.
+
+              The heading below is the answer that is kept, on the same
+              reasoning the new-question form settled on — see the note on
+              `kind` in `QuestionsScreen`, which stopped asking for exactly this
+              and for exactly this reason. A run files as an Idea, and where it
+              belongs is said by the heading it is filed under.
+
+              `Template.type` is untouched. Every template already written keeps
+              whatever it was set to and goes on filing that way; only the
+              control is gone, so nothing already recorded changes shape. */}
+          <Text style={styles.eyebrow}>WHERE A RUN FILES</Text>
+          <FilingPicker
+            categories={categoriesOf(tagsIn(state.tags, 'question'))}
+            tags={offeredTags(tagsIn(state.tags, 'question'))}
+            categoryId={filedUnder}
+            tagIds={filed}
+            // Live from the moment the row is open. Everything else in here is
+            // — the questions, the kind, the voice — and a lock on this one
+            // alone would read as the filing being the dangerous edit, when it
+            // is the only one a run can still undo on its way out.
+            locked={false}
+            // The heading first, and the labels only once there is one. A tag
+            // only means anything inside its own category — two people can
+            // both have "Sleep", one under Health and one under Work — so a
+            // full list of every label in the journal, offered before the
+            // heading that narrows it, is a list where the right word and the
+            // wrong one look identical. The same order the new-question form
+            // asks in, for the same reason.
+            requireCategoryForTags
+            onCategory={(categoryId) =>
+              actions.updateTemplate(template.id, {
+                tagIds: withCategory(state, filed, categoryId),
+              })
+            }
+            onToggleTag={toggleTag}
+          />
 
           <View style={styles.voiceHead}>
             <Text style={styles.eyebrow}>THE VOICE THAT ASKS THEM</Text>

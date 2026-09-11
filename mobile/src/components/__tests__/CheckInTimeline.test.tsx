@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, getState, unloadStore, useStore } from '../../store';
 import { CheckInTimeline } from '../CheckInTimeline';
 import type { CheckPoint } from '../../lib/prompts';
@@ -98,8 +99,8 @@ describe('the day, drawn as a bar over a line', () => {
 
     // One row per kind of thing, and the row names every stretch on it — the
     // bars say when, and this is the only thing that says which is which.
-    expect(screen.getByLabelText('Focus: Work, 08:00 to 16:00')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Meals: Lunch, 12:00 to 13:00')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Focus · Workday: Work, 08:00 to 16:00')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Meals · Workday: Lunch, 12:00 to 13:00')).toBeOnTheScreen();
     // The night is one of them, and it leads. It is still washed across the
     // rail, but a wash cannot be labelled, and the hours of it were being
     // said in a floating line of text belonging to no row at all. Two bands,
@@ -164,16 +165,18 @@ describe('the bar, gathered by what each stretch is for', () => {
 
     expect(
       screen.getByLabelText(
-        'Meals: Breakfast, 08:00 to 08:30; Lunch, 12:00 to 13:00; Dinner, 19:00 to 20:00',
+        'Meals · Workday: Breakfast, 08:00 to 08:30; Lunch, 12:00 to 13:00; Dinner, 19:00 to 20:00',
       ),
     ).toBeOnTheScreen();
   });
 
-  it('says Meals once rather than three words for eating', async () => {
+  it('names the row once rather than three words for eating', async () => {
     await openWith(MEALS);
 
+    // The row is named for the routine that owns it — see `rowOwner` — and
+    // named once, whatever the three bars on it are individually called.
     const rows = within(screen.getByTestId('day-icons', { includeHiddenElements: true }));
-    expect(rows.queryAllByText('Meals', { includeHiddenElements: true })).toHaveLength(1);
+    expect(rows.queryAllByText('Workday', { includeHiddenElements: true })).toHaveLength(1);
     for (const gone of ['Breakfast', 'Lunch', 'Dinner']) {
       expect(rows.queryByText(gone, { includeHiddenElements: true })).not.toBeOnTheScreen();
     }
@@ -200,8 +203,8 @@ describe('the bar, gathered by what each stretch is for', () => {
 
     // Work runs straight through lunch. Gathering by kind must not fold the
     // two into one row just because they are next to each other.
-    expect(screen.getByLabelText('Focus: Work, 09:00 to 17:00')).toBeOnTheScreen();
-    expect(screen.getByLabelText(/^Meals: Breakfast/)).toBeOnTheScreen();
+    expect(screen.getByLabelText('Focus · Workday: Work, 09:00 to 17:00')).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Meals · Workday: Breakfast/)).toBeOnTheScreen();
   });
 
   it('takes a second row rather than hiding a block underneath another', async () => {
@@ -211,17 +214,24 @@ describe('the bar, gathered by what each stretch is for', () => {
         ...MEALS.breaks,
         slots: [
           { id: 'm1', label: 'Lunch', time: '12:00', startTime: '12:00', endTime: '13:00', hasEndTime: true, minutes: 0, routineId: 'r1' },
-          { id: 'm2', label: 'Snack', time: '12:15', startTime: '12:15', endTime: '12:30', hasEndTime: true, minutes: 0, routineId: 'r1' },
+          // Named so it lands in the same group as Lunch. "Snack" reads as
+          // personal time and would take a row of its own without ever having
+          // been stacked, which is not what this is about.
+          { id: 'm2', label: 'Dinner', time: '12:15', startTime: '12:15', endTime: '12:30', hasEndTime: true, minutes: 0, routineId: 'r1' },
         ],
       },
     });
 
-    // Overlapping, so they cannot share a track — a block drawn on top of
-    // another is a block that silently disappeared.
-    const rows = within(screen.getByTestId('day-icons', { includeHiddenElements: true }));
-    expect(rows.queryAllByText('Meals', { includeHiddenElements: true })).toHaveLength(1);
+    // Overlapping and the same kind, so they cannot share a track — a block
+    // drawn on top of another is a block that silently disappeared.
+    expect(screen.getAllByTestId('day-bar')).toHaveLength(2);
     expect(screen.getByLabelText(/Lunch, 12:00 to 13:00/)).toBeOnTheScreen();
-    expect(screen.getByLabelText(/Snack, 12:15 to 12:30/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/Dinner, 12:15 to 12:30/)).toBeOnTheScreen();
+
+    // Two rows, one name: the second is a continuation of the same routine's
+    // row, and repeating the word would read as a second routine.
+    const rows = within(screen.getByTestId('day-icons', { includeHiddenElements: true }));
+    expect(rows.queryAllByText('Workday', { includeHiddenElements: true })).toHaveLength(1);
   });
 });
 
@@ -258,7 +268,7 @@ describe('what the night felt like', () => {
     expect(screen.queryByLabelText('Mood: Great')).not.toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText(/^Slept 8h 18m/));
     expect(screen.getByLabelText('Mood: Great')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Energy: Drained')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Energy: Dead')).toBeOnTheScreen();
   });
 
   it('shuts on Done, keeping what was already filed on the way', async () => {
@@ -506,9 +516,17 @@ describe('filing a night', () => {
     await fireEvent.press(screen.getByLabelText('Tag Sleep'));
     actions.addTag('Movement', 'tag', '#333', getState().tags.find((t) => t.label === 'Health')!.id);
 
-    // Chosen: the row is taken, so the list goes under it. Left on the same
-    // line, two chips leave it a few points wide at the right-hand edge — a
-    // scroller showing one clipped letter.
+    // Chosen: the list shuts behind a ＋ rather than staying live under the
+    // thumb — see `railOpen`. A second label is asked for once.
+    expect(screen.queryByLabelText('Tag Movement')).not.toBeOnTheScreen();
+    // The tag was made after the last render, so the ＋ is still drawn against
+    // a list of nothing until the store's change lands.
+    await waitFor(() => expect(screen.getByLabelText('Add another tag')).toBeEnabled());
+    await fireEvent.press(screen.getByLabelText('Add another tag'));
+
+    // Open again, and now under the answers rather than beside the heading:
+    // left on the same line, two chips leave the list a few points wide at the
+    // right-hand edge — a scroller showing one clipped letter.
     await waitFor(() =>
       expect(within(screen.getByTestId('filing-lane')).queryByLabelText('Tag Movement')).toBeNull(),
     );
@@ -596,13 +614,11 @@ describe('why a ticked routine is not on the rail', () => {
         onOpen={() => {}}
       />,
     );
-    await fireEvent.press(screen.getByLabelText('Timeline options'));
-    await fireEvent.press(screen.getByLabelText('Edit Routines'));
-    // The menu closes itself before it acts, on a timer, so the sheet it opens
-    // arrives a beat after the press rather than with it.
-    await waitFor(() =>
-      expect(screen.getByText(/Select which routine bars/)).toBeOnTheScreen(),
-    );
+    // One press, and one sheet. The ⋮ used to open a menu of two items which
+    // both opened this, a half each; the parts of the day and the routines
+    // drawn beside them are read together and now share a page.
+    await fireEvent.press(screen.getByLabelText('Edit the timeline and its routines'));
+    await waitFor(() => expect(screen.getByText('ROUTINES')).toBeOnTheScreen());
   };
 
   /** A routine holding triggers rather than hours — see `adoptTriggers`. */
@@ -694,7 +710,7 @@ describe('a block the scale cannot reach', () => {
       { id: 'late', label: 'Wind down', time: '23:00', startTime: '23:00', endTime: '23:45', hasEndTime: true, minutes: 0, routineId: 'r1', kind: 'personal' },
     ]);
 
-    expect(screen.getByLabelText('Personal: Wind down, 23:00 to 23:45')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Personal · Workday: Wind down, 23:00 to 23:45')).toBeOnTheScreen();
     for (const bar of bars()) {
       expect(parseFloat(bar.left!) + parseFloat(bar.width!)).toBeLessThanOrEqual(100);
     }
@@ -1033,5 +1049,251 @@ describe('the ledger under the bars', () => {
 
     await fireEvent.press(screen.getByLabelText('Show the 1 answered'));
     expect(screen.getByText('ANSWERED')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * Whose stretch of the day this is.
+ *
+ * The rows are gathered by kind, and "Focus" is the app's word for a kind of
+ * block rather than the user's word for the thing they built. A day running
+ * two routines drew one row saying "Focus" over both of them, with nothing on
+ * the card to say which bar belonged to which — the routine has a name and the
+ * block already carries it; it was simply never shown.
+ *
+ * It is drawn under the kind rather than instead of it. Swapping them reads
+ * well with two routines and badly with one, where four rows would all say the
+ * same word in place of four useful ones.
+ */
+describe('which routine a row belongs to', () => {
+  beforeEach(async () => {
+    unloadStore();
+    // The card remembers which routines were unticked, in storage that
+    // outlives a test. An earlier one in this file hides a routine, and a
+    // hidden routine draws no bar — so these would read as the naming being
+    // broken when it was the tick.
+    await AsyncStorage.clear();
+  });
+
+  const open = (state: State) =>
+    render(
+      <CheckInTimeline
+        points={POINTS}
+        state={state}
+        date={TUESDAY}
+        nowAt={13 * 60}
+        waiting={0}
+        onOpen={() => {}}
+      />,
+    );
+
+  it('names the routine in place of the kind, not under it', async () => {
+    await open(STATE);
+
+    // Stacking them put "Focus" over "Work" and "Focus" over "Meals" — the
+    // word two rows share, in the larger type, above the words that tell them
+    // apart. The glyph at the head of the row still says which kind it is.
+    expect(screen.getAllByText('Workday').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Focus')).not.toBeOnTheScreen();
+    expect(screen.queryByText('Meals')).not.toBeOnTheScreen();
+  });
+
+  it('says both when the row is read aloud', async () => {
+    await open(STATE);
+
+    expect(screen.getByLabelText('Focus · Workday: Work, 08:00 to 16:00')).toBeOnTheScreen();
+  });
+
+  /** Two routines whose focus stretches overlap, so they cannot share a lane. */
+  const TWO: State = {
+    ...STATE,
+    routines: [
+      ...STATE.routines,
+      { id: 'r2', label: 'Side project', enabled: true, days: [0, 1, 2, 3, 4, 5, 6] },
+    ],
+    breaks: {
+      ...STATE.breaks,
+      slots: [
+        ...STATE.breaks.slots,
+        { id: 's4', label: 'Build', time: '09:00', startTime: '09:00', endTime: '11:00', hasEndTime: true, minutes: 0, routineId: 'r2', kind: 'focus' as const },
+      ],
+    },
+  };
+
+  it('names each row when two routines could not share one', async () => {
+    await open(TWO);
+
+    // Overlapping, so `laneUp` gives them a row each — and the second is not a
+    // continuation of the first, so it says whose it is rather than staying
+    // blank and handing its bar to the routine named above it.
+    expect(screen.getByLabelText('Focus · Workday: Work, 08:00 to 16:00')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Focus · Side project: Build, 09:00 to 11:00')).toBeOnTheScreen();
+    expect(screen.getByText('Side project')).toBeOnTheScreen();
+  });
+
+  it('names them by their routines rather than twice by their kind', async () => {
+    await open(TWO);
+
+    // Two focus rows, one above the other. Named by kind they both read
+    // "Focus" — the word they share, over nothing that tells them apart.
+    expect(screen.getAllByText('Workday').length).toBeGreaterThan(0);
+    expect(screen.getByText('Side project')).toBeOnTheScreen();
+    expect(screen.queryByText('Focus')).not.toBeOnTheScreen();
+    // Workday owns rows of several kinds here, and they all read "Workday" —
+    // that is the cost of this, and it is the right way round for anybody
+    // running more than one routine. See `rowOwner`.
+    expect(screen.getAllByText('Workday').length).toBeGreaterThan(1);
+  });
+
+  it('still says both when a row is read aloud', async () => {
+    await open(TWO);
+
+    // The kind is dropped from the column, not from the record: the glyph
+    // carries it visually and a screen reader gets nothing from a glyph.
+    expect(screen.getByLabelText(/^Focus · Side project:/)).toBeOnTheScreen();
+  });
+
+  it('says nothing about a routine on a row that holds two of them', async () => {
+    // Side project's stretch moved clear of Workday's, so both fit one lane.
+    // There is no single true name for that row, and picking either would be
+    // a label wrong about half its bars — so it keeps the kind word alone.
+    const shared: State = {
+      ...TWO,
+      breaks: {
+        ...TWO.breaks,
+        slots: TWO.breaks.slots.map((slot) =>
+          slot.id === 's1'
+            ? { ...slot, startTime: '08:00', endTime: '08:45', time: '08:00' }
+            : slot,
+        ),
+      },
+    };
+
+    await open(shared);
+
+    expect(
+      screen.getByLabelText('Focus: Work, 08:00 to 08:45; Build, 09:00 to 11:00'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('Side project')).not.toBeOnTheScreen();
+  });
+});
+
+/**
+ * Two different things on one rail.
+ *
+ * The parts of the day — the ones ticked under Edit Timeline — are the frame
+ * the day is read against; the questions hung along it are what is in the
+ * frame. Drawn at the same height they were indistinguishable, and the frame
+ * disappeared into the things it was framing.
+ */
+describe('the rail’s two heights', () => {
+  const heightOf = (node: { props: Record<string, unknown> }) =>
+    (StyleSheet.flatten(node.props.style as never) as { height?: number }).height;
+
+  beforeEach(async () => {
+    unloadStore();
+    // The card remembers which times were unticked, in storage that outlives a
+    // test — and an unticked time draws no mark at all.
+    await AsyncStorage.clear();
+  });
+
+  it('stands a part of the day taller than a question on it', async () => {
+    await render(<CheckInTimeline points={POINTS} nowAt={13 * 60} waiting={2} onOpen={() => {}} />);
+
+    const slot = heightOf(screen.getAllByTestId('day-slot')[0]);
+    const mark = heightOf(screen.getAllByTestId('day-mark')[0]);
+
+    expect(slot).toBeGreaterThan(mark as number);
+  });
+
+  it('keeps both inside the rail they are drawn on', async () => {
+    await render(<CheckInTimeline points={POINTS} nowAt={13 * 60} waiting={2} onOpen={() => {}} />);
+
+    // 26 is the rail. A mark taller than its own track reads as a bar rather
+    // than a mark, and collides with the day's stretches drawn above it.
+    for (const id of ['day-slot', 'day-mark']) {
+      for (const node of screen.getAllByTestId(id)) {
+        expect(heightOf(node)).toBeLessThan(26);
+      }
+    }
+  });
+
+  it('draws one mark per part of the day that is still ticked', async () => {
+    // Three slots in POINTS — morning, midday, evening — and one trigger,
+    // which is a question rather than a part of the day.
+    await render(<CheckInTimeline points={POINTS} nowAt={13 * 60} waiting={2} onOpen={() => {}} />);
+
+    expect(screen.getAllByTestId('day-slot')).toHaveLength(3);
+    expect(screen.getAllByTestId('day-mark')).toHaveLength(1);
+  });
+});
+
+/**
+ * One sheet, opened directly.
+ *
+ * The ⋮ opened a menu of exactly two items — Edit Timeline and Edit Routines —
+ * and both opened the same sheet showing one half of it. That is a tap spent
+ * choosing between two halves of one question: which parts of the day to draw,
+ * and which routines to draw beside them. They are read together and changed
+ * together, so they share a page and the ⋮ goes straight to it.
+ */
+describe('the timeline settings sheet', () => {
+  const openSheet = async () => {
+    await render(
+      <CheckInTimeline
+        points={POINTS}
+        state={STATE}
+        date={TUESDAY}
+        nowAt={13 * 60}
+        waiting={0}
+        onOpen={() => {}}
+      />,
+    );
+    await fireEvent.press(screen.getByLabelText('Edit the timeline and its routines'));
+  };
+
+  beforeEach(async () => {
+    unloadStore();
+    await AsyncStorage.clear();
+  });
+
+  it('opens on one press, with no menu in between', async () => {
+    await openSheet();
+
+    // Straight there. Nothing to choose before the thing being edited.
+    await waitFor(() => expect(screen.getByText('PARTS OF THE DAY')).toBeOnTheScreen());
+    expect(screen.queryByText('Edit Routines')).not.toBeOnTheScreen();
+  });
+
+  it('shows both halves on the one page', async () => {
+    await openSheet();
+
+    await waitFor(() => expect(screen.getByText('PARTS OF THE DAY')).toBeOnTheScreen());
+    expect(screen.getByText('ROUTINES')).toBeOnTheScreen();
+  });
+
+  it('puts the day’s parts above the routines drawn against them', async () => {
+    await openSheet();
+    await waitFor(() => screen.getByText('PARTS OF THE DAY'));
+
+    // The routines hang off these hours, so choosing which routines to show is
+    // a question about a rail that has to exist first. Matched together and
+    // read back in the order the tree drew them.
+    const heads = screen.getAllByText(/^(PARTS OF THE DAY|ROUTINES)$/);
+    expect(heads.map((node) => node.props.children)).toEqual([
+      'PARTS OF THE DAY',
+      'ROUTINES',
+    ]);
+  });
+
+  it('closes on Done', async () => {
+    await openSheet();
+    await waitFor(() => screen.getByText('PARTS OF THE DAY'));
+
+    await fireEvent.press(screen.getByText('Done'));
+
+    await waitFor(() =>
+      expect(screen.queryByText('PARTS OF THE DAY')).not.toBeOnTheScreen(),
+    );
   });
 });

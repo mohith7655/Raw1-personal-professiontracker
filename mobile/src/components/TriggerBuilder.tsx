@@ -13,8 +13,10 @@ import { color, font, hairline, radius, type } from '../theme';
 import {
   DEFAULT_PLACE_RADIUS,
   PLACE_FALLBACK,
+  clampStay,
   daysLabel,
   type Place,
+  type PlaceCrossing,
   type PlaceKind,
   type Trigger,
   type TriggerWhen,
@@ -57,7 +59,8 @@ export const NEW_PLACE = 'new';
 export type PlaceWhen = {
   /** An id from `state.places`, or `NEW_PLACE` while none is chosen. */
   placeId: string;
-  on: 'arrive' | 'leave';
+  /** Which part of the visit raises it — see `PlaceCrossing`. */
+  on: PlaceCrossing;
   /** Minutes to wait after the crossing. Zero asks on arrival. */
   after: number;
   /**
@@ -89,6 +92,13 @@ export function placeLine(places: Place[], when: PlaceWhen): string | null {
   const place = places.find((p) => p.id === when.placeId);
   if (!place) return null;
   const wait = when.after > 0 ? `${spanLabel(when.after)} after ` : 'On ';
+  if (when.on === 'stay') {
+    // Off the place's own timer, so the line either names the length or says
+    // the one thing wrong with this trigger: there is no length to wait for.
+    const stay = clampStay(place.stayMinutes);
+    if (stay === undefined) return `Set a time to spend at ${place.name} first`;
+    return `${wait === 'On ' ? 'After ' : wait}${spanLabel(stay)} at ${place.name}`;
+  }
   return `${wait}${when.on === 'arrive' ? 'arriving at' : 'leaving'} ${place.name}`;
 }
 
@@ -117,6 +127,15 @@ export function PlaceFields({
   const [busy, setBusy] = React.useState(false);
 
   const saving = state.places.length === 0 || value.placeId === NEW_PLACE;
+
+  /**
+   * The time to spend at the place being pointed at, if it has one.
+   *
+   * Read here so the "spend my time there" option can say what it will wait
+   * for — or say that it will wait for nothing, which is the answer whenever
+   * the place has no timer on it.
+   */
+  const stay = clampStay(state.places.find((p) => p.id === value.placeId)?.stayMinutes);
 
   /**
    * Saves where the phone is standing, and picks it.
@@ -224,14 +243,29 @@ export function PlaceFields({
 
       <Select
         label="When I"
-        title="Arriving or leaving?"
+        title="Which part of the visit?"
         value={value.on}
         options={[
           { value: 'arrive', label: 'Get there' },
           { value: 'leave', label: 'Leave' },
+          {
+            value: 'stay',
+            label: 'Spend my time there',
+            // What it will actually wait for, or why it will wait for nothing.
+            // A trigger that can never fire is worth saying before it is made,
+            // not after a fortnight of silence.
+            note: stay === undefined ? 'No time set on this place' : `After ${spanLabel(stay)}`,
+          },
         ]}
-        onChange={(on) => onChange({ ...value, on: on as 'arrive' | 'leave' })}
+        onChange={(on) => onChange({ ...value, on: on as PlaceCrossing })}
       />
+
+      {value.on === 'stay' && stay === undefined && (
+        <Text style={styles.note}>
+          This place has no time to spend on it yet, so nothing would raise the question. Set one on
+          the place — Triggers, then the place — and this starts working.
+        </Text>
+      )}
 
       <Select
         label="Ask after"
@@ -389,8 +423,15 @@ export function TriggerBuilder({
 /** A name for a trigger the user did not name, read off what it does. */
 export function defaultLabel(when: TriggerWhen, placeName: string | undefined): string {
   if (when.kind === 'time') return `At ${when.time}`;
-  const action = when.on === 'arrive' ? 'Arriving at' : 'Leaving';
   const place = placeName ?? 'a place';
+  if (when.on === 'stay') {
+    // Named off the intention rather than the clock: the number lives on the
+    // place and would go stale in a label the moment it was changed.
+    return when.after && when.after > 0
+      ? `${when.after} min after my time at ${place}`
+      : `After my time at ${place}`;
+  }
+  const action = when.on === 'arrive' ? 'Arriving at' : 'Leaving';
   if (when.after && when.after > 0) {
     return `${when.after} min after ${action.toLowerCase()} ${place}`;
   }

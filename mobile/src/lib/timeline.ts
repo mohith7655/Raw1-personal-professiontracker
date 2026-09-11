@@ -1,5 +1,6 @@
-import type { Domain, State } from '../types';
+import { ENERGY_FACES, MOOD_FACES, type DayMetrics, type Domain, type Night, type State } from '../types';
 import { clockNow, hoursLabel } from './date';
+import { withEnergyFaces } from './energy';
 
 export type TimelineKind = 'Sleep' | 'Emotion' | 'Meal' | 'Person' | 'Meeting' | 'Task' | 'Idea';
 
@@ -27,6 +28,14 @@ export type TimelineEvent = {
   /** Ids from `state.tags`, carried through so a row can wear its labels. */
   tagIds?: string[];
   /**
+   * A line written by hand about the record — see `Idea.aside` and `Night.aside`.
+   *
+   * On the row rather than only inside the record, because a note nobody can
+   * see without opening something is a note that gets written once and never
+   * read again.
+   */
+  aside?: string;
+  /**
    * The routine that raised the question this answers, when one did.
    *
    * Copied off the record rather than resolved to a name here: a routine can
@@ -35,6 +44,76 @@ export type TimelineEvent = {
    */
   routineId?: string;
 };
+
+/**
+ * What the watch measured while you slept, on a line of its own.
+ *
+ * Resting heart rate, HRV and blood oxygen are all recorded overnight and all
+ * attributed to the day the night ended on, which is the day a `Night` is
+ * keyed by — so they belong to this row and to no other. The app has read
+ * them since sleep sync was built and showed them only on the Health tab, for
+ * today, where they answer "how am I now" rather than "what was that night".
+ *
+ * Absent measures are left off rather than dashed, on the same rule the scales
+ * follow: a night the watch did not cover is a shorter row, not a row full of
+ * gaps. Nothing measured at all returns nothing, and the row keeps the one
+ * line it always had.
+ */
+export function measuredLine(body: DayMetrics | undefined): string {
+  if (!body) return '';
+  return [
+    body.restingHr !== undefined ? `♥ ${Math.round(body.restingHr)} bpm` : undefined,
+    body.hrv !== undefined ? `HRV ${Math.round(body.hrv)}ms` : undefined,
+    body.spo2 !== undefined ? `SpO₂ ${Math.round(body.spo2)}%` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/**
+ * What the night was, and how it left you, on one line.
+ *
+ * The hours are the watch's half and the two scales are yours, and the second
+ * half was the one nowhere on the timeline — a run of five-hour nights read
+ * identically whether they wrecked you or not, which is the whole reason
+ * `Night.feel` is asked for. Absent scales are simply left off: a night that
+ * was measured and never rated is a shorter line, not a line with gaps in it.
+ *
+ * `body` adds a second line under it — see `measuredLine`. Two lines rather
+ * than one long one because they are two different kinds of claim: the first
+ * is the night as you and the clock describe it, the second is what a sensor
+ * recorded, and running them together would make one sentence of both.
+ */
+export function sleptLine(night: Night, body?: DayMetrics): string {
+  const mood = night.feel?.mood;
+  const energy = night.feel?.energy;
+  const said = [
+    `${night.bed} → ${night.wake}`,
+    `${hoursLabel(night.deep)} deep`,
+    /**
+     * The two scales as their faces, not as "Mood Good · Energy Okay".
+     *
+     * Four phrases on a line that is read while scanning a fortnight of them,
+     * where two of the four were the app naming its own controls back at the
+     * reader. A face is recognised instead of read — the same reason the
+     * scales are answered with faces rather than numbers — and a run of
+     * nights compared down a column is exactly the job faces are better at.
+     *
+     * Unlabelled, and legible without labels, because the two scales do not
+     * share a set of glyphs: mood is the faces and energy is the monkeys.
+     * That pairing is not invented here — it is what the check-in timeline
+     * has always drawn beside the hours for this same night, so a night now
+     * reads the same on both pages.
+     */
+    mood ? MOOD_FACES[mood - 1] : undefined,
+    energy ? ENERGY_FACES[energy - 1] : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const measured = measuredLine(body);
+  return measured ? `${said}\n${measured}` : said;
+}
 
 export const KIND_DOMAIN: Record<TimelineKind, Domain> = {
   Sleep: 'personal',
@@ -101,7 +180,8 @@ export function buildTimeline(state: State): TimelineEvent[] {
       domain: 'personal',
       kind: 'Sleep',
       title: `${night.total.toFixed(1)}h slept`,
-      detail: `${night.bed} → ${night.wake} · ${hoursLabel(night.deep)} deep`,
+      detail: sleptLine(night, state.metrics[night.date]),
+      aside: night.aside,
     });
   }
 
@@ -132,6 +212,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       title: meal.text,
       tagIds: meal.tagIds,
       routineId: meal.routineId,
+      aside: meal.aside,
     });
   }
 
@@ -151,6 +232,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       closed: person.followedUp,
       tagIds: person.tagIds,
       routineId: person.routineId,
+      aside: person.aside,
     });
   }
 
@@ -171,6 +253,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       closed: meeting.attended,
       tagIds: meeting.tagIds,
       routineId: meeting.routineId,
+      aside: meeting.aside,
     });
   }
 
@@ -189,6 +272,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       closed: task.done,
       tagIds: task.tagIds,
       routineId: task.routineId,
+      aside: task.aside,
     });
   }
 
@@ -205,11 +289,28 @@ export function buildTimeline(state: State): TimelineEvent[] {
       title: idea.text,
       tagIds: idea.tagIds,
       routineId: idea.routineId,
+      aside: idea.aside,
     });
   }
 
+  /**
+   * Energy answers, read back as the face rather than as a count of stars.
+   *
+   * Here rather than on each of the six records that can hold an answer: an
+   * answer files as whichever kind its question was set to — a meal, a task,
+   * an idea — and doing this per kind would mean the same line reading one way
+   * under Meals and another under Ideas. What the reader sees is an event, so
+   * the event is where it is said. `withEnergyFaces` returns the same string
+   * untouched when there are no stars in it, which is almost every row.
+   */
+  const read = events.map((event) => ({
+    ...event,
+    title: withEnergyFaces(state, event.title),
+    ...(event.detail ? { detail: withEnergyFaces(state, event.detail) } : {}),
+  }));
+
   // Newest day first, chronological within the day, all-day entries leading.
-  return events.sort((a, b) =>
+  return read.sort((a, b) =>
     a.date === b.date ? a.time.localeCompare(b.time) : b.date.localeCompare(a.date),
   );
 }

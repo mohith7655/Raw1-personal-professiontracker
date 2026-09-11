@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SpeakDialScreen } from '../SpeakDialScreen';
 import { actions, getState, unloadStore } from '../../store';
-import { dialSeats, ringSeats } from '../../types';
+import { dialSeats, ringSeats, seatTemplate, templateSeatKey } from '../../types';
 
 beforeEach(() => {
   unloadStore();
@@ -277,5 +277,91 @@ describe('what a seat files under', () => {
     actions.removeDialSeat(gym.key);
 
     expect(getState().dial.seatFiling?.[gym.key]).toBeUndefined();
+  });
+});
+
+/**
+ * A template is a seat.
+ *
+ * It already carries a name, a kind and where it files — which is the whole of
+ * what a seat is — so making a seat and then pointing it at the template was
+ * asking the user to say the same thing twice. Put on the ring it asks its
+ * questions instead of opening the microphone, which is the one fact about it
+ * that the word on the chip cannot say, so the chip says it too.
+ */
+describe('templates on the ring', () => {
+  const named = () => dialSeats(getState().dial, getState().templates).map((seat) => seat.label);
+
+  const write = (label: string) => {
+    const template = actions.addTemplate(label, 'meeting')!;
+    actions.addTemplateQuestion(template.id, 'What moved yesterday?');
+    return template;
+  };
+
+  it('offers every written template as a seat, after the app’s own', async () => {
+    write('Standup');
+    await open();
+
+    expect(named()).toContain('Standup');
+    expect(screen.getByLabelText('Add Standup to the dial')).toBeOnTheScreen();
+  });
+
+  it('leaves out a template with nothing to ask', async () => {
+    // A run of one ends the moment it opens, and a seat that flashes a screen
+    // and files nothing reads as the dial being broken.
+    actions.addTemplate('Empty', 'idea');
+    await open();
+
+    expect(named()).not.toContain('Empty');
+  });
+
+  it('puts one on the ring, where it asks rather than records', async () => {
+    const template = write('Standup');
+    await open();
+
+    await fireEvent.press(screen.getByLabelText('Add Standup to the dial'));
+
+    const seat = ringSeats(getState().dial, getState().templates).find(
+      (s) => s.key === templateSeatKey(template.id),
+    );
+    expect(seat).toBeDefined();
+    expect(seatTemplate(getState().dial, getState().templates, seat!)?.id).toBe(template.id);
+  });
+
+  it('carries the template’s own filing onto the seat', async () => {
+    const template = write('Standup');
+    const health = actions.addTag('Health', 'box', '#111', undefined, 'category')!;
+    actions.updateTemplate(template.id, { tagIds: [health.id] });
+    await open();
+
+    const seat = dialSeats(getState().dial, getState().templates).find(
+      (s) => s.key === templateSeatKey(template.id),
+    );
+    expect(seat?.tagIds).toEqual([health.id]);
+  });
+
+  it('has no editor of its own, because everything about it is the template’s', async () => {
+    write('Standup');
+    await open();
+
+    // Name, kind and filing all live on Templates. A second place to change
+    // them is a second answer to disagree with the first.
+    expect(screen.queryByLabelText('Edit Standup')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Edit Mood')).toBeOnTheScreen();
+  });
+
+  it('drops off the ring when the template is deleted', async () => {
+    const template = write('Standup');
+    actions.toggleDialBasic(templateSeatKey(template.id));
+    expect(named()).toContain('Standup');
+
+    actions.removeTemplate(template.id);
+
+    // The key is still in `basics`; it simply resolves to nothing, the same
+    // way a made seat that has been deleted does.
+    expect(named()).not.toContain('Standup');
+    expect(ringSeats(getState().dial, getState().templates).map((s) => s.label)).not.toContain(
+      'Standup',
+    );
   });
 });

@@ -10,11 +10,12 @@ import { TagRow } from '../components/TagRow';
 import { TimeField } from '../components/TimeField';
 import { toast } from '../components/Toast';
 
-import { describe as describeTrigger } from '../lib/triggers';
+import { asksAtPlace } from '../lib/asks';
+import { describe as describeTrigger, spanLabel } from '../lib/triggers';
 import { syncAsks, syncBreaks, syncTriggers } from '../notify';
 // Both live in `components/NewPlace` now: the check-in offers the same card,
 // and one screen owning a control two screens draw is how they drift apart.
-import { KindStrip, NewPlace } from '../components/NewPlace';
+import { KindStrip, NewPlace, StarStrip } from '../components/NewPlace';
 import { actions, getState, useStore } from '../store';
 import { color, font, hairline, nav, radius, type } from '../theme';
 import {
@@ -384,16 +385,6 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
                   actions.toggleTagOn({ kind: 'routine', id: routine.id }, tagId);
                   onChanged();
                 }}
-                onCreate={(label, categoryId) =>
-                  actions.addTag(
-                    label,
-                    'tag',
-                    TAG_COLORS[state.tags.length % TAG_COLORS.length],
-                    categoryId,
-                    'tag',
-                    'routine',
-                  )
-                }
               />
             )}
           </View>
@@ -724,6 +715,9 @@ function PlaceRow({
     .map((id) => state.tags.find((t) => t.id === id)?.label)
     .filter((label): label is string => !!label);
 
+  /** The questions this place raises — assigned to it, or hung on its fence. */
+  const asked = asksAtPlace(state, place.id);
+
   return (
     <View style={!first && styles.divided}>
       <View style={styles.pick}>
@@ -739,6 +733,19 @@ function PlaceRow({
           </Text>
           <Text style={type.small} numberOfLines={1}>
             {place.address || `${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)}`}
+            {/* What it actually raises, said the way a routine says it two
+                sections above. A place with an address and nothing else on the
+                row gives no way to tell the one that asks four questions from
+                the one that has been sitting there since it was made. */}
+            {asked.length > 0
+              ? ` · ${asked.length} ${asked.length === 1 ? 'question' : 'questions'}`
+              : ''}
+            {/* On the closed row, because a timer you have to expand a place to
+                see is one you will not remember setting. */}
+            {place.stayMinutes ? ` · ⏱ ${spanLabel(place.stayMinutes)}` : ''}
+            {/* Drawn rather than counted: four stars is read at a glance where
+                "4/5" is read as a number and then converted. */}
+            {place.rating ? ` · ${'★'.repeat(place.rating)}` : ''}
             {worn.length > 0 ? ` · ${worn.join(' · ')}` : ''}
           </Text>
         </Pressable>
@@ -776,6 +783,17 @@ function PlaceRow({
             }}
           />
 
+          {/* No resync: a rating is an opinion about the place and changes
+              nothing about when the phone watches it. */}
+          <View style={styles.placeStay}>
+            <Text style={styles.sectionHeader}>WHAT I MAKE OF IT</Text>
+            <StarStrip
+              name={place.name}
+              value={place.rating}
+              onChange={(rating) => actions.updatePlace(place.id, { rating })}
+            />
+          </View>
+
           <View style={styles.routineTags}>
             <Pressable
               onPress={() => setTagging((was) => !was)}
@@ -800,16 +818,6 @@ function PlaceRow({
                   actions.toggleTagOnEntry({ kind: 'place', id: place.id }, tagId);
                   onChanged();
                 }}
-                onCreate={(label, categoryId) =>
-                  actions.addTag(
-                    label,
-                    'tag',
-                    TAG_COLORS[state.tags.length % TAG_COLORS.length],
-                    categoryId,
-                    'tag',
-                    'place',
-                  )
-                }
               />
             )}
           </View>
@@ -819,6 +827,9 @@ function PlaceRow({
   );
 }
 
+/** The filter pill's height, and the radius that follows from it. */
+const FILTER_H = 30;
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   topFilterWrapper: {
@@ -827,6 +838,16 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     backgroundColor: color.surface,
   },
+  /**
+   * One capsule of three, built like the day's tally and the tab bar.
+   *
+   * The chosen tab used to be a solid accent pill, which made this the loudest
+   * thing on a screen whose job is to list what is set up — a filter announcing
+   * itself over the routines and places it filters. Lifted out in white on the
+   * sunken ground instead: the same switch the check-in card uses, and the same
+   * one at the foot of the app, so a segmented control reads as a segmented
+   * control wherever it turns up.
+   */
   filterContainer: {
     backgroundColor: color.sunken,
     borderRadius: radius.full,
@@ -838,16 +859,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    borderRadius: radius.full,
+    // Half the pill's height rather than `radius.full`: a radius of 999 on a
+    // box this small is dropped on the Android release build and the pill
+    // comes out square — the same reason the tally and the nav pill say 15.
+    borderRadius: FILTER_H / 2,
     borderWidth: hairline.borderWidth,
     borderColor: 'transparent',
     backgroundColor: 'transparent',
+    height: FILTER_H,
     paddingHorizontal: 14,
-    paddingVertical: 7,
   },
   filterChipActive: {
-    borderColor: color.primary,
-    backgroundColor: color.primary,
+    backgroundColor: color.card,
+    borderColor: color.line,
   },
   filterChipText: {
     ...type.small,
@@ -857,7 +881,7 @@ const styles = StyleSheet.create({
   },
   filterChipTextActive: {
     fontFamily: font.semibold,
-    color: color.onAccent,
+    color: color.ink,
   },
   chipCount: {
     ...type.small,
@@ -865,8 +889,11 @@ const styles = StyleSheet.create({
     fontFamily: font.semibold,
     color: color.inkFaint,
   },
+  // The count on the chosen tab, which now sits on white rather than on the
+  // accent: it goes back to the accent's own ink, which is what a number
+  // beside a word reads as everywhere else in the app.
   chipCountActive: {
-    color: color.primaryFixed,
+    color: color.primary,
   },
   scroll: { flex: 1 },
   // flexGrow, not flex: the container still grows past the viewport when the
@@ -1014,4 +1041,5 @@ const styles = StyleSheet.create({
   routineAddText: { ...type.small, fontSize: 12, color: color.primary },
   pressedRow: { opacity: 0.6 },
   placeKind: { padding: 8 },
+  placeStay: { gap: 8, marginTop: 4 },
 });

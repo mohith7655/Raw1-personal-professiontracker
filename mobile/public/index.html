@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="%LANG_ISO_CODE%">
+  <head>
+    <meta charset="utf-8" />
+    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <title>%WEB_TITLE%</title>
+    <!--
+      Expo's own template, plus a boot panel — see the note over #boot below.
+
+      This file overrides the stock shell because it is present: the CLI reads
+      `public/index.html` and falls back to its own only when there is none
+      (`getTemplateIndexHtmlAsync`). Everything Expo needs from a template is
+      still here and must stay: `<div id="root">`, the `%…%` placeholders, and
+      the closing head and body tags, which is where it injects the stylesheet
+      links and the bundle script.
+
+      Two rules this file has to keep, both because the injection is a plain
+      string replace of the first match rather than anything that understands
+      HTML:
+
+      - the closing head and body tags may not appear anywhere above the real
+        ones, comments included. Write one and the bundle script is injected
+        into the middle of your prose, where it is inert — and the page comes
+        up blank, which is the thing this file exists to prevent.
+      - each `%…%` placeholder is substituted once, so use each of them once.
+    -->
+    <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
+    <style id="expo-reset">
+      /* These styles make the body full-height */
+      html,
+      body {
+        height: 100%;
+      }
+      /* These styles disable body scrolling if you are using <ScrollView> */
+      body {
+        overflow: hidden;
+      }
+      /* These styles make the root element full-height */
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+    </style>
+
+    <style id="boot-style">
+      /* Over the app rather than inside #root: what React does with the
+         children of its own container is React's business, and a panel that
+         has to be cleaned up by the thing it exists to report the failure of
+         is a panel that will still be showing on the day that thing breaks. */
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        padding: 28px;
+        box-sizing: border-box;
+        overflow: auto;
+        background: #f7f8fa;
+        color: #111827;
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+          Helvetica, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      #boot[hidden] {
+        display: none;
+      }
+      #boot-spinner {
+        width: 26px;
+        height: 26px;
+        border: 3px solid #dbeafe;
+        border-top-color: #3b82f6;
+        border-radius: 50%;
+        animation: boot-spin 0.8s linear infinite;
+      }
+      @keyframes boot-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-spinner {
+          animation-duration: 3s;
+        }
+      }
+      #boot-title {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      #boot-note {
+        margin: 0;
+        max-width: 30rem;
+        text-align: center;
+        color: #4b5563;
+      }
+      #boot-detail {
+        max-width: 46rem;
+        width: 100%;
+        margin: 0;
+      }
+      #boot-detail summary {
+        cursor: pointer;
+        color: #4b5563;
+        font-size: 13px;
+      }
+      #boot-detail pre {
+        margin: 8px 0 0;
+        padding: 12px;
+        overflow: auto;
+        max-height: 40vh;
+        border-radius: 8px;
+        border: 1px solid #e5e7eb;
+        background: #fff;
+        color: #b91c1c;
+        font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      #boot-retry {
+        border: 0;
+        border-radius: 8px;
+        padding: 9px 18px;
+        background: #3b82f6;
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #boot.is-error #boot-spinner {
+        display: none;
+      }
+      @media (prefers-color-scheme: dark) {
+        #boot {
+          background: #0b0f19;
+          color: #f3f4f6;
+        }
+        #boot-note,
+        #boot-detail summary {
+          color: #9ca3af;
+        }
+        #boot-detail pre {
+          background: #111827;
+          border-color: #1f2937;
+          color: #fca5a5;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <!-- Use static rendering with Expo Router to support running without JavaScript. -->
+    <noscript>
+      You need to enable JavaScript to run this app.
+    </noscript>
+    <!-- The root element for your Expo app. -->
+    <div id="root"></div>
+
+    <!--
+      What the page says while it has nothing else to say.
+
+      A web build is one `<script>`, and every way that script can fail ends in
+      the same picture: a white rectangle, with the reason in a console panel
+      the reader may not have open. The bundler returning a 500 is the sharpest
+      version of it — the response body is Metro's error as JSON, so the browser
+      refuses to run it for the MIME type and reports neither the 500 nor what
+      caused it anywhere a person would look.
+
+      So the page opens saying it is starting, and stays until the app has
+      actually put something on screen. If the script never arrives, the same
+      panel becomes the error report, with the bundler's own message in it.
+    -->
+    <div id="boot" role="status" aria-live="polite">
+      <div id="boot-spinner"></div>
+      <!-- Not the title placeholder: it is substituted once, and the real
+           <title> above has first claim on it. -->
+      <p id="boot-title">Starting…</p>
+      <p id="boot-note">Building the bundle. The first one after a cache clear takes a while.</p>
+      <details id="boot-detail" hidden>
+        <summary>What went wrong</summary>
+        <pre id="boot-detail-text"></pre>
+      </details>
+      <button id="boot-retry" type="button" hidden>Reload</button>
+    </div>
+
+    <script id="boot-script">
+      /*
+       * Inline and before the bundle, because the bundle is what it watches.
+       * Expo appends its script tags to the end of <body> with `defer`, so
+       * this has run and is listening by the time the first byte of the app is
+       * fetched — an `error` event on a script that never loads has no other
+       * listener to reach.
+       */
+      (function () {
+        var boot = document.getElementById('boot');
+        var title = document.getElementById('boot-title');
+        var note = document.getElementById('boot-note');
+        var detail = document.getElementById('boot-detail');
+        var detailText = document.getElementById('boot-detail-text');
+        var retry = document.getElementById('boot-retry');
+        if (!boot) return;
+
+        /** Once the app is up, or once it has failed, nothing else may speak. */
+        var settled = false;
+
+        /**
+         * How long to wait before saying nothing has happened.
+         *
+         * Longer than it feels like it should be: a cold bundle of this app
+         * takes fifteen seconds or so, and a panel that cries failure over a
+         * build that is merely slow teaches the reader to ignore it.
+         */
+        var PATIENCE_MS = 45000;
+        var timer = setTimeout(function () {
+          fail(
+            'The app has not started yet',
+            'The bundle is taking longer than expected, or the dev server is not running. Check the terminal you started it in.'
+          );
+        }, PATIENCE_MS);
+
+        function done() {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          observer.disconnect();
+          boot.hidden = true;
+          // Removed rather than hidden: it sits over the whole page, and a
+          // fixed overlay left in the document is one CSS mistake away from
+          // being the app's ceiling.
+          if (boot.parentNode) boot.parentNode.removeChild(boot);
+        }
+
+        function fail(heading, explanation, technical) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          observer.disconnect();
+          boot.className = 'is-error';
+          title.textContent = heading;
+          note.textContent = explanation;
+          retry.hidden = false;
+          if (technical) {
+            detailText.textContent = technical;
+            detail.hidden = false;
+          }
+        }
+
+        retry.addEventListener('click', function () {
+          window.location.reload();
+        });
+
+        /*
+         * The app is up the moment it has drawn anything at all.
+         *
+         * Watched rather than polled, and watched on the container rather than
+         * announced by the app itself: nothing in the React tree has to know
+         * this panel exists, so there is no handshake to forget to make when
+         * the entry point is next rewritten.
+         */
+        var root = document.getElementById('root');
+        var observer = new MutationObserver(function () {
+          if (root && root.childNodes.length > 0) done();
+        });
+        if (root) observer.observe(root, { childList: true, subtree: true });
+
+        /**
+         * The reason, out of the bundler's own mouth.
+         *
+         * When Metro cannot build, it answers the bundle request with 500 and
+         * a JSON body describing why. The browser will not run it — wrong MIME
+         * type — and drops the whole thing, so that description exists and is
+         * shown nowhere. Asking for the same URL again gets it back as data,
+         * which is the one thing worth putting on the screen.
+         */
+        function explainBundleFailure(src) {
+          // Guarded and caught, because this runs inside the handler for a
+          // page that is already failing. A `fetch` that is missing or blocked
+          // must not throw here — the plainer message above it is already on
+          // screen, and losing that to an error in the code that was trying to
+          // improve it is the whole white page again.
+          if (typeof fetch !== 'function') return;
+          try {
+            askTheBundler(src);
+          } catch (e) {
+            /* The first, plainer message stands. */
+          }
+        }
+
+        function askTheBundler(src) {
+          fetch(src, { headers: { Accept: 'application/json' } })
+            .then(function (res) {
+              return res.text().then(function (body) {
+                var reason = '';
+                try {
+                  var parsed = JSON.parse(body);
+                  reason = parsed.message || parsed.description || '';
+                } catch (e) {
+                  reason = body.slice(0, 2000);
+                }
+                settled = false; // let the fuller report replace the first one
+                fail(
+                  'The bundler could not build the app',
+                  'Nothing is wrong with the page — the JavaScript never arrived. Fix the error below and this will reload on its own next time.',
+                  'GET ' + src + '\n' + res.status + ' ' + res.statusText + '\n\n' + reason
+                );
+              });
+            })
+            .catch(function () {
+              /* The first, plainer message stands. */
+            });
+        }
+
+        /*
+         * Capture phase: an `error` on a <script> does not bubble, so a
+         * listener on window only hears it on the way down.
+         */
+        window.addEventListener(
+          'error',
+          function (event) {
+            var target = event.target;
+            if (target && target.tagName === 'SCRIPT' && target.src) {
+              var src = target.src;
+              fail(
+                'The app could not be loaded',
+                'Its code failed to load. If the dev server is running, this is usually a build error.',
+                'Failed to load ' + src
+              );
+              explainBundleFailure(src);
+              return;
+            }
+            // A script that loaded and then threw — a syntax error in the
+            // bundle, or something that blew up before the first render.
+            if (event.message) {
+              fail(
+                'The app stopped before it could start',
+                'It loaded but threw on the way up.',
+                event.message +
+                  (event.filename ? '\n' + event.filename + ':' + event.lineno : '') +
+                  (event.error && event.error.stack ? '\n\n' + event.error.stack : '')
+              );
+            }
+          },
+          true
+        );
+
+        window.addEventListener('unhandledrejection', function (event) {
+          // Only while nothing has rendered. Once the app is up, a rejected
+          // promise is the app's own business and covering it with a full
+          // screen panel would be the cure being worse.
+          if (settled) return;
+          var reason = event.reason;
+          fail(
+            'The app stopped before it could start',
+            'Something it was waiting for failed.',
+            (reason && (reason.stack || reason.message)) || String(reason)
+          );
+        });
+      })();
+    </script>
+  </body>
+</html>

@@ -99,3 +99,74 @@ describe('starting Health Connect', () => {
     await expect(health.readDayMetrics(14)).resolves.toEqual([]);
   });
 });
+
+/**
+ * Which day a number belongs to.
+ *
+ * `aggregateGroupByPeriod` slices the window into one-day periods from the
+ * start time and stamps each bucket with the moment it began. Ask at 11:04 for
+ * "the last fourteen days" measured as fourteen times twenty-four hours, and
+ * the buckets run 11:04 to 11:04: this morning's steps land in a bucket
+ * stamped yesterday, and the window ends exactly where today's bucket would
+ * have started, so today gets none at all. The watch looked like it was
+ * syncing a day late. It was reading a day late.
+ */
+describe('the window a day is read from', () => {
+  /** The filter handed to Health Connect on the last call. */
+  const askedFor = () => {
+    const call = mockAggregateGroupByPeriod.mock.calls[0][0] as {
+      timeRangeFilter: { startTime: string; endTime: string };
+    };
+    return call.timeRangeFilter;
+  };
+
+  beforeEach(() => {
+    mockInitialize.mockResolvedValue(true);
+    mockGetGrantedPermissions.mockResolvedValue([
+      { accessType: 'read', recordType: 'Steps' },
+    ]);
+  });
+
+  it('starts at local midnight, so a day’s bucket is that day', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 8, 10, 11, 4));
+    try {
+      await load().readDayMetrics(14);
+    } finally {
+      jest.useRealTimers();
+    }
+
+    const start = new Date(askedFor().startTime);
+    expect([start.getHours(), start.getMinutes(), start.getSeconds()]).toEqual([0, 0, 0]);
+    // Fourteen calendar days back, counted on the calendar rather than in
+    // 86,400,000s — the two disagree either side of a clock change.
+    expect(start.getDate()).toBe(27);
+    expect(start.getMonth()).toBe(7);
+  });
+
+  it('reaches up to now, so today is inside the window at all', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 8, 10, 11, 4));
+    try {
+      await load().readDayMetrics(14);
+    } finally {
+      jest.useRealTimers();
+    }
+
+    const end = new Date(askedFor().endTime);
+    expect(end.getDate()).toBe(10);
+    expect(end.getHours()).toBe(11);
+  });
+
+  it('files a bucket under the day it opened, which is now the right one', async () => {
+    // What Health Connect hands back once the window starts at midnight: one
+    // bucket per calendar day, today's among them and still filling.
+    mockAggregateGroupByPeriod.mockResolvedValue([
+      { result: { COUNT_TOTAL: 9120 }, startTime: '2026-09-09T00:00', endTime: '2026-09-10T00:00' },
+      { result: { COUNT_TOTAL: 3081 }, startTime: '2026-09-10T00:00', endTime: '2026-09-10T11:04' },
+    ]);
+
+    const read = await load().readDayMetrics(14);
+
+    expect(read.find((d) => d.date === '2026-09-10')?.steps).toBe(3081);
+    expect(read.find((d) => d.date === '2026-09-09')?.steps).toBe(9120);
+  });
+});

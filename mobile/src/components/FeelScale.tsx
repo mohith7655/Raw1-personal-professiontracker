@@ -58,6 +58,21 @@ export function FeelScale({
               <Text style={[styles.emoji, value !== undefined && !on && styles.faded]}>
                 {faces[step - 1]}
               </Text>
+              {/* The word under the face, not only in the header.
+                  A picture says which end of the scale it is on and not which
+                  step it is: told they picked "High", nobody can point at the
+                  monkey that meant it. The header still names the answer; this
+                  names the options, which is the half that was missing. */}
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.faceWord,
+                  on && styles.faceWordOn,
+                  value !== undefined && !on && styles.faded,
+                ]}
+              >
+                {words[step - 1]}
+              </Text>
             </Pressable>
           );
         })}
@@ -74,9 +89,13 @@ const styles = StyleSheet.create({
 
   row: { flexDirection: 'row', gap: 6 },
   face: {
+    // Padding rather than a square: the tile is now as tall as what is in it,
+    // and a fixed aspect ratio would crop the word off the bottom on a narrow
+    // phone where five tiles across are not five tiles tall.
     flex: 1,
-    aspectRatio: 1,
-    maxHeight: 52,
+    minHeight: 52,
+    paddingVertical: 7,
+    gap: 1,
     borderRadius: radius.md,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
@@ -85,6 +104,8 @@ const styles = StyleSheet.create({
   },
   faceOn: { borderColor: color.primary, borderWidth: 2, backgroundColor: color.primaryFixed },
   emoji: { fontSize: 24 },
+  faceWord: { ...type.small, fontSize: 9, lineHeight: 12, color: color.inkSoft },
+  faceWordOn: { fontFamily: font.semibold, color: color.primaryInk },
   faded: { opacity: 0.35 },
   pressed: { opacity: 0.7 },
 });

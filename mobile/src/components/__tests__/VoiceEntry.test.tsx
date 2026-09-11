@@ -31,16 +31,20 @@ jest.mock('expo-audio', () => ({
   useAudioRecorderState: () => ({ isRecording: true, durationMillis: 4000, metering: 0 }),
 }));
 
+// Stands in for a recording. `readClip` is mocked, so only the shape matters —
+// the `mock` prefix is what lets a mock factory reach it.
+const mockClip = 'A'.repeat(4000);
+
 jest.mock('../../voice', () => ({
   ...jest.requireActual('../../voice'),
   openMic: jest.fn(async () => true),
   closeMic: jest.fn(async () => {}),
-  readClip: jest.fn(async () => ({ base64: 'aGk=', mime: 'audio/m4a' })),
+  readClip: jest.fn(async () => ({ clip: { base64: mockClip, mime: 'audio/m4a' } })),
 }));
 
 jest.mock('../../ai', () => ({
   isApiConfigured: true,
-  transcribe: jest.fn(async () => SPOKEN),
+  transcribe: jest.fn(async () => ({ text: SPOKEN })),
   // Nothing of the chosen kind found, so the words file whole as a meeting —
   // `pick`'s fallback, which is the path a long spoken meeting actually takes.
   extractEntries: jest.fn(async () => []),
@@ -62,7 +66,7 @@ const ai = jest.requireMock('../../ai');
 
 beforeEach(() => {
   unloadStore();
-  ai.transcribe.mockResolvedValue(SPOKEN);
+  ai.transcribe.mockResolvedValue({ text: SPOKEN });
   ai.extractEntries.mockResolvedValue([]);
   ai.summariseMeeting.mockResolvedValue(SUMMARY);
 });
@@ -179,7 +183,7 @@ describe('a spoken meeting the summary cannot help', () => {
   it('does not stop to ask about a sentence', async () => {
     // `worthSummarising` is the floor, but the app declining to ask is the
     // behaviour: a heading of "sync with design at four" is longer than it is.
-    ai.transcribe.mockResolvedValue('Sync with design at four');
+    ai.transcribe.mockResolvedValue({ text: 'Sync with design at four' });
     await speak();
 
     expect(await screen.findByText('One entry saved.')).toBeOnTheScreen();

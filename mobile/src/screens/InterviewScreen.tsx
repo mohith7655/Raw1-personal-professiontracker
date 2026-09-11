@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FilingPicker } from '../components/FilingPicker';
+import { Listener } from '../components/Listener';
 import { MicButton } from '../components/MicButton';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { toast } from '../components/Toast';
@@ -51,11 +52,51 @@ type Phase = 'asking' | 'answering' | 'composing' | 'filing';
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/**
+ * The interview as it was conducted: each question, then the answer it got.
+ *
+ * A blank line between pairs and a plain break inside one, so the two halves
+ * read as a pair without any punctuation the reader never said. Unanswered
+ * questions are already gone by the time this runs — see `finish` — so nothing
+ * here is a heading over an empty space.
+ */
+export function asAsked(turns: Turn[]): string {
+  return turns.map((turn) => `${turn.q.trim()}\n${turn.a.trim()}`).join('\n\n');
+}
+
 export function InterviewScreen({
   template,
+  tagIds: filed,
+  handsFree = false,
   onDone,
 }: {
   template: Template;
+  /**
+   * What it is filed under before a word is said.
+   *
+   * A run started from a dial seat arrives with the seat's own labels on it,
+   * the same ones a recording made from that seat would have carried. The
+   * filing card still shows them and they can still be taken off — this is
+   * where the entry starts, not where it is stuck.
+   */
+  tagIds?: string[];
+  /**
+   * Whether the run answers itself.
+   *
+   * Off, this is a conversation you drive: the question is read out, and you
+   * type or press the microphone when you are ready. On, there is nothing to
+   * press — each question is read out, the microphone opens behind it, and
+   * five seconds of quiet is taken as the end of the answer. See `Listener`.
+   *
+   * It is a property of the door rather than of the template, because the two
+   * doors are asking different things of you. A run started from the dial was
+   * started by holding a button with one thumb, which is what someone does
+   * when their hands are full and their eyes are elsewhere. A run started from
+   * the Templates screen was started by somebody already reading the screen —
+   * usually to see whether what they just wrote works — and taking the
+   * keyboard away from them there would be taking away the way they test it.
+   */
+  handsFree?: boolean;
   onDone: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -76,13 +117,38 @@ export function InterviewScreen({
    * everything else and not this has not been given the endpoint yet.
    */
   const [said, setSaid] = React.useState<Said>('spoke');
+  /**
+   * Whether the microphone is open for this question, and which question it is.
+   *
+   * A number rather than a flag, because it is the `key` on the listener: a new
+   * question mounts a new one, which is what starts it. Null is a run that is
+   * not listening — every run that is not hands-free, and the moments in a
+   * hands-free one between an answer ending and the next question being read.
+   */
+  const [listeningTo, setListeningTo] = React.useState<number | null>(null);
   /** Whether it is being read out right now — see the speaker on the question. */
   const [speaking, setSpeaking] = React.useState(false);
 
   /** The tidied entry, once there is one to file. */
   const [title, setTitle] = React.useState('');
   const [text, setText] = React.useState('');
-  const [tagIds, setTagIds] = React.useState<string[]>([]);
+  /**
+   * Anything that was not said out loud, added at the end.
+   *
+   * Its own box rather than more room in the one above, even though the one
+   * above is editable and would take the words. The entry is the model's
+   * write-up of the conversation — typing into it rewrites the record of what
+   * was said, which is the wrong thing to do to a record. A note is something
+   * added afterwards and knowing that later is worth the separate field: it
+   * files on the end, marked, so the entry still reads as the interview and
+   * the addition reads as an addition.
+   *
+   * It is stored as its own field on the record — `aside` — rather than
+   * appended to the entry's words, so what was said and what was added stay
+   * tellable apart for as long as the record lasts.
+   */
+  const [note, setNote] = React.useState('');
+  const [tagIds, setTagIds] = React.useState<string[]>(filed ?? []);
 
   const scroller = React.useRef<ScrollView>(null);
 
@@ -100,7 +166,11 @@ export function InterviewScreen({
     async (words: string) => {
       setSpeaking(true);
       const how = await say(words, template.voice);
-      setSaid(how);
+      // A question that was cut short says nothing about whether the voice
+      // works — it was interrupted, almost always by the answer starting. The
+      // mark keeps whatever it last honestly knew rather than reporting a
+      // silence the reader themselves caused.
+      if (how !== 'cut') setSaid(how);
       setSpeaking(false);
       return how;
     },
@@ -119,9 +189,18 @@ export function InterviewScreen({
       setQuestion(next);
       setDraft('');
       setPhase('answering');
-      await speakOut(next);
+      const how = await speakOut(next);
+
+      // The microphone opens once the question has finished being read, not
+      // while it is being read: `say` resolves on the end of the clip for
+      // exactly this. A question that could not be spoken at all still gets
+      // listened for — it is on screen as text, and a run with no server is
+      // meant to be worse rather than stuck. A question that was *cut* is the
+      // one exception: something interrupted it, and that something is
+      // already doing whatever it interrupted for.
+      if (handsFree && how !== 'cut') setListeningTo((turn) => (turn ?? 0) + 1);
     },
-    [speakOut],
+    [handsFree, speakOut],
   );
 
   /**
@@ -134,6 +213,7 @@ export function InterviewScreen({
   const finish = React.useCallback(
     async (sofar: Turn[]) => {
       hush();
+      setListeningTo(null);
       const answered = sofar.filter((turn) => turn.a.trim());
       if (answered.length === 0) {
         toast('Nothing was answered, so nothing was filed.');
@@ -144,7 +224,18 @@ export function InterviewScreen({
       setPhase('composing');
       const out = await composeEntry({ subject: template.type, turns: answered });
       setTitle(out?.title ?? '');
-      setText(out?.text ?? answered.map((turn) => `${turn.q}\n${turn.a}`).join('\n\n'));
+      // Every question, with the answer it got, rather than the model's one
+      // paragraph made out of them.
+      //
+      // The paragraph read better and said less. Three answers run together
+      // lose which question each was answering, and a template *is* its
+      // questions — somebody who wrote "What inspired it?" wants to know, six
+      // months later, what the answer to that was, not to reverse-engineer it
+      // out of a summary. The model is still asked, because the title it comes
+      // back with is worth having and nothing else here names the entry.
+      //
+      // Still editable, so a run that would rather be prose is one edit away.
+      setText(asAsked(answered));
       setPhase('filing');
     },
     [onDone, template.type],
@@ -160,6 +251,10 @@ export function InterviewScreen({
   const advance = React.useCallback(
     async (sofar: Turn[], consumed: number) => {
       setPhase('asking');
+      // Shut between questions rather than left open across the gap: working
+      // out what to ask next is a model call, and a microphone recording the
+      // silence while it thinks is a microphone recording nothing.
+      setListeningTo(null);
 
       const spine = template.questions;
       const capped = sofar.length >= spine.length + EXTRA_QUESTIONS;
@@ -214,6 +309,20 @@ export function InterviewScreen({
     void advance(sofar, asked);
   };
 
+  /**
+   * One spoken answer, and straight on to the next question.
+   *
+   * A turn is recorded either way, blank included. The blank ones are what
+   * make an unanswered question visible: the model writing the next question
+   * can see that this one was not answered, and `finish` drops them before
+   * anything is filed — so nothing is invented and nothing is lost.
+   */
+  const heard = (spoken: string | null) => {
+    const sofar = [...turns, { q: question, a: spoken?.trim() ?? '' }];
+    setTurns(sofar);
+    void advance(sofar, asked);
+  };
+
   const save = () => {
     const body = text.trim();
     if (!body) {
@@ -223,8 +332,21 @@ export function InterviewScreen({
     // The name rides on the front of the entry rather than in a field of its
     // own: the journal keeps one line of text per record, and a name the
     // person gave the thing is the most useful start to it.
-    const named = title.trim() && !body.startsWith(title.trim()) ? `${title.trim()} — ${body}` : body;
-    fileEntry(template.type, named, { tagIds: tagIds.length > 0 ? tagIds : undefined });
+    //
+    // On its own line rather than joined by a dash, now the body under it is
+    // a list of questions: "Idea — What inspired it?" reads as the name
+    // running into the first question, which is one sentence made of two
+    // different things.
+    const named =
+      title.trim() && !body.startsWith(title.trim()) ? `${title.trim()}\n\n${body}` : body;
+    // Filed beside the entry rather than run into it — see `Idea.aside`. The
+    // entry is the record of what was said; a line typed afterwards is an
+    // annotation on that record, and a reader coming back in a month should be
+    // able to tell which half they said out loud.
+    fileEntry(template.type, named, {
+      tagIds: tagIds.length > 0 ? tagIds : undefined,
+      aside: note.trim() || undefined,
+    });
     toast(`Filed as ${TYPE_LABEL[template.type].toLowerCase()}.`);
     onDone();
   };
@@ -269,6 +391,20 @@ export function InterviewScreen({
               placeholder="What it was about"
               placeholderTextColor={color.inkFaint}
               style={styles.bodyInput}
+            />
+
+            {/* Under the entry rather than inside it — see `note`. Optional
+                and silent when left alone: most runs said everything there
+                was to say, and a box that files nothing when empty costs
+                nothing to ignore. */}
+            <Text style={styles.eyebrow}>ANYTHING YOU DIDN’T SAY</Text>
+            <TextInput
+              value={note}
+              onChangeText={setNote}
+              multiline
+              placeholder="A note to add — left out of the entry if empty"
+              placeholderTextColor={color.inkFaint}
+              style={styles.noteInput}
             />
 
             {/* Asked here rather than on the template: where a thing files is
@@ -344,6 +480,38 @@ export function InterviewScreen({
                     <ActivityIndicator color={color.primary} />
                     <Text style={styles.thinkingText}>Thinking of the next one…</Text>
                   </View>
+                ) : handsFree ? (
+                  /* Nothing to press, and nothing to type into. The run was
+                     started by holding a button, which is what somebody does
+                     when their hands are busy — putting a keyboard in front of
+                     them here would be answering a gesture with a form.
+
+                     Keyed on the turn: a new question mounts a new listener,
+                     and mounting is what starts it. See `Listener`. */
+                  <>
+                    {listeningTo !== null ? (
+                      <Listener key={`turn:${listeningTo}`} onHeard={heard} />
+                    ) : (
+                      <View style={styles.thinking}>
+                        <ActivityIndicator color={color.primary} />
+                        <Text style={styles.thinkingText}>Reading it out…</Text>
+                      </View>
+                    )}
+
+                    {/* The only control in a hands-free run, and it is the way
+                        out rather than the way on: leaving by the back arrow
+                        throws the interview away, and an idea three questions
+                        in is worth more than that. */}
+                    <Pressable
+                      onPress={() => void finish([...turns, { q: question, a: '' }])}
+                      accessibilityRole="button"
+                      accessibilityLabel="Stop here and file what has been said"
+                      hitSlop={8}
+                      style={({ pressed }) => [styles.stopRow, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.stop}>Enough</Text>
+                    </Pressable>
+                  </>
                 ) : (
                   <>
                     <TextInput
@@ -355,7 +523,19 @@ export function InterviewScreen({
                       style={styles.answerInput}
                     />
                     <View style={styles.answerRow}>
-                      <MicButton onText={(said) => setDraft((was) => joinDraft(was, said))} />
+                      {/* The question stops being read the moment the
+                          microphone opens. `say` resolves on the end of the
+                          clip so a recorder can be opened after it, but the
+                          answer is offered while it is still talking — and
+                          somebody who already knows what to say should not
+                          have to wait out the voice, or record it. */}
+                      <MicButton
+                        onText={(said) => setDraft((was) => joinDraft(was, said))}
+                        onOpen={() => {
+                          hush();
+                          setSpeaking(false);
+                        }}
+                      />
                       {/* A way out that keeps what was said. Leaving by the
                           back arrow throws the interview away, and an idea
                           three questions in is worth more than that. */}
@@ -442,6 +622,8 @@ const styles = StyleSheet.create({
   },
   answerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   stop: { ...type.small, fontSize: 12, color: color.inkSoft, flex: 1, textAlign: 'right' },
+  /** The same word on its own line, where there is no row for it to end. */
+  stopRow: { alignSelf: 'flex-end' },
   next: {
     backgroundColor: color.primary,
     borderRadius: radius.lg,
@@ -459,6 +641,26 @@ const styles = StyleSheet.create({
   titleInput: {
     ...type.body,
     fontFamily: font.semibold,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.lg,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: color.surface,
+    color: color.ink,
+  },
+  /**
+   * Smaller than the entry above it, and quieter.
+   *
+   * A note is an aside; a box the same size as the entry invites one the same
+   * length, and reads as a second entry rather than as a line added to the
+   * first.
+   */
+  noteInput: {
+    ...type.body,
+    fontSize: 14,
+    minHeight: 56,
+    textAlignVertical: 'top',
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
     borderRadius: radius.lg,

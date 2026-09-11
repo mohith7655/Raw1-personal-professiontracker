@@ -1,6 +1,7 @@
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { Platform } from 'react-native';
 import { isApiConfigured, speakQuestion } from './ai';
+import { micHasSession } from './voice';
 
 /**
  * Reading a question out loud.
@@ -28,8 +29,40 @@ let playing: AudioPlayer | null = null;
  */
 let clipNo = 0;
 
+/**
+ * Which `say` is the current one.
+ *
+ * A question is a network call away — up to twenty seconds of it — and the
+ * answer to it may be started before it ever lands. "Stop talking" therefore
+ * has to reach a clip that does not exist yet, and a counter is the whole of
+ * what that takes: `say` reads it back after every await and gives up if it
+ * has moved on.
+ *
+ * Without it `hush` could only stop a player that already existed, so a late
+ * reply from `/api/speak` would still seize the audio session and play the
+ * question — into a microphone that was, by then, recording the answer.
+ */
+let generation = 0;
+
+/**
+ * Resolves the `say` in flight, so a hushed caller is not left awaiting.
+ *
+ * `say` resolves on the end of the clip, and a clip that is paused and
+ * released never reaches its end. The promise used to hang there for the life
+ * of the screen, which meant the interview never learned that its question had
+ * stopped being read.
+ */
+let cutOff: (() => void) | null = null;
+
 /** Stops whatever is speaking and releases it. Safe to call when nothing is. */
 export function hush(): void {
+  // First, so anything mid-flight sees it before it takes the session.
+  generation += 1;
+
+  const stop = cutOff;
+  cutOff = null;
+  stop?.();
+
   const player = playing;
   playing = null;
   if (!player) return;
@@ -65,7 +98,7 @@ async function sourceFor(audio: string, mime: string): Promise<string | null> {
  * has not been given the endpoint yet. Both used to arrive as the same mute
  * question, which reads as the feature being broken.
  */
-export type Said = 'spoke' | 'no-server' | 'no-voice';
+export type Said = 'spoke' | 'cut' | 'no-server' | 'no-voice';
 
 /**
  * Says one thing, and resolves when it has finished being said.
@@ -77,13 +110,28 @@ export type Said = 'spoke' | 'no-server' | 'no-voice';
  */
 export async function say(text: string, voice: string): Promise<Said> {
   hush();
+  const mine = generation;
+
+  /**
+   * Whether this question still has any business making a sound.
+   *
+   * Two ways it stops having one, and they are the same answer: something
+   * newer was asked for (`hush`, or another question), or the microphone has
+   * opened since — because the person is answering, and the phone talking over
+   * that is the bug this exists to stop. Checked after every await, and
+   * crucially *before* the audio session is touched: taking the session back is
+   * what kills a live recording.
+   */
+  const cut = () => generation !== mine || micHasSession();
 
   if (!isApiConfigured) return 'no-server';
 
   const clip = await speakQuestion(text, voice);
+  if (cut()) return 'cut';
   if (!clip) return 'no-voice';
 
   const source = await sourceFor(clip.audio, clip.mime);
+  if (cut()) return 'cut';
   if (!source) return 'no-voice';
 
   try {
@@ -94,24 +142,31 @@ export async function say(text: string, voice: string): Promise<Said> {
   } catch {
     /* the clip is more likely to play than not; try anyway */
   }
+  if (cut()) return 'cut';
 
   return new Promise<Said>((resolve) => {
     let done = false;
     const finish = (said: Said) => {
       if (done) return;
       done = true;
+      if (cutOff === stopped) cutOff = null;
       resolve(said);
     };
+    const stopped = () => finish('cut');
 
     try {
       const player = createAudioPlayer(source);
       playing = player;
+      // From here on `hush` can end this clip, and the promise ends with it.
+      cutOff = stopped;
 
       const sub = player.addListener('playbackStatusUpdate', (status) => {
         if (!status.didJustFinish) return;
         sub.remove();
-        if (playing === player) hush();
+        // Resolved before the release, because `hush` would otherwise reach
+        // `stopped` first and this would come back as an interruption.
         finish('spoke');
+        if (playing === player) hush();
       });
 
       player.play();

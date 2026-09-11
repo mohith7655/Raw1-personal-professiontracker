@@ -3,8 +3,8 @@ import * as TaskManager from 'expo-task-manager';
 import { Linking, Platform } from 'react-native';
 import { geocode } from '../ai';
 import { actions } from '../store';
-import type { Place, State, Trigger } from '../types';
-import { drainCrossings, onArrival, savePlan } from './arrive';
+import { clampStay, type Place, type State, type Trigger } from '../types';
+import { drainCrossings, onArrival, resyncStays, savePlan } from './arrive';
 import { triggerLive } from '../lib/triggers';
 
 /**
@@ -172,17 +172,18 @@ export async function nameOf(at: Coords): Promise<string | null> {
   }
 }
 
-/** The fences a state actually needs: enabled place triggers, deduped by place. */
+/**
+ * The fences a state actually needs, deduped by place.
+ *
+ * Two reasons a place is worth watching, and they are independent. A trigger
+ * wants to ask something at the door; a stay timer wants to know when you got
+ * there so it can tell you when your time is up. Either one on its own is
+ * enough to arm the fence, and both together still arm exactly one — the task
+ * looks up everything the crossed region is carrying.
+ */
 function fencesFor(state: State): Location.LocationRegion[] {
   const wanted = new Map<string, Location.LocationRegion>();
-  for (const trigger of state.triggers) {
-    const when = trigger.when;
-    // Its own switch and its routine's — see `triggerLive`.
-    if (!triggerLive(state, trigger) || when.kind !== 'place') continue;
-    const place = state.places.find((p) => p.id === when.placeId);
-    if (!place) continue;
-    // One fence per place however many triggers watch it — the task looks up
-    // every trigger for the region it was handed.
+  const watch = (place: Place) => {
     wanted.set(place.id, {
       identifier: place.id,
       latitude: place.latitude,
@@ -191,6 +192,21 @@ function fencesFor(state: State): Location.LocationRegion[] {
       notifyOnEnter: true,
       notifyOnExit: true,
     });
+  };
+
+  for (const place of state.places) {
+    if (clampStay(place.stayMinutes) !== undefined) watch(place);
+  }
+
+  for (const trigger of state.triggers) {
+    const when = trigger.when;
+    // Its own switch and its routine's — see `triggerLive`.
+    if (!triggerLive(state, trigger) || when.kind !== 'place') continue;
+    const place = state.places.find((p) => p.id === when.placeId);
+    if (!place) continue;
+    // One fence per place however many triggers watch it — the task looks up
+    // every trigger for the region it was handed.
+    watch(place);
   }
   return [...wanted.values()];
 }
@@ -208,6 +224,10 @@ export async function syncGeofences(state: State): Promise<void> {
     // Written before the fences are armed, so a crossing can never arrive at a
     // plan that still describes the previous set of triggers.
     await savePlan(state);
+    // After the plan and before the fences: a stay the user changed while
+    // standing in the place has no crossing coming to pick it up, so this is
+    // the only thing that will.
+    await resyncStays();
     const regions = fencesFor(state);
     const running = await Location.hasStartedGeofencingAsync(TASK).catch(() => false);
     if (running) await Location.stopGeofencingAsync(TASK).catch(() => {});

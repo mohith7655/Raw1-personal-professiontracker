@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { normaliseExtraction, type SpokenEntry } from './lib/extract';
+import type { Unheard } from './lib/heard';
 import { normaliseSummary, worthSummarising, type MeetingSummary, type RawSummary } from './lib/summary';
 import type { Domain, EntryType, Night } from './types';
 
@@ -39,9 +40,10 @@ const SPEAK_TIMEOUT_MS = 20000;
  * Metro bundler, so there is no LAN host to borrow, and `localhost` would mean
  * the phone itself — where nothing is listening. That used to be the fallback,
  * and it made a release build fail in the most confusing way available: every
- * request died in `post`'s catch, `transcribe` returned null, and the capture
- * sheet said "Nothing to transcribe", which is what it also says when the
- * microphone genuinely heard silence. A build with no server should say so.
+ * request died in the catch below and the capture sheet said "Nothing to
+ * transcribe", which is what it also said when the microphone genuinely heard
+ * silence. A build with no server should say so — and now every other way a
+ * recording can come back wordless says which one it was too, see `Unheard`.
  */
 export function apiBase(): string | null {
   const explicit = process.env.EXPO_PUBLIC_API_URL;
@@ -71,9 +73,22 @@ export function apiBase(): string | null {
  */
 export const isApiConfigured = apiBase() !== null;
 
-async function post<T>(path: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<T | null> {
+/**
+ * A call, and why it failed when it did.
+ *
+ * Almost everything here treats every failure the same — the AI is additive,
+ * so an unreachable proxy and a model with nothing to say both mean "show
+ * nothing", and `post` below flattens them to null for those callers. Voice is
+ * the exception: the user pressed a microphone and is owed a reason, and "no
+ * signal" is a different instruction to them than "the server said no".
+ */
+type Reply<T> =
+  | { ok: true; data: T }
+  | { ok: false; why: 'no-server' | 'unreachable' | 'refused' };
+
+async function request<T>(path: string, body: unknown, timeoutMs: number): Promise<Reply<T>> {
   const base = apiBase();
-  if (base === null) return null;
+  if (base === null) return { ok: false, why: 'no-server' };
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -84,14 +99,23 @@ async function post<T>(path: string, body: unknown, timeoutMs = TIMEOUT_MS): Pro
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    // A reply of any kind means the request landed. Past here the fault is the
+    // server's — a bad status, or its own `ok: false` — never the network's.
+    if (!res.ok) return { ok: false, why: 'refused' };
     const json = await res.json();
-    return json?.ok ? (json as T) : null;
+    return json?.ok ? { ok: true, data: json as T } : { ok: false, why: 'refused' };
   } catch {
-    return null;
+    // Thrown, so nothing was answered: no route, no signal, or the timeout
+    // above aborted it mid-flight.
+    return { ok: false, why: 'unreachable' };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function post<T>(path: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<T | null> {
+  const reply = await request<T>(path, body, timeoutMs);
+  return reply.ok ? reply.data : null;
 }
 
 export type Suggestion = { type: EntryType; domain: Domain; confidence: number };
@@ -118,20 +142,26 @@ export async function sleepInsight(nights: Night[]): Promise<string | null> {
 }
 
 /**
- * Voice to text. The one call here the user is actively waiting on, so it gets
- * a long timeout — but it still resolves to null rather than throwing, and the
- * sheet keeps whatever was already typed.
+ * Voice to text: the words, or why there were none.
+ *
+ * The one call here the user is actively waiting on, so it gets a long timeout
+ * — but it still never throws, and the sheet keeps whatever was already typed.
+ * Unlike the rest of this file it does not flatten its failures: see `Unheard`
+ * for why a microphone owes an explanation where a suggestion does not.
  */
-export async function transcribe(base64: string, mime: string): Promise<string | null> {
-  if (!base64) return null;
-  const out = await post<{ text: string }>(
+export async function transcribe(base64: string, mime: string): Promise<Heard> {
+  const reply = await request<{ text: string }>(
     '/api/transcribe',
     { audio: base64, mime },
     VOICE_TIMEOUT_MS,
   );
-  const text = out?.text?.trim();
-  return text ? text : null;
+  if (!reply.ok) return { why: reply.why };
+  const text = reply.data.text?.trim();
+  return text ? { text } : { why: 'silent' };
 }
+
+/** What a clip came back as: words, or the reason there were none. */
+export type Heard = { text: string } | { why: Unheard };
 
 /**
  * Splits one spoken paragraph into the entries it contains.
