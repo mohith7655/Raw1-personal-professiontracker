@@ -1,6 +1,8 @@
 import React from 'react';
-import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ViewStyle } from 'react-native';
+import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import { isApiConfigured, summariseDay } from '../ai';
 import { CategoryPicker } from '../components/CategoryPicker';
 import { EntryActions } from '../components/EntryActions';
 import { CheckInTimeline } from '../components/CheckInTimeline';
@@ -14,6 +16,7 @@ import { TagGlyph } from '../components/TagGlyph';
 import { TravelCard } from '../components/TravelCard';
 import { WeekStrip } from '../components/WeekStrip';
 import { dayKey, hoursLabel, shortDate } from '../lib/date';
+import { dayIsDone, isStale } from '../lib/daySummary';
 import { dayFeeling } from '../lib/feeling';
 import { readiness } from '../lib/health';
 import {
@@ -55,6 +58,27 @@ const QUICK_KIND: Record<QuickKind, TimelineKind> = {
   idea: 'Idea',
   meeting: 'Meeting',
 };
+
+/**
+ * A funnel — the filter sign, in the corner of the card that does the filtering.
+ *
+ * Drawn here rather than imported because it is this card's own control and
+ * nothing else in the app filters: an icon in `components/` is a promise that
+ * two screens share it.
+ */
+function FilterIcon({ tint = color.inkSoft }: { tint?: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path
+        d="M4 5h16l-6 7v6l-4 2v-8L4 5z"
+        stroke={tint}
+        strokeWidth={1.5}
+        strokeLinejoin="round"
+        fill="none"
+      />
+    </Svg>
+  );
+}
 
 /**
  * Nothing on this page is text to be selected, and a selection drag is the one
@@ -101,6 +125,17 @@ export function TimelineScreen({
   const state = useStore();
   const [selectedDate, setSelectedDate] = React.useState(dayKey());
   const [monthOpen, setMonthOpen] = React.useState(false);
+  /**
+   * Whether the three rows that narrow the list have been opened by hand.
+   *
+   * Shut to begin with. Most days the question is "what happened", and three
+   * rows of headings, tags and routines answering a narrower one filled the
+   * card before the day's own entries got a look in. The sign in the corner
+   * brings them back. Nothing can be filtering before they have been opened —
+   * the chips that filter are the rows themselves — and the sign carries a dot
+   * while anything is, so a list narrowed and then put away still says so.
+   */
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
   /** The kind the day's feed is narrowed to, or null for all of it. */
   const [feedFilter, setFeedFilter] = React.useState<QuickKind | null>(null);
   /**
@@ -237,6 +272,23 @@ export function TimelineScreen({
   );
 
   /**
+   * Whether anything is actually narrowing the list.
+   *
+   * All four axes, because any one of them makes the list shorter than the
+   * day. This is what the sign in the card's corner wears its dot for: with
+   * the rows put away there is otherwise nothing on screen saying that what
+   * you are reading is a filtered day rather than a quiet one.
+   */
+  const filtering = !!(feedFilter || activeTag || activeCategory || routineFilter);
+  /**
+   * Whether those rows are on screen.
+   *
+   * Either you asked for them, or something is already filtering — a list cut
+   * down by a chip that is not drawn is a list with no way back, and no sign
+   * of why it is short.
+   */
+
+  /**
    * Chooses a heading, and drops a tag that no longer lives under it.
    *
    * Leaving the tag would keep filtering by a label the row below no longer
@@ -353,6 +405,58 @@ export function TimelineScreen({
   const isToday = selectedDate === today;
   const now = new Date();
   const points = checkPoints(state, now, selectedDate, events);
+
+  /**
+   * The day, summarised once it is over.
+   *
+   * Read off `events` rather than off `shown`: a filter is a way of looking at
+   * the day, and a summary of "the day, but only the meals" is a summary of
+   * something that never happened.
+   *
+   * Written once and kept — see `DaySummary`. The effect below is what buys
+   * it, and it is deliberately the only thing that does: there is no button,
+   * because the day ending is the event this waits for and a day is not
+   * finished on request.
+   */
+  const daySummary = state.daySummaries?.[selectedDate];
+
+  /**
+   * Days already sent, so a render never re-buys one.
+   *
+   * The effect runs on every write to the journal — the store is one object
+   * and any change replaces it — so without this, a day whose summary the
+   * model declined would be asked again on the next keystroke, and a slow
+   * reply would be asked again while it was still in flight.
+   */
+  const asked = React.useRef(new Set<string>());
+
+  React.useEffect(() => {
+    // Nothing AI-backed works in a build with no server, and a day is not
+    // worth a request until it is over — see `dayIsDone`.
+    if (!isApiConfigured) return;
+    if (!dayIsDone(state, selectedDate, events)) return;
+
+    const saved = state.daySummaries?.[selectedDate];
+    // A summary that still describes the day is the finished article. One the
+    // day has outgrown is re-bought, which is the case an entry filed after
+    // the summary creates.
+    if (saved && !isStale(saved, events)) return;
+
+    const key = `${selectedDate}:${saved?.signature ?? 'none'}:${events.length}`;
+    if (asked.current.has(key)) return;
+    asked.current.add(key);
+
+    let live = true;
+    void summariseDay(selectedDate, events).then((summary) => {
+      // A day left behind while the model was thinking still gets its summary
+      // — it is filed against its own date, not against whatever is on screen
+      // — but a screen that has gone away does not write into a dead tree.
+      if (live && summary) actions.saveDaySummary(summary);
+    });
+    return () => {
+      live = false;
+    };
+  }, [state, selectedDate, events]);
   // Normally the seven days up to today; slid back only far enough to keep a
   // day reached by swiping inside the strip.
   const weekEnd = selectedDate >= shiftDate(today, -6) ? today : shiftDate(selectedDate, 3);
@@ -649,16 +753,6 @@ export function TimelineScreen({
                   <Text style={[styles.whenChipText, on && styles.whenChipTextOn]}>{label}</Text>
                 </Pressable>
               ))}
-
-              <Pressable
-                onPress={() => setMonthOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Pick a day from the calendar"
-                hitSlop={8}
-                style={({ pressed }) => [styles.whenCalendar, pressed && styles.pressed]}
-              >
-                <CalendarIcon />
-              </Pressable>
             </View>
 
             {/* Categories, then the tags that live under them, then what
@@ -670,6 +764,8 @@ export function TimelineScreen({
 
                 The heading comes first because it is the coarser question and
                 because it decides what the row beneath it offers. */}
+            {filtersOpen && (
+              <>
             <CategoryPicker
               categories={categories}
               value={activeCategory ?? undefined}
@@ -796,8 +892,53 @@ export function TimelineScreen({
                 </ScrollView>
               </>
             )}
+              </>
+            )}
+
+            {/* The filter sign, in the corner of the card that does the
+                filtering.
+
+                It replaces the calendar that used to sit in the row above,
+                which was the one control on this card not answering "which of
+                these entries" — it changed which *day* was on screen, a
+                question the week strip and the header already own. Nothing is
+                lost by its going: the same month sheet opens from the header
+                and from the menu beside it.
+
+                Bottom right because that is where a control that acts on the
+                whole card belongs, and because the rows above are read
+                top-down: the sign is the last thing under them rather than a
+                lid over them. It carries a dot while anything is actually
+                filtering, so a list that is narrower than the day says so even
+                with the rows put away. */}
+            <Pressable
+              onPress={() => setFiltersOpen((open) => !open)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: filtersOpen }}
+              accessibilityLabel={filtersOpen ? 'Hide the filters' : 'Show the filters'}
+              hitSlop={10}
+              style={({ pressed }) => [styles.filterSign, pressed && styles.pressed]}
+            >
+              <FilterIcon tint={filtering ? color.primaryInk : color.inkSoft} />
+              {filtering && <View style={styles.filterDot} />}
+            </Pressable>
 
           </Card>
+
+          {/* Above the entries rather than under them: it is the reading of
+              the day, and the day itself is what follows. Nothing is drawn
+              while the model is thinking — the AI in this app is additive, so
+              a summary that is not ready yet looks like a day that has not
+              been summarised, which is exactly what it is. */}
+          {daySummary && (
+            <Card style={styles.summaryCard}>
+              <Text style={type.eyebrow}>
+                {isToday ? 'Today in summary' : `${shortDate(selectedDate)} in summary`}
+              </Text>
+              <Text style={styles.summaryHeadline}>{daySummary.headline}</Text>
+              <Text style={styles.summaryBody}>{daySummary.summary}</Text>
+            </Card>
+          )}
 
           <View style={styles.feedHead}>
             {/* Both filters named, because both are narrowing what is below
@@ -897,6 +1038,47 @@ export function TimelineScreen({
  * a meal eaten, a person met. A task is the one record that is a claim about
  * the future, so it is the one worth marking while it is still outstanding.
  */
+/**
+ * An entry's words, with the questions it was asked drawn as questions.
+ *
+ * A template run files as every question above the answer it got — see
+ * `asAsked` — and filed as one flat string all of it arrived in the same
+ * grey, so a row was a wall of text in which the things the app asked and the
+ * things the person said were indistinguishable. The questions are the spine
+ * of the record and reading one back means finding them first.
+ *
+ * The shape is read rather than guessed at, and that matters: `asAsked` joins
+ * each question to its answer with a single break and separates the pairs with
+ * a blank line, so the first line of a block of two or more *is* the question.
+ * Matching on a trailing "?" would have been the guess — it would have bolded
+ * a question somebody asked inside an answer, and missed every question of
+ * their own that does not end in one.
+ *
+ * A single line is left exactly as it was: an ordinary entry was never an
+ * interview, and the name a run was given is not a question either.
+ */
+function EntryText({ text, style }: { text: string; style?: StyleProp<TextStyle> }) {
+  const blocks = text.split(/\n{2,}/);
+  if (blocks.length === 1 && !blocks[0].includes('\n')) {
+    return <Text style={style}>{text}</Text>;
+  }
+
+  return (
+    <View style={styles.entryBlocks}>
+      {blocks.map((block, index) => {
+        const [first, ...rest] = block.split('\n');
+        const asked = rest.length > 0;
+        return (
+          <Text key={index} style={style}>
+            <Text style={asked ? styles.askedLine : undefined}>{first}</Text>
+            {asked ? `\n${rest.join('\n')}` : ''}
+          </Text>
+        );
+      })}
+    </View>
+  );
+}
+
 function EventRow({
   event,
   last,
@@ -1012,9 +1194,10 @@ function EventRow({
           nothing else on the row says it.
         */}
         {open && <Text style={[styles.eventKind, styles.kindDue]}>Task · due</Text>}
-        <Text style={[type.body, open && styles.due, event.closed && styles.closed]}>
-          {event.title}
-        </Text>
+        <EntryText
+          text={event.title}
+          style={[type.body, open && styles.due, event.closed && styles.closed]}
+        />
         {event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}
         {/* What was written about the record, under what the record says. In
             the caption grey and marked, because it is an annotation rather
@@ -1120,11 +1303,22 @@ const styles = StyleSheet.create({
   whenChipOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
   whenChipText: { ...type.small, fontSize: 12, color: color.inkSoft },
   whenChipTextOn: { fontFamily: font.semibold, color: color.primaryInk },
-  whenCalendar: {
+  /** The filter sign in the card's bottom corner, and the dot it wears. */
+  filterSign: {
+    alignSelf: 'flex-end',
     padding: 7,
     borderRadius: radius.full,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
+  },
+  filterDot: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 7,
+    height: 7,
+    borderRadius: radius.full,
+    backgroundColor: color.primary,
   },
   /** The door out of the day, into one heading's whole record. */
   seeAll: {
@@ -1141,4 +1335,15 @@ const styles = StyleSheet.create({
   eventTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 3, marginBottom: 4 },
   eventTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   eventTagText: { ...type.small, fontSize: 11, fontFamily: font.semibold },
+  /* A question and its answer read as a pair; the gap is what separates one
+     pair from the next, which a blank line inside one <Text> cannot do. */
+  entryBlocks: { gap: 10 },
+  askedLine: { fontFamily: font.semibold, color: color.ink },
+  /* The one card on the page that is written rather than recorded, so it is
+     tinted rather than white — the palest wash of the accent, which is what
+     `primarySoft` is for. Loud enough to separate a reading of the day from
+     the day, quiet enough not to outrank it. */
+  summaryCard: { padding: 14, gap: 4, marginTop: 4, backgroundColor: color.primarySoft },
+  summaryHeadline: { ...type.h3 },
+  summaryBody: { ...type.body, color: color.inkSoft },
 });

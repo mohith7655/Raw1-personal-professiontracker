@@ -3,7 +3,7 @@ import * as FileSystem from 'expo-file-system';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { apiBase } from '../ai';
 import { color, font, hairline, radius, type } from '../theme';
-import type { State, Trip, Visit } from '../types';
+import { MOOD_FACES, type State, type Trip, type Visit } from '../types';
 import { actions, tripsFor, visitsFor } from '../store';
 import { parseTimeline } from '../lib/timelineImport';
 import { toast } from './Toast';
@@ -230,6 +230,17 @@ function Stop({
           {/* The opinion belongs to the place and travels with it, so a day
               spent somewhere you rated says so without being asked again. */}
           {rating ? <Text style={styles.starsRead}>{'★'.repeat(rating)}</Text> : null}
+          {/* A trained hour, said as one.
+              The fence can only say you were in the building; this is on the
+              row because somebody answered the gym's own question — see
+              `WorkoutNudge` — and a workout is the reason the stop is worth
+              looking at at all. */}
+          {visit.workout ? (
+            <Text style={styles.workout} numberOfLines={1}>
+              🏋 {visit.workoutMinutes !== undefined ? `${visit.workoutMinutes}m` : 'workout'}
+              {visit.workoutFeel ? ` · ${MOOD_FACES[visit.workoutFeel - 1]}` : ''}
+            </Text>
+          ) : null}
         </View>
         <Text style={[styles.span, met && styles.spanMet]}>
           {/* An open visit is not an error — it is where you still are. */}
@@ -329,6 +340,8 @@ const styles = StyleSheet.create({
   stopBody: { flex: 1, gap: 1 },
   stopName: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { ...type.body, fontFamily: font.semibold, fontSize: 14, flexShrink: 1 },
+  /** Quiet and small: it labels the row, it is not the row. */
+  workout: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primaryInk },
   starsRead: { ...type.small, fontSize: 10, color: color.primary },
   span: { ...type.small, fontSize: 11, color: color.inkSoft },
   /** A stay that has reached the time asked for, said once and quietly. */

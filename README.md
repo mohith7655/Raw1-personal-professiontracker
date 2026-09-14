@@ -179,7 +179,7 @@ Web has no scheduling; the card says so, and the in-app check-in still works.
 
 ## Where the AI is
 
-Four places. The first two are built so that "say nothing" is a valid outcome;
+Five places. The first three are built so that "say nothing" is a valid outcome;
 the last two are where the app admits to waiting.
 
 **Smart Tags** (`POST /api/classify`) — while you type in Universal Capture, the
@@ -199,6 +199,23 @@ last 14 nights and asks for one observation *only if* the data holds something
 non-obvious: a real trend, a drift in deep sleep, unusual variance. Flat or
 healthy data returns `show: false` and the screen stays clean. There is no
 spinner and no placeholder card, because most days there is nothing to say.
+
+**Day summary** (`POST /api/day-summary`) — the only call that reads a whole day
+rather than one capture. Once the day is over, the Timeline sends its entries as
+one line each and gets back a heading and a few lines, shown above the list it
+summarises. "Over" is a clock question and deliberately not "nothing left to
+answer": the always-asked pair closes every check-in whether or not it was
+answered, so that queue is never empty and no day would ever qualify. The
+boundary is `reminders.evening` — the hour the reader themselves set as the end
+of their day — and a day before today is over whatever the hour is now.
+
+The result is stored per day (`State.daySummaries`), so it is bought once rather
+than re-billed on every scroll, and it carries a signature of the entries it was
+written from: file something at midnight, or correct a note the next morning,
+and the summary knows it has been outlived and is written again. A day of fewer
+than two entries is left alone — it is already its own summary — and an unsure
+model, an unreachable proxy and a build with no server all read the same way:
+no card, which is exactly how the day looked before this existed.
 
 **Voice capture** (`POST /api/transcribe`) — the microphone in Universal Capture
 and in every check-in question. Recording is `expo-audio` (60s ceiling, counted

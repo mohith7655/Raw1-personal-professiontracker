@@ -266,6 +266,65 @@ async function summarise(body) {
 }
 
 /**
+ * A day of entries -> a heading and a few lines.
+ *
+ * Mirrors netlify/functions/day-summary.mjs, prompt included, so a day reads
+ * the same against the local proxy as against the deployed one. The only call
+ * in the app that looks at a whole day rather than at one capture.
+ */
+const DAY_SUMMARY_SYSTEM = `You summarise ONE day of a personal journal.
+
+You receive the day's entries, oldest first, one per line, each shaped
+"TIME · KIND · what was recorded". KIND is one of Sleep, Emotion, Meal, Person,
+Meeting, Task or Idea. "all day" in place of a time means the entry carries no
+clock.
+
+Return ONLY JSON:
+{"headline":"...","summary":"...","confidence":0.0-1.0}
+
+headline: what the day was, in at most six words, in the writer's own
+vocabulary. The shape of the day itself — "A work-heavy day, badly slept" — not
+"Summary of the day" and never a date.
+
+summary: what the day held, as two to four short lines separated by newlines.
+Plain sentences: no bullet characters, no markdown, no headings, no advice, no
+second-person cheerleading, and no framing ("The writer recorded…"). Prefer the
+writer's own words. Say what connects the entries where something does — a bad
+night before a flat morning — but only where the entries actually say it.
+
+Invent nothing. No meeting that is not listed, no feeling that was not
+recorded, no cause the day does not state. Do not restate every row: a summary
+that lists the entries back is worth nothing, because the entries are already
+on the screen underneath it.
+
+Confidence rules — be strict:
+- 0.9+ only when the day holds enough to say something true about it.
+- 0.7-0.85 when it is a real day but a thin one.
+- Below 0.5 when the entries are fragmentary or amount to nothing worth saying.
+Never guess to be helpful. A low score is the correct answer for a day that
+does not add up to anything.`;
+
+/** A day of one or two short rows is already its own summary. */
+const MIN_DAY_CHARS = 60;
+
+async function daySummary(body) {
+  const lines = String(body.lines || '').slice(0, 3000).trim();
+  if (lines.length < MIN_DAY_CHARS) return { ok: true, show: false };
+
+  const out = await askJSON(DAY_SUMMARY_SYSTEM, lines, 400);
+  const headline = String(out.headline || '').trim();
+  if (!headline) return { ok: true, show: false };
+
+  return {
+    ok: true,
+    show: true,
+    headline,
+    summary: String(out.summary || '').trim(),
+    confidence: Number(out.confidence) || 0,
+  };
+}
+
+/**
  * The interview, and the voice that reads it out.
  *
  * Mirrors netlify/functions/interview.mjs and speak.mjs, prompts included, so
@@ -305,6 +364,71 @@ Rules:
 
 Reply as JSON: { "question": string, "follow_up": boolean, "done": boolean }
 When done is true, question must be the empty string.`;
+
+const ASSISTANT_SYSTEM = `You are a voice assistant inside a personal journal app. You are spoken to and you are heard, never read.
+
+You receive JSON:
+  brief     - { now, today, day, questions: [{id, q}], tasks: [{text}], kinds }
+              day is what today has actually recorded: steps, stepGoal, water
+              (ml), waterGoal, sleep (hours), restingHr, exercise (minutes),
+              distance (metres), calories, meals. A FIELD THAT IS ABSENT WAS
+              NEVER RECORDED, which is not the same as zero.
+              questions are the journal's unanswered questions for today.
+              tasks are what the person still owes themselves.
+  turns     - [{ q, a }] what you have said so far and what they said back
+  said      - what they have just said
+
+Reply as JSON: { "say": string, "act": { "kind": ... } }
+
+"say" is what you speak. One or two short sentences. Plain spoken English, no
+markdown, no lists with numbers in them, no preamble, never repeat their words
+back at them before answering.
+
+"act" is the one thing you do about it. Exactly one of:
+  { "kind": "none" }                        - you only spoke
+  { "kind": "questions" }                   - read out and collect answers to
+                                              every unanswered question
+  { "kind": "task", "text": string, "when": "today"|"tomorrow"|"YYYY-MM-DD" }
+  { "kind": "complete", "id": string }      - tick an open task off. The id
+                                              MUST be one from brief.tasks
+  { "kind": "sleep", "hours": number,
+    "when": "today"|"yesterday"|"YYYY-MM-DD" } - log a night by hand
+  { "kind": "water", "ml": number, "when": ... }  - log a drink
+  { "kind": "question", "question": string, "time": "HH:MM",
+    "type": one of kinds }                  - a standing question asked daily
+  { "kind": "note", "text": string, "type": one of kinds }
+  { "kind": "done" }                        - they are finished with you
+
+Rules:
+- Answer from the brief. If they ask what is outstanding, say the actual
+  questions or tasks in it, not how many unless they ask for a count.
+- "How many steps have I done", "how much water", "how did I sleep", "how am I
+  doing today" and anything like them are answered from "day", out loud, with
+  the number and its goal where there is one. Use "none" for the act — they
+  asked a question, they did not ask you to write anything down.
+- Never state a number that is not in "day". If the field they asked about is
+  absent, say that nothing has recorded it today. Never say zero for it, never
+  estimate it, and never work it out from something else in the brief.
+- "ask me my questions", "go through them", "what am I owed" and anything like
+  it is the "questions" act. Say one short line first — you are handing over.
+- Never invent a task, a question or a note they did not ask for.
+- Before any act that writes, you must have everything it needs. A task needs
+  its words. A standing question needs its words AND an hour. Sleep needs its
+  hours. If something is missing, use "none" and ask for the missing piece in
+  "say" — one thing at a time, and nothing else in the sentence.
+- An instruction is never answered as a question. "Log my sleep as 13 hours" is
+  the "sleep" act, not a reading of last night; "add a task" is the "task" act,
+  not a reading of the list. When the same noun could be either, the verb
+  decides.
+- To tick something off, take the id from brief.tasks. If you cannot tell which
+  one they mean, use "none" and ask which — never tick off the nearest guess.
+- A night is filed under the day it ENDED on, so "last night" is today and
+  "the night before" is yesterday.
+- Never ask for anything they have already told you in this conversation.
+- If they say something worth keeping that is not a task or a question, file it
+  with "note" and the kind it most obviously is.
+- When they say they are done, or thank you and stop, use "done".
+- Never mention JSON, acts, kinds, or that you are a model.`;
 
 const COMPOSE_SYSTEM = `You turn a short interview into ONE journal entry.
 
@@ -351,6 +475,60 @@ async function interview(body) {
   const done = out.done === true || !question;
 
   return { ok: true, done, question: done ? '' : question, followUp: out.follow_up === true };
+}
+
+/**
+ * One turn of talking to the journal.
+ *
+ * Stateless like the interview above it: the whole conversation comes back on
+ * every request, so a turn survives the app being backgrounded and this
+ * process being restarted under it.
+ *
+ * The act is passed through exactly as the model gave it. Checking that an act
+ * has what it needs is the app's job — it is the side holding the journal, and
+ * a second opinion here would be one that can drift from the one that matters.
+ */
+async function assistant(body) {
+  const said = String(body.said || '').slice(0, 600).trim();
+  const turns = trimTurns(body.turns);
+  const brief = body.brief && typeof body.brief === 'object' ? body.brief : {};
+  const trimmed = {
+    now: String(brief.now || '').slice(0, 5),
+    today: String(brief.today || '').slice(0, 10),
+    // The day's numbers, kept as numbers and dropped when they are not. A
+    // field that is absent was never recorded, and has to stay absent: zero is
+    // an answer about somebody's morning and this does not have one.
+    day: Object.fromEntries(
+      Object.entries(brief.day && typeof brief.day === 'object' ? brief.day : {}).filter(
+        ([, value]) => typeof value === 'number' && Number.isFinite(value),
+      ),
+    ),
+    // Capped because it is read out loud: a model handed forty tasks reads
+    // forty tasks. The app caps it too, and both ends do it because neither
+    // can assume the other's version.
+    questions: (Array.isArray(brief.questions) ? brief.questions : [])
+      .slice(0, 8)
+      .map((item) => ({
+        id: String((item && item.id) || '').slice(0, 60),
+        q: String((item && item.q) || '').slice(0, MAX_QUESTION),
+      }))
+      .filter((item) => item.q),
+    tasks: (Array.isArray(brief.tasks) ? brief.tasks : [])
+      .slice(0, 8)
+      // The id travels with the words: it is what a "complete" act names, and
+      // an id the model never saw is one it would have to invent.
+      .map((item) => ({
+        id: String((item && item.id) || '').slice(0, 60),
+        text: String((item && item.text) || '').slice(0, MAX_QUESTION),
+      }))
+      .filter((item) => item.text),
+    kinds: (Array.isArray(brief.kinds) ? brief.kinds : []).slice(0, 12),
+  };
+
+  const out = await askJSON(ASSISTANT_SYSTEM, JSON.stringify({ said, turns, brief: trimmed }), 300);
+  const say = String(out.say || '').trim();
+  if (!say) return { ok: false };
+  return { ok: true, say, act: out.act || { kind: 'none' } };
 }
 
 /** One question, read aloud. Base64 mp3, or `ok: false` and it stays text. */
@@ -515,7 +693,9 @@ const server = http.createServer(async (req, res) => {
       if (req.url === '/api/sleep-insight') return json(res, 200, await sleepInsight(body));
       if (req.url === '/api/extract') return json(res, 200, await extract(body));
       if (req.url === '/api/summarise') return json(res, 200, await summarise(body));
+      if (req.url === '/api/day-summary') return json(res, 200, await daySummary(body));
       if (req.url === '/api/interview') return json(res, 200, await interview(body));
+      if (req.url === '/api/assistant') return json(res, 200, await assistant(body));
       if (req.url === '/api/speak') return json(res, 200, await speak(body));
       if (audio) return json(res, 200, await transcribe(body));
       return json(res, 404, { ok: false });

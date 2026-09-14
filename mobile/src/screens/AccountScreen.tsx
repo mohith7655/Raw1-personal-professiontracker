@@ -17,6 +17,8 @@ import {
   type SleepSyncStatus,
 } from '../health';
 import { clockNow, dayKey, shortDate } from '../lib/date';
+import { DISCOVER_SUPPORTED, watchForNewPlaces } from '../places/discover';
+import { syncGeofences } from '../places';
 import { silencingIds } from '../lib/prompts';
 import { disableAll, ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '../notify';
 import { syncSleep } from '../sleepSync';
@@ -65,6 +67,7 @@ export function AccountScreen({ account, onBack }: Props) {
 
         <SectionLabel style={styles.gap}>Sleep</SectionLabel>
         <SleepSyncCard />
+        <DiscoverPlacesCard />
 
         <SectionLabel style={styles.gap}>Storage</SectionLabel>
         <SyncCard isLocal={account.isLocal} />
@@ -222,6 +225,58 @@ function agoLabel(at: number): string {
  * first place. So the card states the chain plainly and hands off to Health
  * Connect rather than pretending a single button settles it.
  */
+/**
+ * Whether the phone watches for places you have not saved.
+ *
+ * Off unless it is turned on here, and the card says why rather than leaving
+ * it to be discovered: it is the only thing in the app that costs battery
+ * while nothing is running, and Android shows a standing "using location"
+ * notice the whole time it does. A switch that hid either of those would be
+ * one people flip once and resent.
+ */
+function DiscoverPlacesCard() {
+  const { discoverPlaces } = useStore();
+
+  if (!DISCOVER_SUPPORTED) return null;
+
+  return (
+    <Card style={styles.card}>
+      <View style={styles.switchRow}>
+        <View style={styles.switchText}>
+          <Text style={type.body}>Offer to record new places</Text>
+          <Text style={styles.note}>
+            When you stop somewhere the journal does not know for ten minutes or so, a
+            notification asks whether to keep it — Yes saves it, No means it will not ask
+            about that spot again for a fortnight.
+          </Text>
+          <Text style={styles.note}>
+            This watches your location in the background. It costs noticeably more battery than
+            the saved-place fences do, and Android shows a standing notice while it runs.
+          </Text>
+        </View>
+        <Switch
+          value={!!discoverPlaces}
+          onValueChange={(next) => {
+            actions.setDiscoverPlaces(next);
+            // Straight away rather than at the next fence rewrite: a switch
+            // whose effect waits for something else to happen is a switch that
+            // reads as broken.
+            void watchForNewPlaces(next);
+            void syncGeofences(getState());
+            toast(
+              next
+                ? 'Watching for new places. Turn it off here if the battery suffers.'
+                : 'No longer watching for new places.',
+            );
+          }}
+          trackColor={{ true: color.primary, false: color.line }}
+          thumbColor={color.surface}
+        />
+      </View>
+    </Card>
+  );
+}
+
 function SleepSyncCard() {
   const { sleepSync, nights } = useStore();
   const [status, setStatus] = React.useState<SleepSyncStatus | null>(null);

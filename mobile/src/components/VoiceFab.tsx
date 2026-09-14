@@ -1,8 +1,8 @@
 import React from 'react';
 import { Pressable, StyleSheet, Platform, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path, Rect } from 'react-native-svg';
 import { accentOf, color, lift, radius, type Accent } from '../theme';
+import { MicGlyph } from './MicGlyph';
 
 /**
  * The way in, on every screen.
@@ -39,25 +39,7 @@ export function VoiceFab({
         pressed && styles.pressed,
       ]}
     >
-      <Svg width={26} height={26} viewBox="0 0 24 24">
-        <Rect
-          x={9}
-          y={3}
-          width={6}
-          height={11}
-          rx={3}
-          fill="none"
-          stroke={color.onAccent}
-          strokeWidth={1.9}
-        />
-        <Path
-          d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"
-          fill="none"
-          stroke={color.onAccent}
-          strokeWidth={1.9}
-          strokeLinecap="round"
-        />
-      </Svg>
+      <MicGlyph tint={color.onAccent} />
     </Pressable>
   );
 }

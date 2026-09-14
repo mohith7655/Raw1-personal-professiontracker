@@ -375,10 +375,20 @@ export function SpeakDialScreen({
   onBack,
   onOpenTriggers,
   onOpenQuestions,
+  onOpenAssistant,
 }: {
   onBack: () => void;
   onOpenTriggers?: () => void;
   onOpenQuestions?: () => void;
+  /**
+   * The assistant, which is the dial's other half and not a seat on it.
+   *
+   * Every seat here is a way of saying something *at* the journal. The
+   * assistant is the way of talking *to* it — what is still waiting, read my
+   * questions out, take this down — so it is described on this page rather
+   * than hidden behind a capsule on a dial nobody has held yet.
+   */
+  onOpenAssistant?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
@@ -628,6 +638,34 @@ export function SpeakDialScreen({
           A short press on the microphone starts recording. Holding it opens two rings: what you
           came to file, and what the day is still waiting on.
         </Text>
+
+        {onOpenAssistant && (
+          <>
+            <Text style={[type.eyebrow, styles.label]}>Ask me · talking back</Text>
+            <Text style={styles.note}>
+              The seats record. This answers. Ask what is still waiting, have your questions read
+              out and answer them out loud, or say “remind me to call the dentist” and it takes it
+              down — asking you for whatever it still needs. It is on the dial too, in the corner.
+            </Text>
+            <Card style={styles.card}>
+              <Pressable
+                onPress={onOpenAssistant}
+                accessibilityRole="button"
+                accessibilityLabel="Talk to the assistant"
+                style={({ pressed }) => [styles.talk, pressed && styles.pressed]}
+              >
+                <Text style={styles.talkMark}>🗣</Text>
+                <View style={styles.talkBody}>
+                  <Text style={styles.talkTitle}>Talk to it</Text>
+                  <Text style={styles.talkNote} numberOfLines={2}>
+                    “Ask me my pending questions” · “What are my tasks”
+                  </Text>
+                </View>
+                <Text style={styles.talkGo}>→</Text>
+              </Pressable>
+            </Card>
+          </>
+        )}
 
         <Text style={[type.eyebrow, styles.label]}>Inner ring · what you file</Text>
         <Text style={styles.note}>
@@ -1052,4 +1090,11 @@ const styles = StyleSheet.create({
   dangerText: { ...type.small, fontSize: 13, color: color.dangerInk },
 
   pressed: { opacity: 0.7 },
+  /** The assistant's row: one target, read left to right like a destination. */
+  talk: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4 },
+  talkMark: { fontSize: 22 },
+  talkBody: { flex: 1, minWidth: 0, gap: 2 },
+  talkTitle: { ...type.body, fontFamily: font.semibold, color: color.ink },
+  talkNote: { ...type.small, fontSize: 12, color: color.inkFaint },
+  talkGo: { ...type.body, fontFamily: font.semibold, color: color.primaryInk },
 });

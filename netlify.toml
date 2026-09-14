@@ -56,8 +56,20 @@
   force = true
 
 [[redirects]]
+  from = "/api/day-summary"
+  to = "/.netlify/functions/day-summary"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/interview"
   to = "/.netlify/functions/interview"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/assistant"
+  to = "/.netlify/functions/assistant"
   status = 200
   force = true
 

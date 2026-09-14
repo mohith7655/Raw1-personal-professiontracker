@@ -7,7 +7,9 @@ import { cancelFollowUp } from '../notify';
 import { actions, getState, useStore } from '../store';
 import { color, font, hairline, lift, radius, type } from '../theme';
 import { ENERGY_FACES, ENERGY_WORDS, MOOD_FACES, MOOD_WORDS } from '../types';
+import { joinDraft } from '../voice';
 import { FeelScale } from './FeelScale';
+import { MicButton } from './MicButton';
 import { toast } from './Toast';
 
 /**
@@ -217,6 +219,23 @@ export function EntryActions({
                   placeholderTextColor={color.inkFaint}
                   style={styles.noteInput}
                 />
+                {/* Spoken rather than typed, which is the point of it.
+                    A note on a night is written at the two hours of the day
+                    when typing is least likely — just awake, or about to not
+                    be — and "the cat woke me at four" is a sentence said in
+                    two seconds and thumbed in in twenty.
+
+                    Appended to whatever is already in the box rather than
+                    replacing it, so speaking twice adds a second sentence and
+                    a note half-typed survives reaching for the microphone —
+                    see `joinDraft`. It stays a draft either way: nothing here
+                    is written to the night until Save. */}
+                <View style={styles.noteVoice}>
+                  <MicButton
+                    label="Say it"
+                    onText={(text) => setAside((current) => joinDraft(current, text))}
+                  />
+                </View>
               </View>
             )}
 
@@ -370,6 +389,8 @@ const styles = StyleSheet.create({
   /** The two scales, spaced so each reads as its own row of faces. */
   feelBlock: { gap: 10 },
   noteBlock: { gap: 6 },
+  /** The microphone under the box, sized to itself rather than to the row. */
+  noteVoice: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   noteLabel: { ...type.eyebrow, fontSize: 10, color: color.inkSoft, letterSpacing: 0.8 },
   /**
    * Shorter than the entry box above it, and it is the only box on a night.

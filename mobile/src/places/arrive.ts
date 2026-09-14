@@ -1,7 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
-import { clampStay, runsOn, type PlaceCrossing, type State } from '../types';
+import { clampStay, runsOn, type PlaceCrossing, type PlaceKind, type State } from '../types';
 import { triggerLive } from '../lib/triggers';
+import {
+  ASK_AFTER_MINUTES,
+  MIN_WORKOUT_MINUTES,
+  hasSettled,
+  saidMinutes,
+  shouldAskWorkout,
+  workoutMinutes,
+  type Presence,
+} from '../lib/visits';
 
 /**
  * What happens when a fence is crossed.
@@ -24,6 +33,14 @@ export type FencePlan = Record<
   string,
   {
     placeName: string;
+    /**
+     * What sort of place it is, when it has been said.
+     *
+     * Carried because one kind asks a question of its own: a gym wants to know
+     * whether you are training, and the task that has to ask cannot open the
+     * journal to find out what the place is.
+     */
+    kind?: PlaceKind;
     /**
      * Minutes the user means to spend here, when they have said — see
      * `Place.stayMinutes`. Independent of the triggers beside it: a place can
@@ -53,7 +70,7 @@ export function planOf(state: State): FencePlan {
     if (!triggerLive(state, trigger) || when.kind !== 'place') continue;
     const place = state.places.find((p) => p.id === when.placeId);
     if (!place) continue;
-    plan[place.id] ??= { placeName: place.name, triggers: [] };
+    plan[place.id] ??= { placeName: place.name, triggers: [], ...(place.kind ? { kind: place.kind } : {}) };
     plan[place.id].triggers.push({
       id: trigger.id,
       label: trigger.label,
@@ -69,8 +86,15 @@ export function planOf(state: State): FencePlan {
   for (const place of state.places) {
     const stay = clampStay(place.stayMinutes);
     if (stay === undefined) continue;
-    plan[place.id] ??= { placeName: place.name, triggers: [] };
+    plan[place.id] ??= { placeName: place.name, triggers: [], ...(place.kind ? { kind: place.kind } : {}) };
     plan[place.id].stay = stay;
+  }
+  // And a gym earns one on its kind alone. It is the one place that asks a
+  // question nobody had to set up — "are you training?" — and a plan it is
+  // missing from is a fence whose crossing lands on nothing at all.
+  for (const place of state.places) {
+    if (place.kind !== 'gym') continue;
+    plan[place.id] ??= { placeName: place.name, triggers: [], kind: 'gym' };
   }
   return plan;
 }
@@ -113,9 +137,17 @@ async function readPlan(): Promise<FencePlan> {
 const CROSSINGS_KEY = 'personal-tracker:crossings';
 const PRESENCE_KEY = 'personal-tracker:place-presence';
 
-type PresenceRecord = {
-  arrivedAt?: string;
+type PresenceRecord = Presence & {
   lastLeftAt?: string;
+  /**
+   * The "are you training here?" notification waiting to go off.
+   *
+   * Armed at the fence with the settle built into its delay, for the reason
+   * every other timer here is handed to the OS: this process may well not be
+   * alive in seven minutes. Leaving before it fires takes it back — a question
+   * about a gym you are no longer in is worse than no question.
+   */
+  askNoteId?: string;
   /**
    * The stay notification waiting to go off, so leaving can take it back.
    *
@@ -165,14 +197,8 @@ async function savePresence(map: PlacePresenceMap): Promise<void> {
   }
 }
 
-function formatDuration(mins: number): string {
-  if (mins < 1) return 'a moment';
-  if (mins < 60) return `${mins} min${mins === 1 ? '' : 's'}`;
-  const hrs = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (remMins === 0) return `${hrs} hr${hrs === 1 ? '' : 's'}`;
-  return `${hrs} hr${hrs === 1 ? '' : 's'} ${remMins} min${remMins === 1 ? '' : 's'}`;
-}
+/** How a stretch of minutes is said out loud — shared with the app's own bars. */
+const formatDuration = saidMinutes;
 
 /**
  * Arms the moment a stay runs out.
@@ -341,6 +367,269 @@ export async function resyncStays(): Promise<void> {
   if (touched) await savePresence(presence);
 }
 
+/**
+ * The gym's own question, and the two answers it takes.
+ *
+ * ── Why a gym asks anything ──────────────────────────────────────────────
+ * A fence can say you were in the building for fifty minutes. It cannot say
+ * whether that was a workout, a shower, or waiting for somebody in the lobby,
+ * and the difference is the whole of what the entry is worth. Nobody wants to
+ * open a journal to log the thing they just did; most people will answer a
+ * yes/no on a lock screen. So the app asks, once you have actually settled,
+ * and counts from the answer.
+ *
+ * The buttons are terminal — neither opens the app — for the same reason the
+ * "record this place?" pair are: an answer that costs a cold start is an
+ * answer that stops being given.
+ */
+export const WORKOUT_CATEGORY = 'workout-check';
+
+/** Registered once, so the notification can carry its two buttons. */
+export async function armWorkoutButtons(): Promise<void> {
+  try {
+    await Notifications.setNotificationCategoryAsync(WORKOUT_CATEGORY, [
+      { identifier: 'yes', buttonTitle: 'Yes', options: { opensAppToForeground: false } },
+      { identifier: 'no', buttonTitle: 'No', options: { opensAppToForeground: false } },
+    ]);
+  } catch {
+    /* categories are best-effort; the notification still opens on a tap */
+  }
+}
+
+/**
+ * Puts the question, after the wait that makes it worth putting.
+ *
+ * `inMinutes` is that wait: the full settle when it is armed at the fence, and
+ * nothing at all when `settleVisits` has already done the waiting. Returns the
+ * id, so leaving early or answering can take it back.
+ */
+async function armWorkoutAsk(
+  placeId: string,
+  placeName: string,
+  inMinutes: number,
+): Promise<string | undefined> {
+  try {
+    const id = await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `Working out at ${placeName}?`,
+        body: 'Say yes and the journal will time it, then ask how it went.',
+        categoryIdentifier: WORKOUT_CATEGORY,
+        data: { kind: 'workout-ask', placeId, placeName },
+      },
+      trigger:
+        inMinutes > 0
+          ? {
+              type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+              seconds: Math.max(1, Math.round(inMinutes * 60)),
+              repeats: false,
+            }
+          : null,
+    });
+    return id ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Workouts that have ended and not yet been asked about.
+ *
+ * Queued rather than acted on, like a crossing and for the same reason: the
+ * departure is often reported to a process with no journal loaded. The app
+ * drains this when it opens and raises "how was it" for each one.
+ */
+const REVIEW_KEY = 'personal-tracker:workout-reviews';
+
+export type WorkoutReview = {
+  placeId: string;
+  placeName: string;
+  /** Whole minutes, counted from the moment the workout was confirmed. */
+  minutes: number;
+  /** When it ended, so one answered the next morning still files on its own day. */
+  at: string;
+};
+
+async function queueReview(review: WorkoutReview): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(REVIEW_KEY);
+    const queued: WorkoutReview[] = raw ? JSON.parse(raw) : [];
+    // Three is already a backlog, and a workout nobody has been asked about in
+    // two days is one nobody can rate honestly any more.
+    await AsyncStorage.setItem(REVIEW_KEY, JSON.stringify([...queued, review].slice(-3)));
+  } catch {
+    /* a lost review is an unasked question, not a broken visit */
+  }
+}
+
+/** What is waiting to be asked about, left on the queue. */
+export async function pendingReviews(): Promise<WorkoutReview[]> {
+  try {
+    const raw = await AsyncStorage.getItem(REVIEW_KEY);
+    return raw ? (JSON.parse(raw) as WorkoutReview[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Says the workout is over, and that there is a question waiting.
+ *
+ * Opens the app rather than answering from the tray: "how was it" is a scale
+ * and a sentence, which is a screen's worth of answer, where "are you training
+ * here" is a yes and a no. The bar in the app raises the same thing for anyone
+ * who never looks at the tray — see `pendingReviews`.
+ */
+async function notifyReview(
+  placeName: string,
+  placeId: string,
+  minutes: number,
+): Promise<void> {
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `${saidMinutes(minutes)} at ${placeName}`,
+        body: 'How was the workout? Tap to say.',
+        data: { kind: 'workout-review', placeId },
+      },
+      trigger: null,
+    });
+  } catch {
+    /* the bar in the app still has it — see `pendingReviews` */
+  }
+}
+
+/** Drops one once it has been answered, or waved away. */
+export async function clearReview(placeId: string, at: string): Promise<void> {
+  const kept = (await pendingReviews()).filter(
+    (review) => !(review.placeId === placeId && review.at === at),
+  );
+  try {
+    await AsyncStorage.setItem(REVIEW_KEY, JSON.stringify(kept));
+  } catch {
+    /* silent fallback */
+  }
+}
+
+/**
+ * Opens the pending arrival at one place, unless it is already open.
+ *
+ * The crossing is stamped with the arrival and not with now, so a visit that
+ * settles at eight minutes still says you got there eight minutes ago. Holding
+ * it back changes when it is written, never what it says.
+ */
+async function settleOne(
+  placeId: string,
+  presence: PlacePresenceMap,
+  now: Date,
+): Promise<boolean> {
+  const record = presence[placeId];
+  if (!record?.arrivedAt || record.logged) return false;
+  await queueCrossing({ placeId, on: 'arrive', at: record.arrivedAt });
+  presence[placeId] = { ...record, logged: true };
+  await savePresence(presence);
+  return true;
+}
+
+/**
+ * The answer to "are you training here?", from either place it can be given.
+ *
+ * The notification's buttons and the bar the app shows on opening are the same
+ * answer to the same question, so both land here rather than each keeping
+ * their own version of what was said.
+ *
+ * Yes starts the clock from this moment — see `workoutMinutes` — and settles
+ * the visit on the spot: somewhere you have just said you are training is
+ * worth recording whether or not it has run its seven minutes. No is
+ * remembered for the rest of the visit and takes back the second ask.
+ */
+export async function answerWorkout(placeId: string, yes: boolean): Promise<void> {
+  const presence = await readPresence();
+  const record = presence[placeId];
+  if (!record?.arrivedAt) return;
+
+  await cancelStay(record.askNoteId);
+  const now = new Date();
+  presence[placeId] = {
+    ...record,
+    askNoteId: undefined,
+    workout: yes,
+    ...(yes ? { workoutSince: now.toISOString() } : {}),
+  };
+  await savePresence(presence);
+
+  if (yes) await settleOne(placeId, presence, now);
+}
+
+/**
+ * The incremental check: promote what has lasted, ask what is worth asking.
+ *
+ * The other half of holding an arrival back. Nothing in a background task can
+ * be relied on to run seven minutes after a fence was crossed, so the decision
+ * is made lazily instead — by the app while it is open, on a ticker so a phone
+ * on the gym bench still opens the visit, and by the departure that closes it.
+ *
+ * Returns whether anything changed, so the caller can skip work it does not
+ * need to do.
+ */
+export async function settleVisits(now: Date = new Date()): Promise<boolean> {
+  const presence = await readPresence();
+  const plan = await readPlan();
+  let touched = false;
+
+  for (const [placeId, record] of Object.entries(presence)) {
+    if (!record.arrivedAt) continue;
+
+    if (hasSettled(record.arrivedAt, now.getTime())) {
+      if (await settleOne(placeId, presence, now)) touched = true;
+    }
+
+    // And the gym's question, put again on a visit that has run long enough to
+    // earn a second attempt — the first often arrives at a phone in a locker.
+    // `shouldAskWorkout` owns every part of when, including never.
+    const entry = plan[placeId];
+    if (entry?.kind !== 'gym') continue;
+    if (!shouldAskWorkout(presence[placeId], now.getTime())) continue;
+    await cancelStay(presence[placeId].askNoteId);
+    const askNoteId = await armWorkoutAsk(placeId, entry.placeName, 0);
+    presence[placeId] = {
+      ...presence[placeId],
+      asks: (presence[placeId].asks ?? 0) + 1,
+      askedAt: now.toISOString(),
+      ...(askNoteId ? { askNoteId } : {}),
+    };
+    await savePresence(presence);
+    touched = true;
+  }
+
+  return touched;
+}
+
+/**
+ * Whether a gym is waiting on an answer right now, for the bar the app shows.
+ *
+ * The same question the notification puts, offered again where the user can
+ * actually see it: a lock-screen prompt nobody answered is the common case,
+ * and opening the app is the other moment they are demonstrably standing here.
+ */
+export async function pendingWorkoutAsk(
+  now: Date = new Date(),
+): Promise<{ placeId: string; placeName: string; minutes: number } | null> {
+  const presence = await readPresence();
+  const plan = await readPlan();
+  for (const [placeId, record] of Object.entries(presence)) {
+    const entry = plan[placeId];
+    if (entry?.kind !== 'gym') continue;
+    if (!record.arrivedAt || record.workout !== undefined) continue;
+    if (!hasSettled(record.arrivedAt, now.getTime())) continue;
+    return {
+      placeId,
+      placeName: entry.placeName,
+      minutes: Math.round((now.getTime() - new Date(record.arrivedAt).getTime()) / 60_000),
+    };
+  }
+  return null;
+}
+
 type Crossing = { placeId: string; on: 'arrive' | 'leave'; at: string };
 
 async function queueCrossing(crossing: Crossing): Promise<void> {
@@ -389,14 +678,28 @@ export async function onArrival(placeId: string, on: 'arrive' | 'leave'): Promis
     const stayTriggerIds = entry.stay
       ? await armStayTriggers(entry, entry.stay, now)
       : [];
-    // Record arrival timestamp & clear lastLeftAt
+    // The gym's question, armed with the settle built into its delay so it
+    // arrives at somebody who is actually inside the building. Taken back by
+    // the departure below if they turn out not to be.
+    await cancelStay(current.askNoteId);
+    const askNoteId =
+      entry.kind === 'gym'
+        ? await armWorkoutAsk(placeId, entry.placeName, ASK_AFTER_MINUTES)
+        : undefined;
+    // Pending, not logged. Nothing is written to the journal at the door —
+    // `settleVisits` promotes this once it has lasted, and the departure below
+    // drops it whole if it has not. See `hasSettled`.
     presenceMap[placeId] = {
       arrivedAt: now.toISOString(),
+      ...(askNoteId ? { askNoteId, asks: 1, askedAt: now.toISOString() } : {}),
       ...(stayNoteId ? { stayNoteId } : {}),
       ...(stayTriggerIds.length ? { stayTriggerIds } : {}),
       ...(entry.stay ? { stayFor: entry.stay } : {}),
     };
     await savePresence(presenceMap);
+    // An arrival raises nothing else at the door. The triggers below still run
+    // on it, because their delay is the user's own answer to "how long before
+    // you ask"; the *log* is what waits.
   } else {
     // on === 'leave'.
     //
@@ -408,11 +711,53 @@ export async function onArrival(placeId: string, on: 'arrive' | 'leave'): Promis
     // about an hour here, and the hour did not happen.
     await cancelStay(current.stayNoteId);
     await cancelStayTriggers(current.stayTriggerIds);
+    // And the gym's question, which was about a gym you are no longer in.
+    await cancelStay(current.askNoteId);
     if (current.arrivedAt) {
       // User was present at the place! Calculate time spent.
       const arrivedTime = new Date(current.arrivedAt).getTime();
       const diffMs = Math.max(0, now.getTime() - arrivedTime);
       durationMins = Math.round(diffMs / 60000);
+
+      // Too short to have been anywhere.
+      //
+      // The whole point of holding the arrival back: a fence fires on a phone
+      // drifting inside a 150-metre circle, so walking past the gym, parking
+      // outside it, or a fix that jumped a street all report an arrival. Those
+      // used to land in the travel log as two- and three-minute visits, six a
+      // day, and a log like that is not a record of anything.
+      //
+      // Dropped whole rather than logged and tidied later: nothing was written
+      // at the door, so there is nothing to take back. The triggers go with it
+      // — a question about leaving somewhere you were never really at is the
+      // same noise in a different form.
+      if (!hasSettled(current.arrivedAt, now.getTime()) && !current.workout) {
+        presenceMap[placeId] = { lastLeftAt: now.toISOString() };
+        await savePresence(presenceMap);
+        return;
+      }
+
+      // A workout that was confirmed and has now ended is worth asking about.
+      // Queued rather than asked here, because "how was it" wants the app.
+      if (current.workout) {
+        const minutes = workoutMinutes(current, now.getTime());
+        if (minutes >= MIN_WORKOUT_MINUTES) {
+          await queueReview({
+            placeId,
+            placeName: entry.placeName,
+            minutes,
+            at: now.toISOString(),
+          });
+          await notifyReview(entry.placeName, placeId, minutes);
+        }
+      }
+
+      // The arrival the journal never saw, now that it has earned its place.
+      // Stamped with when it happened, so a visit written on the way out still
+      // says what time you got there.
+      if (!current.logged) {
+        await queueCrossing({ placeId, on: 'arrive', at: current.arrivedAt });
+      }
 
       // Record departure and clear active arrival
       presenceMap[placeId] = { lastLeftAt: now.toISOString() };
@@ -430,7 +775,11 @@ export async function onArrival(placeId: string, on: 'arrive' | 'leave'): Promis
 
   // Logged whether or not a trigger cares about this crossing: the travel log
   // is a record of where you were, not of what you were asked.
-  await queueCrossing({ placeId, on, at: now.toISOString() });
+  //
+  // An arrival is the exception, and the reason this file changed: it is held
+  // pending until it has lasted `SETTLE_MINUTES`, and queued by whichever of
+  // `settleVisits` or the departure above gets there first.
+  if (on === 'leave') await queueCrossing({ placeId, on, at: now.toISOString() });
 
   // The stay is named beside the time spent when there was one, because "45
   // mins" answers a different question from "45 mins of the hour you meant".

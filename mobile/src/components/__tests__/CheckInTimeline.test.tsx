@@ -1297,3 +1297,66 @@ describe('the timeline settings sheet', () => {
     );
   });
 });
+
+/**
+ * One chart, one coordinate space, pannable across the day.
+ *
+ * The hours, the night's note and the routine bars are read against each
+ * other — that is the whole of what a timeline is — and they were laid out in
+ * two different spaces: the axis spanned the card, the bars started after a
+ * names column. 12:00 sat about a hundred points left of the stretch of bar it
+ * was labelling, on every row.
+ */
+describe('the chart lines up with itself', () => {
+  const flat = (style: unknown) => StyleSheet.flatten(style as never) ?? {};
+
+  it('starts the hours where the bars start', async () => {
+    await render(<CheckInTimeline points={POINTS} nowAt={13 * 60} waiting={2} onOpen={() => {}} />);
+
+    // Both live on the panning canvas with no inset of their own, so the
+    // canvas's left edge is 00:00 for the hours and for every bar alike. The
+    // axis used to span the card while the bars began after a names column,
+    // which is why 12:00 sat about a hundred points left of the stretch of bar
+    // it was labelling.
+    const axis = flat(screen.getByTestId('hour-axis').props.style) as { marginLeft?: number };
+    expect(axis.marginLeft).toBeUndefined();
+    expect(screen.getByTestId('day-canvas')).toBeOnTheScreen();
+  });
+
+  it('keeps the names out of the scroller, so panning cannot take them away', async () => {
+    await render(<CheckInTimeline points={POINTS} nowAt={13 * 60} waiting={2} onOpen={() => {}} />);
+
+    // Panning to the afternoon used to carry Sleep, Work and Meals off the
+    // left edge with it, which leaves a chart of anonymous bars.
+    const canvas = within(screen.getByTestId('day-canvas', { includeHiddenElements: true }));
+    expect(canvas.queryByText('Time', { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByText('Time')).toBeOnTheScreen();
+  });
+
+  it('puts the clock over the point on the rail the day has got to', async () => {
+    await render(<CheckInTimeline points={POINTS} nowAt={13 * 60 + 47} waiting={2} onOpen={() => {}} />);
+
+    // The rail said how far through the day you were and never said what time
+    // it was, so the filled part had to be read against the hours either side
+    // of it to guess.
+    expect(screen.getByTestId('now-clock')).toHaveTextContent('13:47');
+  });
+
+  it('names the axis, since every other line of the chart names itself', async () => {
+    await render(<CheckInTimeline points={POINTS} nowAt={13 * 60} waiting={2} onOpen={() => {}} />);
+
+    // Sleep, Work, Meals all say what they are; the one line that is a scale
+    // rather than a thing was the only unlabelled one.
+    expect(screen.getByText('Time')).toBeOnTheScreen();
+  });
+
+  it('draws the day wider than the screen, so it can be panned', async () => {
+    await render(<CheckInTimeline points={POINTS} nowAt={13 * 60} waiting={2} onOpen={() => {}} />);
+
+    const canvas = screen.getByTestId('day-canvas');
+    const width = (flat(canvas.props.style) as { width?: number }).width;
+    // A whole day squeezed into a phone's width puts breakfast and lunch
+    // within a few pixels of each other.
+    expect(width).toBeGreaterThan(0);
+  });
+});

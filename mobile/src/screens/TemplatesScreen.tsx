@@ -16,7 +16,9 @@ import {
   categoriesOf,
   hashed,
   tagsIn,
+  TYPE_LABEL,
   VOICES,
+  type EntryType,
   type Template,
   type Voice,
 } from '../types';
@@ -24,15 +26,22 @@ import {
 /**
  * The interviews you have written, and the screen that writes them.
  *
- * A template is a list of questions, a heading they file under, and a voice
- * that reads them out. Which of the journal's lists a run becomes is no longer
- * asked — it files as an Idea, and the heading says what it was about, the
- * same settlement the new-question form reached. It is deliberately not a
- * question on the
- * Questions screen — nothing here is scheduled, and a template carrying an
- * hour it never fires at would be a form asking to be filled in for no reason.
- * See `Template`.
+ * A template is a list of questions, the kind of record a run becomes, a
+ * heading they file under, and a voice that reads them out. It is deliberately
+ * not a question on the Questions screen — nothing here is scheduled, and a
+ * template carrying an hour it never fires at would be a form asking to be
+ * filled in for no reason. See `Template`.
  */
+
+/**
+ * The kinds a run can file as.
+ *
+ * Five, not seven. A feeling and a night are answered on their own scales and
+ * never arrive through a template — see `fileEntry`, which is the one place
+ * that turns a kind into a record, and which treats anything it does not know
+ * as an idea.
+ */
+const FILES_AS: EntryType[] = ['idea', 'task', 'meeting', 'meal', 'person'];
 
 /**
  * Why nothing was read out, in words rather than as a mute question.
@@ -184,10 +193,11 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
   const count = template.questions.length;
   const inside = [
     count === 0 ? 'No questions yet' : `${count} ${count === 1 ? 'question' : 'questions'}`,
-    // The kind is no longer said here, because it is no longer asked — see the
-    // note where the strip used to be. A summary line reporting a setting with
-    // no control behind it is a fact the reader can do nothing with, on the one
-    // row whose whole job is to be skimmed.
+    // Said here again, because it is asked again. This is the one setting on
+    // the card whose effect is invisible until a run has already filed, and
+    // the row whose whole job is to be skimmed is the cheapest place to notice
+    // it is pointed at the wrong list.
+    TYPE_LABEL[template.type],
     template.voice,
     // Left out entirely when nothing is filed, rather than said as "nowhere":
     // an unfiled template is the ordinary case, not a gap to be reported.
@@ -341,24 +351,43 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
             </Pressable>
           </View>
 
-          {/* The kind a run files as is no longer asked.
+          {/* What a run becomes — asked again.
 
-              It was a row of five — Idea, Task, Meeting, Meal, Person — and it
-              is the app's own vocabulary for which of its lists a record lands
-              in, put next to a heading row that is the reader's vocabulary for
-              the same thing. Two rows, two sets of words, one decision, and
-              picking from both meant answering the same question twice in
-              languages that rarely agree.
+              It was taken away on the reasoning that the heading below already
+              says where a run belongs, which made the app's own word for it the
+              same decision asked twice in a language that rarely agrees.
 
-              The heading below is the answer that is kept, on the same
-              reasoning the new-question form settled on — see the note on
-              `kind` in `QuestionsScreen`, which stopped asking for exactly this
-              and for exactly this reason. A run files as an Idea, and where it
-              belongs is said by the heading it is filed under.
+              The half that misses is that the two are not interchangeable. A
+              heading is what a record is *about*; the kind is which of the
+              journal's lists it is *in*. Left at its default, an interview
+              plainly about a meeting files under #work as an Idea — the row
+              reads "idea", and the Meetings list stays empty however many
+              meetings were held. No heading can fix that, because no heading is
+              consulted when the record is made: `fileEntry` is handed the kind
+              and nothing else.
 
-              `Template.type` is untouched. Every template already written keeps
-              whatever it was set to and goes on filing that way; only the
-              control is gone, so nothing already recorded changes shape. */}
+              It stays a row of five for the same reason it always was. */}
+          <Text style={styles.eyebrow}>WHAT A RUN BECOMES</Text>
+          <FilterRail>
+            {FILES_AS.map((kind) => {
+              const on = template.type === kind;
+              return (
+                <Pressable
+                  key={kind}
+                  onPress={() => actions.updateTemplate(template.id, { type: kind })}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: on }}
+                  accessibilityLabel={`Files as ${TYPE_LABEL[kind]}`}
+                  style={[styles.chip, on && styles.chipOn]}
+                >
+                  <Text style={[styles.chipText, on && styles.chipTextOn]}>
+                    {TYPE_LABEL[kind]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </FilterRail>
+
           <Text style={styles.eyebrow}>WHERE A RUN FILES</Text>
           <FilingPicker
             categories={categoriesOf(tagsIn(state.tags, 'question'))}

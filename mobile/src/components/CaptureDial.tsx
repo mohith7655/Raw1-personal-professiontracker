@@ -196,6 +196,7 @@ export function CaptureDial({
   onInterview,
   onCustom,
   onAsk,
+  onAssistant,
   onClose,
   onEdit,
 }: {
@@ -218,6 +219,19 @@ export function CaptureDial({
   /** Anything that is not one of the two shortcuts. */
   onCustom: () => void;
   onAsk: (prompt: Prompt) => void;
+  /**
+   * The way in to the assistant — the one door that goes the other way.
+   *
+   * Every seat on this dial records something *at* the journal. This is the
+   * one that talks *to* it: what is still waiting, read my questions out, take
+   * this down. It belongs on the dial because the dial is already the gesture
+   * for "my hands are full and I want to say something", and everywhere else
+   * that gesture ends in a recording.
+   *
+   * Optional, so a caller with nowhere to put a conversation simply does not
+   * offer one.
+   */
+  onAssistant?: () => void;
   onClose: () => void;
   /**
    * The way to change which kinds sit on the ring.
@@ -366,19 +380,38 @@ export function CaptureDial({
           </Seat>
         ))}
 
-      {/* Out of the fan, in the corner the seats never reach: the way to
-          change what the seats are is not one of the things being chosen
-          between, so it does not sit among them. */}
-      {onEdit && (
+      {/* Out of the fan, in the corner the seats never reach: neither of these
+          is one of the things being chosen between, so neither sits among
+          them.
+
+          One row, not two stacked. They were a capsule above a capsule, which
+          put the upper one into the arc the seats swing through and the lower
+          one hard against the tab bar — two hit targets in a column at the
+          exact spot the thumb is already travelling. Side by side they read as
+          what they are: the pair of things this dial can do that are not
+          filing something. */}
+      {(onAssistant || onEdit) && (
         <Animated.View style={[styles.editWrap, { opacity: anim }]}>
-          <Pressable
-            onPress={onEdit}
-            accessibilityRole="button"
-            accessibilityLabel="Edit what the dial offers"
-            style={({ pressed }) => [styles.edit, pressed && styles.pressed]}
-          >
-            <Text style={styles.editText}>✎ Edit these</Text>
-          </Pressable>
+          {onAssistant && (
+            <Pressable
+              onPress={onAssistant}
+              accessibilityRole="button"
+              accessibilityLabel="Talk to the assistant"
+              style={({ pressed }) => [styles.edit, pressed && styles.pressed]}
+            >
+              <Text style={styles.editText}>🗣 Ask me</Text>
+            </Pressable>
+          )}
+          {onEdit && (
+            <Pressable
+              onPress={onEdit}
+              accessibilityRole="button"
+              accessibilityLabel="Edit what the dial offers"
+              style={({ pressed }) => [styles.edit, pressed && styles.pressed]}
+            >
+              <Text style={styles.editText}>✎ Edit these</Text>
+            </Pressable>
+          )}
         </Animated.View>
       )}
 
@@ -615,7 +648,23 @@ const styles = StyleSheet.create({
    * here that does not file anything: it belongs to the dial rather than to
    * the day being recorded.
    */
-  editWrap: { position: 'absolute', left: 20, bottom: 34 },
+  /**
+   * The corner both capsules share.
+   *
+   * A row rather than a stack, and it wraps: two words plus two words is
+   * comfortable at any width the phone comes in, but a renamed one need only
+   * be a little longer before the pair would otherwise run under the
+   * microphone.
+   */
+  editWrap: {
+    position: 'absolute',
+    left: 20,
+    right: 96,
+    bottom: 34,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   edit: {
     paddingHorizontal: 12,
     paddingVertical: 8,

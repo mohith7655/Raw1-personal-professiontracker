@@ -9,9 +9,9 @@ import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { tagsIn, type Automation, type TagScope } from './types';
+import { MOOD_WORDS, tagsIn, type Automation, type TagScope } from './types';
 import { dayParts } from './lib/slots';
-import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, DIAL_BASICS, dialSeats, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSeat, type DialSettings, MAX_DAY_PARTS, MAX_DIAL_BASICS, MAX_DIAL_HOLD_TAGS, type DayPart, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type Trip, type Template, type Voice, DEFAULT_VOICE } from './types';
+import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, DIAL_BASICS, dialSeats, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSeat, type DialSettings, MAX_DAY_PARTS, MAX_DIAL_BASICS, MAX_DIAL_HOLD_TAGS, type DayPart, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type DaySummary, type Trip, type Template, type Voice, DEFAULT_VOICE } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -377,6 +377,11 @@ export const actions = {
 
   setSleepSync(patch: Partial<SleepSync>) {
     commit({ ...state, sleepSync: { ...state.sleepSync, ...patch } });
+  },
+
+  /** Turns the watching for unsaved places on or off — see `discoverPlaces`. */
+  setDiscoverPlaces(on: boolean) {
+    commit({ ...state, discoverPlaces: on });
   },
 
   toggleEmotion(tag: string, on?: string) {
@@ -1493,6 +1498,24 @@ export const actions = {
     commit({ ...state, feels: { ...state.feels, [date]: next } });
   },
 
+  /**
+   * Files the day read back as a few lines — see `DaySummary`.
+   *
+   * Keyed by the summary's own date rather than by today, because the day it
+   * describes is the day it belongs to: a summary that arrives after midnight,
+   * or one bought while looking back at last Tuesday, files against the day it
+   * was written about and not against the day it happened to be written on.
+   *
+   * Last one wins, which is what re-reading a day that has since gained an
+   * entry is supposed to do.
+   */
+  saveDaySummary(summary: DaySummary) {
+    commit({
+      ...state,
+      daySummaries: { ...(state.daySummaries ?? {}), [summary.date]: summary },
+    });
+  },
+
   // ── where you have been ───────────────────────────────────────────────
 
   /**
@@ -1557,6 +1580,77 @@ export const actions = {
       ...state,
       visits: state.visits.map((v) => (v.id === open.id ? { ...v, left: clockNow(at) } : v)),
     });
+  },
+
+  /**
+   * Marks the open visit at a place as a workout.
+   *
+   * The journal's side of an answer the fence task already has under its own
+   * key — it runs with no journal loaded and cannot write here. Called when
+   * the app next opens, or straight away when the question was answered in it.
+   *
+   * Nothing to mark is not a failure: a workout confirmed a minute after
+   * arriving is confirmed before the visit has settled, and the visit that
+   * follows carries the flag from `markWorkoutAt` instead.
+   */
+  markWorkout(visitId: string, minutes?: number) {
+    const visit = state.visits.find((v) => v.id === visitId);
+    if (!visit || visit.workout) return;
+    commit({
+      ...state,
+      visits: state.visits.map((v) =>
+        v.id === visitId
+          ? { ...v, workout: true, ...(minutes !== undefined ? { workoutMinutes: minutes } : {}) }
+          : v,
+      ),
+    });
+  },
+
+  /**
+   * Files how a workout went, and says so in the journal itself.
+   *
+   * Two writes because they answer two questions. The visit carries the rating
+   * so the travel log can show a trained hour as a trained hour; the entry is
+   * what puts it in the day's timeline beside everything else that happened,
+   * which is where anybody would look for it a week later.
+   *
+   * The entry is stamped with the day the workout ended rather than with now,
+   * so one answered over breakfast still belongs to last night.
+   */
+  reviewWorkout(
+    placeId: string,
+    { minutes, feel, note, on }: { minutes: number; feel?: number; note?: string; on?: string },
+  ) {
+    // The most recent visit to the place, open or closed: the review arrives
+    // after the departure that closed it.
+    const visit = [...state.visits]
+      .reverse()
+      .find((v) => v.placeId === placeId);
+    const said = note?.trim();
+    const where = visit?.name ?? 'the gym';
+
+    if (visit) {
+      commit({
+        ...state,
+        visits: state.visits.map((v) =>
+          v.id === visit.id
+            ? {
+                ...v,
+                workout: true,
+                workoutMinutes: minutes,
+                ...(feel !== undefined ? { workoutFeel: feel } : {}),
+                ...(said ? { workoutNote: said } : {}),
+              }
+            : v,
+        ),
+      });
+    }
+
+    const rated = feel !== undefined ? ` · felt ${MOOD_WORDS[feel - 1]}` : '';
+    actions.addIdea(
+      `Workout at ${where} · ${minutes} min${minutes === 1 ? '' : 's'}${rated}${said ? ` — ${said}` : ''}`,
+      on ?? visit?.date,
+    );
   },
 
   // ── routines ──────────────────────────────────────────────────────────

@@ -158,6 +158,45 @@ describe('changing what the dial offers', () => {
 });
 
 /**
+ * The one door on this dial that goes the other way.
+ *
+ * Every seat here records something *at* the journal. The assistant talks *to*
+ * it — what is still waiting, read my questions out, take this down — which is
+ * why it is out of the fan with "Edit these" rather than being a seat.
+ */
+describe('talking to it instead of filing something', () => {
+  it('offers the assistant beside the way to edit the seats', async () => {
+    const onAssistant = jest.fn();
+    await render(
+      <CaptureDial
+        open
+        pending={[]}
+        onPick={() => {}}
+        onCustom={() => {}}
+        onAsk={() => {}}
+        onClose={() => {}}
+        onEdit={() => {}}
+        onAssistant={onAssistant}
+      />,
+    );
+
+    // Both in the one corner: they were a capsule above a capsule, which put
+    // the upper one into the arc the seats swing through and the lower one
+    // hard against the tab bar.
+    expect(screen.getByLabelText('Edit what the dial offers')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Talk to the assistant'));
+    expect(onAssistant).toHaveBeenCalled();
+  });
+
+  it('says nothing where the host has no conversation to open', async () => {
+    await openDial();
+
+    expect(screen.queryByLabelText('Talk to the assistant')).not.toBeOnTheScreen();
+  });
+});
+
+/**
  * The words on the ring, and the seats the user made.
  *
  * The seven the app ships are its kinds, not anybody's vocabulary: "Mood" is

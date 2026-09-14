@@ -169,9 +169,14 @@ describe('what a row calls itself', () => {
 describe('opening a heading’s whole record', () => {
   const health = () => actions.addTag('Health', 'box', '#111')!;
 
+  /** The rows are shut until asked for — see "the window the entries run over". */
+  const openFilters = async () =>
+    fireEvent.press(await screen.findByLabelText('Show the filters'));
+
   it('offers nothing until a heading is picked', async () => {
     health();
     await render(<TimelineScreen onOpenCategory={() => {}} />);
+    await openFilters();
 
     expect(screen.queryByLabelText(/^See everything filed under/)).not.toBeOnTheScreen();
   });
@@ -180,6 +185,7 @@ describe('opening a heading’s whole record', () => {
     const tag = health();
     const onOpenCategory = jest.fn();
     await render(<TimelineScreen onOpenCategory={onOpenCategory} />);
+    await openFilters();
 
     await fireEvent.press(await screen.findByLabelText(`Category ${tag.label}`));
     await fireEvent.press(screen.getByLabelText(`See everything filed under ${tag.label}`));
@@ -190,6 +196,7 @@ describe('opening a heading’s whole record', () => {
   it('stays out of the way where there is nowhere to go', async () => {
     const tag = health();
     await render(<TimelineScreen />);
+    await openFilters();
 
     await fireEvent.press(await screen.findByLabelText(`Category ${tag.label}`));
     // A link to a screen the host has not wired up would be a dead end.
@@ -215,13 +222,35 @@ describe('the window the entries run over', () => {
     return dayKey(at);
   };
 
-  it('offers the three windows and the calendar', async () => {
+  it('offers the three windows, and the filter sign in place of the calendar', async () => {
     await render(<TimelineScreen />);
 
     for (const label of ['Today', 'Yesterday', 'Past 7 days']) {
       expect(await screen.findByLabelText(`Show ${label}`)).toBeOnTheScreen();
     }
-    expect(screen.getByLabelText('Pick a day from the calendar')).toBeOnTheScreen();
+
+    // The calendar that used to sit in this row was the one control on the
+    // card not answering "which of these entries": it changed which *day* was
+    // on screen, a question the week strip and the header already own. Nothing
+    // was lost by its going — the same month sheet opens from the header and
+    // from the menu beside it — and the sign that replaced it acts on the card
+    // it sits in.
+    expect(screen.queryByLabelText('Pick a day from the calendar')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Show the filters')).toBeOnTheScreen();
+  });
+
+  it('keeps the filter rows away until they are asked for', async () => {
+    await render(<TimelineScreen />);
+
+    // Shut to begin with: headings, tags and routines filled the card before
+    // the day's own entries got a look in, on every day nobody was filtering.
+    expect(await screen.findByLabelText('Show Today')).toBeOnTheScreen();
+    expect(screen.queryByText('Tags')).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Show the filters'));
+
+    expect(await screen.findByText('Tags')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Hide the filters')).toBeOnTheScreen();
   });
 
   it('opens on today, which is where the day picker opens', async () => {

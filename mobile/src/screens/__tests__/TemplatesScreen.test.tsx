@@ -144,13 +144,62 @@ describe('the row with the editor shut', () => {
     expect(screen.queryByText(/#/)).not.toBeOnTheScreen();
   });
 
-  it('no longer reports the kind, which is no longer asked for', async () => {
+  it('reports the kind a run becomes, which is asked for again', async () => {
     setUp();
     await open();
 
-    // A summary naming a setting with no control behind it is a fact the
-    // reader can do nothing with — see where the strip used to be.
-    expect(screen.queryByText(/files as/)).not.toBeOnTheScreen();
+    // The one setting here whose effect is invisible until a run has already
+    // filed, so the row whose job is to be skimmed is the cheapest place to
+    // notice it is pointed at the wrong list.
+    expect(screen.getByText(/Meeting/)).toBeOnTheScreen();
+  });
+});
+
+/**
+ * Which of the journal's lists a run lands in.
+ *
+ * Asked again after a spell of not being. The reasoning for taking it away was
+ * that the heading already says where a run belongs — but a heading is what a
+ * record is *about*, and the kind is which list it is *in*, and no heading is
+ * consulted when the record is made: `fileEntry` is handed the kind and
+ * nothing else. Left at its default, an interview plainly about a meeting
+ * files under #work as an Idea, the row reads "idea", and the Meetings list
+ * stays empty however many meetings were held.
+ */
+describe('what a run becomes', () => {
+  it('offers the kinds inside the editor, and nowhere else', async () => {
+    setUp();
+    await open();
+
+    // Shut, the row is a list entry until it is opened — the same rule the
+    // filing picker above follows.
+    expect(screen.queryByLabelText('Files as Meeting')).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByText('Standup'));
+
+    expect(screen.getByText('WHAT A RUN BECOMES')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Files as Meeting')).toBeOnTheScreen();
+  });
+
+  it('changes which list a run files into', async () => {
+    const { template } = setUp();
+    await open();
+    await fireEvent.press(screen.getByText('Standup'));
+
+    await fireEvent.press(screen.getByLabelText('Files as Task'));
+
+    expect(saved(template.id)?.type).toBe('task');
+  });
+
+  it('leaves out the two kinds a template cannot file', async () => {
+    setUp();
+    await open();
+    await fireEvent.press(screen.getByText('Standup'));
+
+    // A feeling and a night are answered on their own scales and never arrive
+    // through a template — see `fileEntry`, which would file either as an idea.
+    expect(screen.queryByLabelText('Files as Emotion')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Files as Sleep')).not.toBeOnTheScreen();
   });
 });
 

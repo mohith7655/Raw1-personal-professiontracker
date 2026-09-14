@@ -1,9 +1,17 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
+import {
+  linesFor,
+  normaliseDaySummary,
+  signatureOf,
+  type RawDaySummary,
+} from './lib/daySummary';
+import { normalisePlan, type Brief, type Exchange, type Plan } from './lib/assistant';
 import { normaliseExtraction, type SpokenEntry } from './lib/extract';
 import type { Unheard } from './lib/heard';
 import { normaliseSummary, worthSummarising, type MeetingSummary, type RawSummary } from './lib/summary';
-import type { Domain, EntryType, Night } from './types';
+import type { TimelineEvent } from './lib/timeline';
+import type { DaySummary, Domain, EntryType, Night } from './types';
 
 /**
  * Client for the local AI proxy. The OpenAI key lives in `server/.env` and is
@@ -210,6 +218,27 @@ export async function summariseMeeting(text: string): Promise<MeetingSummary | n
 }
 
 /**
+ * A finished day, as a heading and a few lines.
+ *
+ * The only call here that reads the journal rather than one capture. Null for
+ * a day too thin to be worth it, for a model that is unsure, and for every
+ * failure in between — and null costs nothing, because a day with no summary
+ * is a day that reads exactly as it did before this existed.
+ *
+ * The signature of the day travels onto the record, so a summary can later be
+ * told apart from the day it was written about — see `isStale`.
+ */
+export async function summariseDay(
+  date: string,
+  events: TimelineEvent[],
+): Promise<DaySummary | null> {
+  const lines = linesFor(events);
+  if (!lines) return null;
+  const out = await post<RawDaySummary>('/api/day-summary', { lines }, SUMMARISE_TIMEOUT_MS);
+  return normaliseDaySummary(out, date, signatureOf(events));
+}
+
+/**
  * One turn of an interview: what was asked, and what was said back.
  *
  * The transcript is the whole of the conversation's memory. Nothing is kept on
@@ -261,6 +290,31 @@ export async function composeEntry(input: {
     SUMMARISE_TIMEOUT_MS,
   );
   return out?.text ? { title: out.title ?? '', text: out.text } : null;
+}
+
+/**
+ * One turn of talking to the journal.
+ *
+ * Null for every failure, and the caller does not stop: the assistant falls
+ * back to `localPlan`, which handles the handful of things people actually say
+ * to it without a model. Every other AI call in this app is additive and a
+ * failure costs a suggestion; this one *is* the feature, and a spoken
+ * assistant that needs a signal is one nobody opens in a car.
+ *
+ * Stateless on the server — the whole conversation goes up each time — so a
+ * turn survives the app being backgrounded and the proxy restarting under it.
+ */
+export async function assistantTurn(input: {
+  said: string;
+  turns: Exchange[];
+  brief: Brief;
+}): Promise<Plan | null> {
+  const out = await post<{ say: string; act: unknown }>(
+    '/api/assistant',
+    input,
+    INTERVIEW_TIMEOUT_MS,
+  );
+  return normalisePlan(out);
 }
 
 /**

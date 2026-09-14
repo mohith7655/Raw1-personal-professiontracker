@@ -7,13 +7,14 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type NativeSyntheticEvent,
   type TextInputEndEditingEventData,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path } from 'react-native-svg';
-import { hoursLabel, minutesOfDay, dayKey } from '../lib/date';
+import { hoursLabel, minutesOfDay, fromMinutes, dayKey } from '../lib/date';
 import { routineSilences, type CheckPoint, type CheckPointStatus, type CheckQuestion } from '../lib/prompts';
 import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
@@ -145,14 +146,43 @@ const DOT = 13;
 
 /** The rail, the rows of the bar above it, and the glyphs above those. */
 /**
+ * How much wider than the screen the day is drawn.
+ *
+ * Half again. Enough that an hour is a thumb's width rather than a few pixels,
+ * and not so much that reading the whole day means three swipes.
+ */
+const CANVAS_SCALE = 1.5;
+/**
  * The column down the left of the bars that names each row.
  *
- * Wide enough for the longest of the names — "Meetings" — beside its glyph
- * and its count. At 85 they were being clipped into initials, which is a
- * column of labels that has stopped labelling anything. The night's note is
- * indented by it too, so the note starts where the tracks start.
+ * Sized to the names and nothing else: "Meetings" beside its glyph, and no
+ * slack past it. At 96, indented by the label gutter on top of that, close to
+ * a fifth of the card was white space to the left of the word "Time" before
+ * any of the day was drawn. The column starts at the card's own edge now,
+ * which is where every other line on the card starts.
+ *
+ * The cost is the long routine name — "Side Project" ellipsizes here where it
+ * used to fit. A row is told apart by its glyph and its first word, and the
+ * hours it is drawn against are worth more of the card than its full title.
  */
-const NAME_W = 96;
+const NAME_W = 78;
+/**
+ * The gap between a row's name and its bar, and so the whole chart's gutter.
+ *
+ * One number rather than a literal at each use, because it is the thing that
+ * has to agree: the hour axis, the night's note and every routine bar are all
+ * positioned as a percentage of the space to the right of the names, and a
+ * chart where two of those three start at a different x is a chart whose
+ * 12:00 is in two places.
+ */
+const LANE_GUTTER = 8;
+/**
+ * How tall one lane is, on both sides of the chart.
+ *
+ * Set by the name rather than by the bar: the bar is ten points and a name is
+ * sixteen, and a row sized to the bar would clip every word beside it.
+ */
+const ROW_H = 16;
 const RAIL_H = 26;
 const LANE_H = 10;
 const LANE_GAP = 3;
@@ -490,6 +520,60 @@ export function CheckInTimeline({
   const [editing, setEditing] = React.useState(false);
   /** Whether the night's own two scales are open under the rail. */
   const [feelingNight, setFeelingNight] = React.useState(false);
+
+  /**
+   * The canvas, and where it is parked.
+   *
+   * Wider than the card by half, so an hour is wide enough to read and to hit.
+   * Measured off the window rather than the card, because the card's own width
+   * is not known until it has laid out and the canvas has to have a width to
+   * lay out *with* — one frame of the chart at the wrong size is a visible
+   * jump on every open.
+   */
+  const panRef = React.useRef<ScrollView>(null);
+  /**
+   * How tall the block of hours is, reported by the block itself.
+   *
+   * It is the axis, the rail and — on a day that has one — the night's note
+   * under it, so its height is not a constant and cannot be written down here.
+   * The frozen "Time" cell matches whatever it comes to, which is what keeps
+   * the two columns in register on the days that have something extra on them.
+   */
+  const [axisH, setAxisH] = React.useState(60);
+  /**
+   * How wide the window onto the canvas actually is.
+   *
+   * Not the screen. The names are a frozen column beside the scroller, so the
+   * visible slice of the day is the card less that column and the card's own
+   * padding — a hundred points narrower than the screen. Centring against the
+   * screen's width scrolls short by half of that difference, which is why the
+   * hour you are in opened well right of the middle instead of in it.
+   *
+   * Zero until the scroller has laid out, and the screen stands in for the one
+   * frame before it reports.
+   */
+  const [viewW, setViewW] = React.useState(0);
+  const { width: screenW } = useWindowDimensions();
+  const canvasW = Math.round(screenW * CANVAS_SCALE);
+  /** Whether `nowAt` is a real clock reading or just where a past day ended. */
+  const isToday = !date || date === dayKey();
+
+  /**
+   * Opens on the hour you are in, not on midnight.
+   *
+   * A day that does not fit is a day you have to scroll to the present before
+   * it says anything, every single time. Centred rather than left-aligned so
+   * the hours either side of now are both in view, and clamped so the two ends
+   * of the day park against the edges instead of showing empty canvas.
+   */
+  React.useEffect(() => {
+    const viewport = viewW || screenW;
+    const at = (positionOf(nowAt) / 100) * canvasW;
+    panRef.current?.scrollTo({
+      x: Math.max(0, Math.min(canvasW - viewport, at - viewport / 2)),
+      animated: false,
+    });
+  }, [canvasW, screenW, viewW, nowAt]);
 
   React.useEffect(() => {
     AsyncStorage.getItem(TIMELINE_CONFIG_KEY)
@@ -916,10 +1000,96 @@ export function CheckInTimeline({
           </Pressable>
         </View>
 
-        <View testID="day-icons">
+        {/* The day, on a canvas wider than the card, pannable left and right.
+
+            A whole day squeezed into a phone's width puts breakfast and lunch
+            within a few pixels of each other: the bars are legible as a shape
+            and unreadable as hours, and nothing can be tapped accurately. The
+            canvas is half as wide again and the card is a window onto it, so
+            the same day can be read at a size where an hour is an hour.
+
+            One scroller around the whole chart rather than one per row, which
+            is what keeps it honest: the hours, the night's note and every bar
+            share a single canvas and a single offset, so they cannot drift out
+            of step with each other however far across the day you are.
+
+            It starts at the left edge — the morning — and scrolls to now on
+            first draw, since the hour you are in is the one you opened it for.
+            `alwaysBounceHorizontal` is off so the card does not rock on a day
+            narrow enough to fit. */}
+        {/* The chart, as a frozen column of names beside a canvas that pans.
+
+            The names used to ride along inside the scroller, so panning to the
+            afternoon took Sleep, Work and Meals off the left edge with it —
+            which leaves a chart of anonymous bars, and the one thing a reader
+            needs in order to know which row is which is the thing that scrolls
+            away first.
+
+            So the names sit outside the scroller and the tracks inside it. The
+            two columns are kept in step by height rather than by measurement:
+            every lane is `ROW_H` tall on both sides with the same gap between
+            them, and the block of hours — whose height depends on whether
+            there is a night to draw under it — reports its own height through
+            `onLayout`, which the "Time" cell then matches. Guessing that
+            height instead is how a chart ends up a few points out of register
+            on exactly the days that have something extra on them. */}
+        <View testID="day-icons" style={styles.chartRow}>
+          <View style={styles.nameColumn}>
+            <View style={{ height: axisH, justifyContent: 'center' }}>
+              <Text style={styles.parallelName} numberOfLines={1}>
+                Time
+              </Text>
+            </View>
+
+            {dayRows.map((row, at) => {
+              const before = at > 0 ? dayRows[at - 1] : undefined;
+              const named = row.ofGroup === 0 || row.owner !== before?.owner;
+              return (
+                <View key={`name:${row.group}:${row.ofGroup}`} style={styles.nameCell}>
+                  {named && (
+                    <>
+                      <Text style={styles.parallelIcon}>{row.icon}</Text>
+                      {/* Whose row it is, or — where no one routine owns it —
+                          what kind of row it is. One line, and the routine
+                          wins it: the glyph beside this already says which
+                          kind it is, without spending a second line on the
+                          word they all share. */}
+                      <Text style={styles.parallelName} numberOfLines={1}>
+                        {row.owner ?? row.label}
+                      </Text>
+                      {/* Not on the night: its two bands are the two ends of
+                          one sleep, and a 2 beside the word reads as two of
+                          them. */}
+                      {row.spans.length > 1 && row.group !== 'sleep' && (
+                        <Text style={styles.parallelCount}>{row.spans.length}</Text>
+                      )}
+                    </>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+
+        <ScrollView
+          horizontal
+          ref={panRef}
+          showsHorizontalScrollIndicator={false}
+          alwaysBounceHorizontal={false}
+          // A tap on a tick is a tap, not the start of a drag. Without this the
+          // rail's own controls need a second press after any scroll.
+          keyboardShouldPersistTaps="handled"
+          // The width the day is actually read through — see `viewW`. It is
+          // the card's width less the names, and only the scroller knows it.
+          onLayout={(e) => setViewW(e.nativeEvent.layout.width)}
+          contentContainerStyle={styles.pan}
+        >
+        <View testID="day-canvas" style={{ width: canvasW }}>
           {/* 1. Timeline Axis: Time Numbers & Rail with Ticks on TOP */}
-          <View style={styles.timelineAxisSection}>
-            <View style={styles.topLabelsRow}>
+          <View
+            style={styles.timelineAxisSection}
+            onLayout={(e) => setAxisH(e.nativeEvent.layout.height)}
+          >
+            <View testID="hour-axis" style={styles.topLabelsRow}>
               {slots.map((point) => (
                 <Text
                   key={`top-lbl:${point.key}`}
@@ -937,6 +1107,26 @@ export function CheckInTimeline({
                 </Text>
               ))}
             </View>
+
+            {/* The clock, on its own line between the hours and the rail, and
+                directly over the spot the day has got to. Its own row rather
+                than a twelfth label among the hours: it is not a point on the
+                scale, and sitting in that row it read as one — and collided
+                with whichever hour it was nearest. Grey and a size down, so it
+                reads as "you are here". Only on today: on any other day the
+                rail's elapsed part is the whole day and a clock over it would
+                be a lie. */}
+            {isToday && (
+              <View style={styles.nowClockRow}>
+                <Text
+                  testID="now-clock"
+                  numberOfLines={1}
+                  style={[styles.nowClock, { left: `${positionOf(nowAt)}%` }]}
+                >
+                  {fromMinutes(nowAt)}
+                </Text>
+              </View>
+            )}
 
             {/* Timeline Rail */}
             <View style={styles.rail}>
@@ -1064,36 +1254,6 @@ export function CheckInTimeline({
                       row.spans.map((s) => s.label).join('; ')
                     }
                   >
-                    <View style={styles.parallelLeftLabel}>
-                      {named ? (
-                        <>
-                          <Text style={styles.parallelIcon}>{row.icon}</Text>
-                          {/* Whose row it is, or — where no one routine owns
-                              it — what kind of row it is.
-
-                              One line, and the routine wins it. The kind was
-                              stacked above the routine so the column could say
-                              both, which put "Focus" over "Work" and "Focus"
-                              over "Meals": the word they share, twice, in the
-                              larger of the two type sizes, over the words that
-                              actually tell the rows apart. The glyph beside
-                              this already says which kind it is, and says it
-                              without spending a line. */}
-                          <Text style={styles.parallelName} numberOfLines={1}>
-                            {row.owner ?? row.label}
-                          </Text>
-                          {/* Not on the night: its two bands are the two ends
-                              of one sleep, and a 2 beside the word reads as two
-                              of them. How long it was is said under the bar. */}
-                          {row.spans.length > 1 && row.group !== 'sleep' && (
-                            <Text style={styles.parallelCount}>{row.spans.length}</Text>
-                          )}
-                        </>
-                      ) : (
-                        <Text style={styles.parallelName} numberOfLines={1} />
-                      )}
-                    </View>
-
                     <View style={styles.parallelTrackArea}>
                       {row.spans.map((seg) => {
                         const width = Math.max(2, seg.to - seg.from);
@@ -1121,6 +1281,8 @@ export function CheckInTimeline({
               })}
             </View>
           )}
+        </View>
+        </ScrollView>
         </View>
 
         {/* 3. What the day still owes, under the shape of the day.
@@ -1710,13 +1872,20 @@ const styles = StyleSheet.create({
     color: color.inkSoft,
     marginTop: 2,
   },
+  /** The scroller itself takes no width from the card. */
+  pan: { flexGrow: 0 },
   timelineAxisSection: {
     marginBottom: 14,
+    position: 'relative',
   },
   topLabelsRow: {
     height: 18,
     position: 'relative',
-    marginHorizontal: PAD,
+    // No inset of its own: the hours share the panning canvas with the bars,
+    // so the canvas's left edge is 00:00 for both. They used to be a
+    // names-column apart — 12:00 sat 104px left of the stretch of bar it was
+    // labelling, on every row — and the names are a frozen column now.
+    marginRight: PAD,
     marginBottom: 8,
   },
   topLabelText: {
@@ -1751,23 +1920,41 @@ const styles = StyleSheet.create({
     fontFamily: font.bold,
   },
   routineParallelSection: {
-    marginHorizontal: PAD,
+    marginRight: PAD,
     marginBottom: 12,
     gap: 8,
   },
+  /** One lane's track. Its height is what the name beside it is set to. */
   parallelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    height: ROW_H,
+    justifyContent: 'center',
   },
-  parallelLeftLabel: {
+  /** The names, outside the scroller — see the note where they are drawn. */
+  chartRow: { flexDirection: 'row' },
+  nameColumn: {
     width: NAME_W,
+    // Hard against the card's padding. The half-label inset the hours carry is
+    // there so the end labels stay inside the rail; a column of words is not a
+    // rail, and indenting it by that only moved the names off the card's edge.
+    marginRight: LANE_GUTTER,
+    // The same gap the lanes have between them, so the two columns step down
+    // the card together.
+    gap: 8,
+    marginBottom: 12,
+  },
+  nameCell: {
+    height: ROW_H,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
   parallelIcon: {
     fontSize: 14,
+    // Fixed, and centred in it. Emoji are not one width — 💼 and 🍽 differ by
+    // a couple of points — so a glyph sized to itself started each name at a
+    // slightly different x and the column of names read as ragged.
+    width: 18,
+    textAlign: 'center',
   },
   /**
    * What the row is, said as a title.
@@ -1962,7 +2149,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.ink,
     opacity: 0.55,
   },
-  rail: { height: RAIL_H, position: 'relative', marginHorizontal: PAD },
+  rail: { height: RAIL_H, position: 'relative', marginRight: PAD },
   line: {
     position: 'absolute',
     left: 0,
@@ -2000,7 +2187,10 @@ const styles = StyleSheet.create({
   sleepLane: {
     height: 20,
     position: 'relative',
-    marginHorizontal: PAD,
+    // The note is a reading of the stretch of bar above it and is placed by
+    // the same percentage, so it belongs in the same column. Its own comment
+    // has always said it sat there; the margin said otherwise.
+    marginRight: PAD,
     justifyContent: 'flex-start',
     marginTop: 4,
   },
@@ -2163,6 +2353,33 @@ const styles = StyleSheet.create({
   // over a tick drawn in another is two readings of one moment.
   labelDone: { color: color.secondary },
   labelNow: { fontFamily: font.semibold, color: color.inkSoft },
+  /**
+   * The clock's own line, tucked between the hours and the rail.
+   *
+   * Short, and laid out like the hours above it and the counts below it, so
+   * the three read as one column over the same minute.
+   */
+  nowClockRow: {
+    height: 12,
+    position: 'relative',
+    marginRight: PAD,
+    // Eats half the gap the hours already leave above the rail, so adding a
+    // line does not push the rail a whole line down the card.
+    marginTop: -4,
+    marginBottom: 0,
+  },
+  /** The clock over the rail's leading edge — quieter than the hours above it. */
+  nowClock: {
+    position: 'absolute',
+    width: LABEL_W,
+    marginLeft: -PAD,
+    textAlign: 'center',
+    ...type.small,
+    fontSize: 10,
+    lineHeight: 12,
+    fontFamily: font.regular,
+    color: color.inkFaint,
+  },
   labelLate: { color: color.overdue },
   labelOverdue: { color: color.overdue },
   sleepNote: {

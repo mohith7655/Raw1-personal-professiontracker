@@ -73,6 +73,52 @@ export async function stopGeofences(): Promise<void> {
   /* nothing to stop */
 }
 
+/**
+ * The gym's question, on a platform with no fence to raise it.
+ *
+ * Every one of these is the empty answer rather than a missing export: the
+ * screens that ask are shared, and a browser having no geofence is not a
+ * reason for them to have to know that.
+ */
+export type WorkoutReview = {
+  placeId: string;
+  placeName: string;
+  minutes: number;
+  at: string;
+};
+
+export async function settleVisits(): Promise<boolean> {
+  return false;
+}
+
+export async function pendingWorkoutAsk(): Promise<{
+  placeId: string;
+  placeName: string;
+  minutes: number;
+} | null> {
+  return null;
+}
+
+export async function answerWorkout(_placeId: string, _yes: boolean): Promise<void> {
+  /* nothing was ever asked */
+}
+
+export async function pendingReviews(): Promise<WorkoutReview[]> {
+  return [];
+}
+
+export async function clearReview(_placeId: string, _at: string): Promise<void> {
+  /* nothing queued */
+}
+
+export async function armWorkoutButtons(): Promise<void> {
+  /* no notification categories in a browser */
+}
+
+export function markVisitWorkout(_state: State, _placeId: string): void {
+  /* no visits without fences */
+}
+
 /** Named for its counterpart on the phone, so callers need not branch. */
 export async function distanceOf(_place: Place): Promise<number | null> {
   return null;

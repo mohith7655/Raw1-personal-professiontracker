@@ -4,7 +4,20 @@ import { Linking, Platform } from 'react-native';
 import { geocode } from '../ai';
 import { actions } from '../store';
 import { clampStay, type Place, type State, type Trigger } from '../types';
-import { drainCrossings, onArrival, resyncStays, savePlan } from './arrive';
+import {
+  answerWorkout,
+  armWorkoutButtons,
+  clearReview,
+  drainCrossings,
+  onArrival,
+  pendingReviews,
+  pendingWorkoutAsk,
+  resyncStays,
+  savePlan,
+  settleVisits,
+  type WorkoutReview,
+} from './arrive';
+import { saveKnownPlaces, watchForNewPlaces } from './discover.native';
 import { triggerLive } from '../lib/triggers';
 
 /**
@@ -196,6 +209,10 @@ function fencesFor(state: State): Location.LocationRegion[] {
 
   for (const place of state.places) {
     if (clampStay(place.stayMinutes) !== undefined) watch(place);
+    // And every gym, trigger or no trigger: the workout question is the one
+    // prompt in the app that nobody has to build, so the fence that raises it
+    // cannot depend on their having built one.
+    if (place.kind === 'gym') watch(place);
   }
 
   for (const trigger of state.triggers) {
@@ -224,6 +241,15 @@ export async function syncGeofences(state: State): Promise<void> {
     // Written before the fences are armed, so a crossing can never arrive at a
     // plan that still describes the previous set of triggers.
     await savePlan(state);
+    // The same arrangement, for the watcher that asks about places you have
+    // *not* saved: it runs with no session either, so the places it must rule
+    // out have to be under a fixed key before it does. Here because this is
+    // the one call that knows the places have changed.
+    await saveKnownPlaces(state);
+    await watchForNewPlaces(!!state.discoverPlaces);
+    // Registered here because this runs whenever the places change, and a gym
+    // saved a minute ago must be able to ask its question tonight.
+    if (state.places.some((place) => place.kind === 'gym')) await armWorkoutButtons();
     // After the plan and before the fences: a stay the user changed while
     // standing in the place has no crossing coming to pick it up, so this is
     // the only thing that will.
@@ -247,6 +273,12 @@ export async function syncGeofences(state: State): Promise<void> {
  * before the departure that closes it, whatever order the OS reported them in.
  */
 export async function applyCrossings(state: State): Promise<void> {
+  // First, because it is what turns a stay that has lasted into a crossing to
+  // apply. An arrival is held pending at the fence and promoted here — the app
+  // being open is one of the two moments anything is in a position to notice
+  // that seven minutes have passed. See `settleVisits`.
+  await settleVisits();
+
   const queued = await drainCrossings();
   if (queued.length === 0) return;
 
@@ -257,6 +289,27 @@ export async function applyCrossings(state: State): Promise<void> {
     if (crossing.on === 'arrive') actions.arriveAt(place, at);
     else actions.leaveFrom(place.id, at);
   }
+}
+
+/**
+ * The gym question and its answer, for the screens that also put it.
+ *
+ * Re-exported rather than reached for directly, so nothing outside this folder
+ * has to know that the presence map and the fence plan exist.
+ */
+export { answerWorkout, armWorkoutButtons, clearReview, pendingReviews, pendingWorkoutAsk, settleVisits };
+export type { WorkoutReview };
+
+/**
+ * Marks the open visit at a place as a workout, in the journal itself.
+ *
+ * The fence task records the answer under its own key — it has no journal to
+ * write to — so this is the app's side of the same fact, applied once a visit
+ * exists to carry it.
+ */
+export function markVisitWorkout(state: State, placeId: string): void {
+  const open = state.visits.find((visit) => visit.placeId === placeId && !visit.left);
+  if (open) actions.markWorkout(open.id);
 }
 
 export async function stopGeofences(): Promise<void> {

@@ -1468,6 +1468,21 @@ export type Visit = {
   arrived: string;
   /** HH:MM, absent while you are still there. */
   left?: string;
+  /**
+   * Confirmed as a workout, by answering the gym's own question.
+   *
+   * A fence can say you were in the building for fifty minutes. It cannot say
+   * whether that was training, a shower or waiting for somebody in the lobby —
+   * so the app asks, and this is what was said. Absent means it was never
+   * asked or never answered, which is not the same as no.
+   */
+  workout?: boolean;
+  /** Whole minutes of it, counted from the moment it was confirmed. */
+  workoutMinutes?: number;
+  /** How it went, 1–5, from the question on the way out. Absent is unrated. */
+  workoutFeel?: number;
+  /** And in words, when there were any. */
+  workoutNote?: string;
 };
 
 /**
@@ -1870,6 +1885,38 @@ export const MAX_DIAL_HOLD_TAGS = 4;
 /** What the outer ring can be asked to hold. Four is what the arc fits. */
 export const DIAL_SEATS = [1, 2, 3, 4];
 
+/**
+ * A day, read back as a few lines once it is over.
+ *
+ * Written by the model and stored like anything else the journal holds, which
+ * is what makes it worth having: a summary bought once is a summary the day
+ * keeps, rather than a paragraph re-billed every time somebody scrolls past it.
+ *
+ * It is not a record of the day in the sense the entries are — those were
+ * filed by the person and this was written about them — which is why it is
+ * kept in its own map keyed by date rather than folded in among them. The day
+ * is the record; this is a reading of it, and a reading can be thrown away and
+ * taken again without anything being lost. See `lib/daySummary`.
+ */
+export type DaySummary = {
+  date: string;
+  /** What the day was, in a few words. Never empty — see `normaliseDaySummary`. */
+  headline: string;
+  /** What it held, one point per line. */
+  summary: string;
+  /** Epoch it was written, so a stale one can say when it was true. */
+  at: number;
+  /**
+   * What the day held when this was written — see `signatureOf`.
+   *
+   * The whole of what lets a summary know it has been outlived. An entry filed
+   * at midnight, or a note corrected the next morning, leaves these lines
+   * describing a day that no longer exists, and a journal that quietly showed
+   * the old reading would be lying in the one place it is least checkable.
+   */
+  signature: string;
+};
+
 export type State = {
   nights: Night[];
   /** date -> what the watch measured that day. Read-only, from Health Connect. */
@@ -1918,6 +1965,17 @@ export type State = {
    * missing field to guard at each use.
    */
   automations?: Automation[];
+  /**
+   * Whether the phone watches for places you have not saved — see
+   * `watchForNewPlaces`.
+   *
+   * Absent means off, and off is the only honest default: it is the one thing
+   * in the app that costs battery while nothing is running, and Android shows
+   * a standing "using location" notice the whole time it does. A feature with
+   * those two costs is one somebody has to choose, not one they discover by
+   * finding their battery flat.
+   */
+  discoverPlaces?: boolean;
   /**
    * Which automations have already fired, by day — `{ '2026-09-12': ['id'] }`.
    *
@@ -1970,4 +2028,12 @@ export type State = {
    * id older than that is describing a row that cannot appear again.
    */
   skipped: Record<string, string>;
+  /**
+   * date -> the day read back as a few lines, once it was over.
+   *
+   * Absent on every journal written before this, and absent for every day
+   * nobody has looked at since it ended — which is why the readers default it
+   * rather than guarding each use. See `DaySummary`.
+   */
+  daySummaries?: Record<string, DaySummary>;
 };

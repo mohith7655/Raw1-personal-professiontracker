@@ -26,6 +26,8 @@ import { AppHeader } from './src/components/AppHeader';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { CheckIn } from './src/components/CheckIn';
 import { CheckInNudge } from './src/components/CheckInNudge';
+import { WorkoutNudge } from './src/components/WorkoutNudge';
+import { AssistantScreen } from './src/screens/AssistantScreen';
 import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
 import { NotificationsSheet } from './src/components/NotificationsSheet';
 import { toast, ToastHost } from './src/components/Toast';
@@ -52,7 +54,7 @@ import {
   resyncAll,
   type Payload,
 } from './src/notify';
-import { applyCrossings } from './src/places';
+import { answerWorkout, applyCrossings, markVisitWorkout } from './src/places';
 import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
@@ -206,6 +208,14 @@ export default function App() {
    * Mounted only while open, so leaving stops the recorder through the
    * component's own cleanup.
    */
+  /**
+   * Whether the spoken assistant has the screen.
+   *
+   * A flag rather than a payload: it opens on the same blank question however
+   * it was reached, because "what do you need" is the whole of its state at
+   * the start. See `AssistantScreen`.
+   */
+  const [assistant, setAssistant] = React.useState(false);
   const [speaking, setSpeaking] = React.useState<
     {
       type?: EntryType;
@@ -638,7 +648,9 @@ export default function App() {
         payload.kind === 'break' && payload.phase === 'start' ? payload.slotId : undefined;
       if (fromBlock && blockPrompts(getState(), fromBlock).length === 0) return;
       if (payload.kind !== 'trigger' && payload.kind !== 'ask' && !fromBlock) return;
-      if (intent || speaking) return;
+      // Nothing interrupts a capture being typed, a recording that is still
+      // running, or a conversation that is mid-sentence.
+      if (intent || speaking || assistant) return;
       openCheckIn(
         true,
         payload.kind === 'trigger' ? payload.triggerId : undefined,
@@ -647,7 +659,7 @@ export default function App() {
       );
     });
     return () => sub.remove();
-  }, [hydrated, intent, openCheckIn, speaking]);
+  }, [assistant, hydrated, intent, openCheckIn, speaking]);
 
   /** Where a tapped reminder lands. */
   const answerTapped = React.useCallback(
@@ -684,6 +696,62 @@ export default function App() {
   React.useEffect(() => {
     if (!REMINDERS_SUPPORTED || !hydrated) return;
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      // "Record this place?" answers itself from the notification — see
+      // `considerFix`. Both buttons are terminal: Yes saves the place and No
+      // is already remembered as a refusal, so neither opens the app, and
+      // neither should fall through to the check-in below.
+      const raw = response.notification.request.content.data as
+        | {
+            kind?: string;
+            latitude?: number;
+            longitude?: number;
+            name?: string;
+            placeId?: string;
+          }
+        | undefined;
+      // "Working out here?" answers itself from the tray — see `answerWorkout`.
+      // Both buttons are terminal, like the pair below: an answer that costs a
+      // cold start is an answer that stops being given. The bar in the app
+      // picks up whatever was said on its next tick.
+      if (raw?.kind === 'workout-ask' && typeof raw.placeId === 'string') {
+        const yes = response.actionIdentifier === 'yes';
+        const said = yes || response.actionIdentifier === 'no';
+        if (said) {
+          const placeId = raw.placeId;
+          void (async () => {
+            await answerWorkout(placeId, yes);
+            if (!yes) return;
+            await applyCrossings(getState());
+            markVisitWorkout(getState(), placeId);
+          })();
+          return;
+        }
+        // Tapped rather than answered: the app opens, and the bar asks again
+        // there — which is the whole reason the bar exists.
+        go('dashboard');
+        return;
+      }
+
+      // "How was it" is a scale and a sentence, so it opens the app and the
+      // bar raises the sheet. Nothing to do here but land on the journal.
+      if (raw?.kind === 'workout-review') {
+        go('dashboard');
+        return;
+      }
+
+      if (raw?.kind === 'discover') {
+        if (
+          response.actionIdentifier === 'yes' &&
+          typeof raw.latitude === 'number' &&
+          typeof raw.longitude === 'number'
+        ) {
+          const named = raw.name?.trim() || 'New place';
+          actions.addPlace(named, raw.name ?? '', raw.latitude, raw.longitude, 150, 'other');
+          toast(`${named} saved. Give it a trigger in Triggers.`);
+        }
+        return;
+      }
+
       const payload = payloadOf(response);
       if (payload) answerTapped(payload);
     });
@@ -806,6 +874,26 @@ export default function App() {
 
         </View>
 
+        {/* The gym's own two questions, on the same terms as the bar below:
+            offered above the tab bar, never taking the screen. It hides for
+            the same things, and only one of the two bars is ever up — the
+            workout one wins, because it is about the hour you are standing in
+            rather than the day's questions. */}
+        {hydrated && (
+          <WorkoutNudge
+            hidden={
+              !!checkIn ||
+              !!intent ||
+              !!speaking ||
+              assistant ||
+              dialOpen ||
+              menuOpen ||
+              noticesOpen ||
+              showOverlay
+            }
+          />
+        )}
+
         {/* What the app would once have opened by itself, offered instead. */}
         {hydrated && (
           <CheckInNudge
@@ -813,7 +901,7 @@ export default function App() {
             /* Not over a sheet, a capture, or a screen pushed on top: it
                belongs to the four tabs, which is where you are when you are
                deciding what to do next. */
-            hidden={!!checkIn || !!intent || !!speaking || dialOpen || menuOpen || noticesOpen || showOverlay}
+            hidden={!!checkIn || !!intent || !!speaking || assistant || dialOpen || menuOpen || noticesOpen || showOverlay}
           />
         )}
 
@@ -894,6 +982,12 @@ export default function App() {
              behind this has always existed and nothing led to it, so the three
              words under the thumb read as the app's choice rather than one
              the reader had already been given. */
+          /* The one door on this dial that goes the other way: every seat
+             records something at the journal, and this talks to it. */
+          onAssistant={() => {
+            setDialOpen(false);
+            setAssistant(true);
+          }}
           onEdit={() => {
             setDialOpen(false);
             go('dial');
@@ -1020,6 +1114,7 @@ export default function App() {
                 onBack={() => go('dashboard')}
                 onOpenTriggers={() => go('triggers')}
                 onOpenQuestions={() => go('questions')}
+                onOpenAssistant={() => setAssistant(true)}
               />
             )}
             {screen === 'account' && (
@@ -1032,6 +1127,17 @@ export default function App() {
             microphone and the speaker for as long as it runs, and a sheet
             opening across it would leave a voice asking questions of a screen
             nobody is looking at. */}
+        {/* The assistant, over everything, for the reason the interview below
+            it is: it holds the microphone and the speaker for as long as it
+            runs, and anything opening across it would leave a voice talking to
+            a screen nobody is looking at. Above the interview because it can
+            start one and never the other way round. */}
+        {assistant && (
+          <View style={styles.interview}>
+            <AssistantScreen onDone={() => setAssistant(false)} />
+          </View>
+        )}
+
         {interview && (
           <View style={styles.interview}>
             <InterviewScreen
