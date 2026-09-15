@@ -174,8 +174,27 @@ export function worthSorting(said: string): boolean {
   // The instructions that have acts of their own, and had them before this.
   if (/\b(tick|strike|cross)\b.*\boff\b/.test(spoken)) return false;
   if (/\bask me my\b|\bgo through\b.*\bquestions?\b/.test(spoken)) return false;
+  // An instruction about the journal is never an entry in it either, and this
+  // one matters more than the rest: "remove all the tasks which are due, every
+  // single one is completed" is long, is not a question, and was sorted into
+  // an idea called "remove all the tasks which are due" and a task called
+  // "every single task is completed, remove all of them". Somebody asking the
+  // journal to clear itself out got two more rows in it — which is the worst
+  // way to be misunderstood, because the thing they wanted gone grew.
+  if (MANAGING.test(spoken)) return false;
   return true;
 }
+
+/**
+ * Talking about the records rather than about the day.
+ *
+ * The verb and the noun both have to be there, because each on its own is
+ * ordinary speech: "clear the media files with Nikhil" is a task, and "all the
+ * tasks from the meeting" is a phrase inside one. Together they are somebody
+ * operating the journal, and the journal is not a thing you file.
+ */
+const MANAGING =
+  /\b(remove|delete|clear|clean|wipe|erase|get rid of|mark(?: all)?|complete|finish|close)\b[^.]{0,40}\b(task|tasks|todo|todos|to-dos?|entr(?:y|ies)|item|items|list|everything|them all|all of them)\b/;
 
 /**
  * Long enough to hold more than one fact.

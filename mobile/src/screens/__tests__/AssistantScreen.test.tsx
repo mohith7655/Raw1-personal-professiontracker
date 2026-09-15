@@ -311,6 +311,66 @@ describe('a whole update, sorted rather than interrogated', () => {
     expect(getState().meetings).toHaveLength(1);
   });
 
+  it('still offers to file once every question has been answered by tapping', async () => {
+    // The panel was drawn only while it had something to ask, and `asking`
+    // works the question out from the content — so tapping the last tag
+    // answered the last question, the question vanished, and the panel took
+    // the File it button down with it. The batch sat fully answered and
+    // unwritten, and the screen looked like it had simply forgotten.
+    const pro = actions.addTag('Professional', 'box', '#111')!;
+    actions.addTag('Work', 'tag', '#111', pro.id);
+    mockSegment.mockResolvedValue(found());
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+
+    await fireEvent.press(await screen.findByLabelText('That is right'));
+    await fireEvent.press(await screen.findByLabelText('Category Professional'));
+    await fireEvent.press(await screen.findByLabelText('Tag Work'));
+
+    const file = await screen.findByLabelText('File all of it');
+    expect(file).toBeOnTheScreen();
+    await fireEvent.press(file);
+
+    await waitFor(() => expect(getState().meetings).toHaveLength(1));
+    expect(getState().tasks).toHaveLength(1);
+  });
+
+  it('ends the batch when the last row is taken out of it', async () => {
+    mockSegment.mockResolvedValue(found());
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+
+    // Rather than leaving an empty panel with a File it button that cannot
+    // fire: a list nobody wants any of is a list that is finished.
+    for (const text of [
+      'Caught up with Raman',
+      'Update the UI and the idea section',
+      'The IR time queue app',
+    ]) {
+      await fireEvent.press(await screen.findByLabelText(`Drop ${text}`));
+    }
+
+    expect(await screen.findByText(/Nothing left to file/i)).toBeOnTheScreen();
+    expect(screen.queryByText('WHAT I HEARD')).not.toBeOnTheScreen();
+    expect(getState().meetings).toHaveLength(0);
+  });
+
+  it('never files an instruction to clear the journal out', async () => {
+    actions.addTag('Work', 'box', '#111');
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type('Remove all the tasks which are due. Every single task is completed, remove all of them.');
+
+    expect(mockSegment).not.toHaveBeenCalled();
+    expect(screen.queryByText('WHAT I HEARD')).not.toBeOnTheScreen();
+    await waitFor(() => expect(getState().ideas).toHaveLength(0));
+    expect(getState().tasks).toHaveLength(0);
+  });
+
   it('shows what was answered, not just what was asked', async () => {
     const pro = actions.addTag('Professional', 'box', '#111')!;
     actions.addTag('Work', 'tag', '#111', pro.id);

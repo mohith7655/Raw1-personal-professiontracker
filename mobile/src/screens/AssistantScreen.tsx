@@ -263,10 +263,13 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
    * The toast is the difference between losing something and being told.
    */
   const leave = React.useCallback(() => {
-    const trouble = intake ? blocking(intake) : null;
+    // Either loop can be holding something unwritten, and both were silent
+    // about it. A screen that closes over an abandoned entry reads as one that
+    // saved it.
+    const trouble = (intake ? blocking(intake) : null) ?? (sorted ? sortedBlocking(sorted) : null);
     if (trouble) toast(`Not filed — ${trouble[0].toLowerCase()}${trouble.slice(1)}`);
     void stop();
-  }, [intake, stop]);
+  }, [intake, sorted, stop]);
 
   // ── the inner loop: the day's own questions ───────────────────────────
 
@@ -443,10 +446,20 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
 
       if (!ask) {
         const done = fileSorted(next);
+        if (!done) {
+          // Why, rather than "I could not file that" — the two reasons are a
+          // list somebody emptied and filing that is still missing, and a
+          // sentence that does not say which leaves nothing to do about it.
+          const why = sortedBlocking(next) ?? 'There was nothing left to file.';
+          setSorted(null);
+          setUnmade([]);
+          await speak(why);
+          return;
+        }
         setSorted(null);
         setUnmade([]);
-        if (done) add({ who: 'filed', text: done.receipt });
-        await speak(done ? 'Filed. Anything else?' : 'I could not file that.');
+        add({ who: 'filed', text: done.receipt });
+        await speak('Filed. Anything else?');
         return;
       }
 
@@ -461,12 +474,15 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
   );
 
   /** Puts the whole batch down unwritten. */
-  const dropSorted = React.useCallback(async () => {
-    setSorted(null);
-    setUnmade([]);
-    setPhase('talking');
-    await speak('Dropped it. Anything else?');
-  }, [speak]);
+  const dropSorted = React.useCallback(
+    async (parting = 'Dropped it. Anything else?') => {
+      setSorted(null);
+      setUnmade([]);
+      setPhase('talking');
+      await speak(parting);
+    },
+    [speak],
+  );
 
   /**
    * One answer to one of the batch's questions.
@@ -725,12 +741,29 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
   /** And the one the sorted batch is on. */
   const ask: Asking = sorted ? askingOf(sorted) : null;
 
+  /**
+   * Which part of the batch the panel is showing.
+   *
+   * `asking` works the question out from the content, which means it goes
+   * quiet the instant the content is complete — and the panel used to be drawn
+   * only while it had something to ask. So tapping the last tag answered the
+   * last question, the question vanished, and the panel took the File it
+   * button down with it before anybody could press it: the batch sat there
+   * fully answered and unwritten, and the screen looked like it had simply
+   * forgotten. `ready` is that state, named, so it can be drawn.
+   */
+  const step: NonNullable<Asking>['of'] | 'ready' = ask?.of ?? 'ready';
+  /** Whether the panel is at the filing, by either of the two names for it. */
+  const onFiling = step === 'category' || step === 'tags' || step === 'ready';
+
   /** Moves the batch on by hand, for the questions answered by tapping. */
   const onwardSorted = () => {
     if (!sorted) return;
     hush();
     setEar(null);
-    void askSorted(ask?.of === 'review' ? reviewed(sorted) : sorted);
+    // At `ready` this hands `askSorted` a batch with nothing left to ask,
+    // which is exactly how it knows to file.
+    void askSorted(step === 'review' ? reviewed(sorted) : sorted);
   };
 
   /** A label made on the spot for whichever loop asked for one. */
@@ -826,10 +859,10 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
           become. This is the review the voice cannot give you: "one meeting,
           two tasks and a reference" is a sentence, and the four rows below
           are the thing you can actually check and correct. */}
-      {sorted && ask && (
+      {sorted && (
         <View style={styles.log}>
           <Text style={styles.logKind}>
-            {ask.of === 'review' ? 'What I heard' : `Filing ${sorted.items.length}`}
+            {step === 'review' ? 'What I heard' : `Filing ${sorted.items.length}`}
           </Text>
 
           <ScrollView style={styles.sortedList} keyboardShouldPersistTaps="handled">
@@ -837,9 +870,21 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
               <SortedRow
                 key={item.id}
                 item={item}
-                asking={ask.of === 'due' && ask.item.id === item.id}
+                asking={ask?.of === 'due' && ask.item.id === item.id}
                 onKind={(type) => setSorted((on) => (on ? asKind(on, item.id, type) : on))}
-                onDrop={() => setSorted((on) => (on ? without(on, item.id) : on))}
+                onDrop={() => {
+                  // Taking the last one out ends the batch rather than
+                  // leaving an empty panel with a dead File it button on it:
+                  // a list nobody wants any of is a list that is finished.
+                  const left = without(sorted, item.id);
+                  if (left.items.length === 0) {
+                    hush();
+                    setEar(null);
+                    void dropSorted('Nothing left to file. Anything else?');
+                    return;
+                  }
+                  setSorted(left);
+                }}
               />
             ))}
           </ScrollView>
@@ -848,7 +893,7 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
               because "by the end of the week" is the answer somebody gives
               when they have not decided — so the four they might decide on
               are right there. */}
-          {ask.of === 'due' && (
+          {ask?.of === 'due' && (
             <View style={styles.chips}>
               {[
                 ['Today', 0],
@@ -881,7 +926,7 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
             </View>
           )}
 
-          {(ask.of === 'category' || ask.of === 'tags') && (
+          {onFiling && (
             <FilingPicker
               categories={categories}
               tags={labels}
@@ -896,7 +941,7 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
             />
           )}
 
-          {ask.of === 'tags' && unmade.length > 0 && (
+          {onFiling && unmade.length > 0 && (
             <View style={styles.chips}>
               {unmade.map((word) => (
                 <Pressable
@@ -928,26 +973,29 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
 
             <View style={styles.spacer} />
 
-            {ask.of !== 'due' && (
-              <Pressable
-                onPress={onwardSorted}
-                disabled={ask.of !== 'review' && !!sortedBlocking(sorted)}
-                accessibilityRole="button"
-                accessibilityState={{
-                  disabled: ask.of !== 'review' && !!sortedBlocking(sorted),
-                }}
-                accessibilityLabel={ask.of === 'review' ? 'That is right' : 'File all of it'}
-                style={({ pressed }) => [
-                  styles.logOn,
-                  ask.of !== 'review' && !!sortedBlocking(sorted) && styles.logOff,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.logOnText}>
-                  {ask.of === 'review' ? "That's right" : 'File it'}
-                </Text>
-              </Pressable>
-            )}
+            {step !== 'due' && (() => {
+              // Dead until there is nothing left to ask, which is how the rule
+              // that the filing is not optional reads on screen.
+              const held = step !== 'review' && !!sortedBlocking(sorted);
+              return (
+                <Pressable
+                  onPress={onwardSorted}
+                  disabled={held}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: held }}
+                  accessibilityLabel={step === 'review' ? 'That is right' : 'File all of it'}
+                  style={({ pressed }) => [
+                    styles.logOn,
+                    held && styles.logOff,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.logOnText}>
+                    {step === 'review' ? "That's right" : 'File it'}
+                  </Text>
+                </Pressable>
+              );
+            })()}
           </View>
         </View>
       )}

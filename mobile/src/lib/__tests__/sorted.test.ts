@@ -80,6 +80,34 @@ describe('telling an update from an instruction', () => {
     );
   });
 
+  it('never sorts an instruction about the records themselves', () => {
+    // "Remove all the tasks which are due, every single one is completed" was
+    // sorted into an idea and a task. Somebody asking the journal to clear
+    // itself out got two more rows in it — the worst way to be misunderstood,
+    // because the thing they wanted gone grew.
+    expect(
+      worthSorting(
+        'Remove all the tasks which are due. Every single task is completed, remove all of them.',
+      ),
+    ).toBe(false);
+    expect(worthSorting('delete all the entries from yesterday, none of them are any use')).toBe(
+      false,
+    );
+    expect(worthSorting('mark all the tasks as complete, I finished every one of them today')).toBe(
+      false,
+    );
+  });
+
+  it('still sorts an update that merely contains those words', () => {
+    // The verb and the noun both have to be there. "Clear the media files" is
+    // a task, and this is a person describing an afternoon.
+    expect(
+      worthSorting(
+        'I met Nikhil and my task would be to clear the media files off the shared drive before Friday',
+      ),
+    ).toBe(true);
+  });
+
   it('leaves the instructions that have acts of their own', () => {
     expect(
       worthSorting('tick off the dentist thing and the one about the car, both of those are done'),
