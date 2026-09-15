@@ -4,7 +4,7 @@ import { raisingPatch, silenceStrayClocks, type Raising } from './lib/askClock';
 import { askTimes, fenceStrayPlaces } from './lib/asks';
 import type { AutomationDue } from './lib/automations';
 import { seedJournal } from './lib/seed';
-import type { TimelineKind } from './lib/timeline';
+import { isNilAnswer, type TimelineKind } from './lib/timeline';
 import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
@@ -560,13 +560,20 @@ export const actions = {
     routineId?: string,
     aside?: string,
   ): Person {
+    // "Nobody" is the check-in's one-tap answer to "who did you meet", and it
+    // was minting a person called Nobody with a nudge to follow them up in
+    // three days. The timeline has always left these off the day; the People
+    // section did not, so a month of quiet evenings read as a queue of
+    // strangers to chase. The record is still written — what a day was asked
+    // and answered is worth keeping — it simply owes nobody anything.
+    const nil = isNilAnswer(text);
     const person: Person = {
       id: id(),
       date: dayOf(on),
       time: clockOf(on),
       name: personName(text),
       note: text.trim(),
-      followUpAt: followUpDays > 0 ? inDaysAt(followUpDays, '10:00') : null,
+      followUpAt: !nil && followUpDays > 0 ? inDaysAt(followUpDays, '10:00') : null,
       followedUp: false,
       reminderId: null,
       ...(tagIds?.length ? { tagIds } : {}),
@@ -2474,20 +2481,32 @@ export function meetingsFor(s: State, date: string) {
 
 export function peopleFor(s: State, date: string) {
   return s.people
-    .filter((p) => p.date === date)
+    // A day answered "Nobody" is a day with nobody on it — see `someone`.
+    .filter((p) => p.date === date && someone(p))
     .sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
 }
 
 /** Follow-ups whose moment has arrived, oldest acquaintance first. */
+/**
+ * Nobody is not somebody to follow up with.
+ *
+ * Checked on the way out as well as on the way in, because the records already
+ * written carry the nudge that should never have been armed — and a fix that
+ * only helps journals started after it is not a fix. See `isNilAnswer`.
+ */
+const someone = (p: Person) => !isNilAnswer(p.note) && !isNilAnswer(p.name);
+
 export function dueFollowUps(s: State, now: number = Date.now()): Person[] {
   return s.people
-    .filter((p) => !p.followedUp && p.followUpAt !== null && p.followUpAt <= now)
+    .filter((p) => someone(p) && !p.followedUp && p.followUpAt !== null && p.followUpAt <= now)
     .sort((a, b) => (a.followUpAt ?? 0) - (b.followUpAt ?? 0));
 }
 
 /** Follow-ups still ahead of us — what the People section counts as open. */
 export function openFollowUps(s: State, now: number = Date.now()): Person[] {
-  return s.people.filter((p) => !p.followedUp && p.followUpAt !== null && p.followUpAt > now);
+  return s.people.filter(
+    (p) => someone(p) && !p.followedUp && p.followUpAt !== null && p.followUpAt > now,
+  );
 }
 
 export function tasksFor(s: State, date: string) {

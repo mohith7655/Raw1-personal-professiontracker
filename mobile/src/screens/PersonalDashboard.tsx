@@ -6,8 +6,10 @@ import { Triggers } from '../components/Triggers';
 import { Card } from '../components/ui';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
+import { mentioned } from '../lib/mentions';
 import { pendingPrompts } from '../lib/prompts';
-import { cancelFollowUp } from '../notify';
+import { armFollowUp, cancelFollowUp } from '../notify';
+import { toast } from '../components/Toast';
 import {
   actions,
   dueFollowUps,
@@ -49,6 +51,14 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
   const meals = todayMeals(state);
   const people = todayPeople(state);
   const due = dueFollowUps(state);
+  /**
+   * Who the journal has been writing about but never logged — see `mentioned`.
+   *
+   * The section was one question's answers and nothing else, and that question
+   * is asked once a day and almost never answered. The names were all in the
+   * meetings and the tasks the whole time.
+   */
+  const names = React.useMemo(() => mentioned(state), [state]);
   const sync = state.sleepSync;
 
   // The check-in engine decides what is worth asking; the dashboard reports how
@@ -158,7 +168,7 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         ))}
       </View>
 
-      {(due.length > 0 || people.length > 0) && (
+      {(due.length > 0 || people.length > 0 || names.length > 0) && (
         <>
           <Text style={styles.sectionLabel}>People met</Text>
 
@@ -205,6 +215,39 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
               </Pressable>
             </Card>
           ))}
+
+          {/* Names the journal has been writing about and never logged.
+              Offered rather than filed: a name pulled out of a sentence is a
+              guess about that sentence, and this is the wrong side of the app
+              to be minting records on a guess. See `mentioned`. */}
+          {names.length > 0 && (
+            <>
+              <Text style={styles.mentionHead}>Named in your entries</Text>
+              {names.map((mention) => (
+                <Card key={mention.name.toLowerCase()} style={styles.person}>
+                  <Avatar name={mention.name} />
+                  <View style={styles.personText}>
+                    <Text style={styles.personName}>{mention.name}</Text>
+                    <Text style={type.small} numberOfLines={1}>
+                      {mention.kind} · {mention.from}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => {
+                      const person = actions.addPerson(`Met ${mention.name}`);
+                      void armFollowUp(person);
+                      toast(`${mention.name} added to your people.`);
+                    }}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Keep ${mention.name} as someone you know`}
+                  >
+                    <Text style={styles.action}>Keep</Text>
+                  </Pressable>
+                </Card>
+              ))}
+            </>
+          )}
         </>
       )}
 
@@ -440,6 +483,8 @@ const styles = StyleSheet.create({
   sleepStatValue: { ...type.body, fontFamily: font.semibold, fontSize: 15 },
   sleepBlank: { ...type.small, color: color.inkFaint, paddingBottom: 4 },
 
+  /** The derived half of the section, kept apart from the recorded half. */
+  mentionHead: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, marginTop: 10 },
   sectionLabel: { ...type.eyebrow, marginTop: 8 },
   destinations: { paddingHorizontal: 16, paddingVertical: 2 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
