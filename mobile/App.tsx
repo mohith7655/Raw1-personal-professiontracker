@@ -28,6 +28,7 @@ import { CheckIn } from './src/components/CheckIn';
 import { CheckInNudge } from './src/components/CheckInNudge';
 import { WorkoutNudge } from './src/components/WorkoutNudge';
 import { AssistantScreen } from './src/screens/AssistantScreen';
+import { EntryComposer } from './src/components/EntryComposer';
 import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
 import { NotificationsSheet } from './src/components/NotificationsSheet';
 import { toast, ToastHost } from './src/components/Toast';
@@ -96,6 +97,15 @@ type Screen =
   | 'tags'
   | 'categoryLog'
   | 'dial';
+
+/**
+ * The kinds the composer can write — see `EntryComposer`.
+ *
+ * Everything in the journal that is words. Mood is a row of faces and sleep is
+ * a pair of hours off a watch; neither has a sentence in it, so both keep the
+ * paths that ask them properly.
+ */
+const COMPOSABLE = new Set<EntryType>(['idea', 'task', 'meeting', 'meal', 'person']);
 
 /** How far an entering screen travels, in px. */
 const TRAVEL = 56;
@@ -216,6 +226,26 @@ export default function App() {
    * the start. See `AssistantScreen`.
    */
   const [assistant, setAssistant] = React.useState(false);
+  /**
+   * The composer, and what the door that opened it already knew.
+   *
+   * ── Why every capture lands here now ──────────────────────────────────
+   * Picking a kind used to drop straight into a full-screen recorder that was
+   * already listening. That is the right answer when your hands are full and
+   * the wrong one the rest of the time: there was no way to write a sentence
+   * without first talking, stopping, and taking the "type it instead" door out
+   * of a screen you did not want.
+   *
+   * So the seats open this sheet — a field to type in, the microphone beside
+   * it, and the day, hour, priority and labels behind four buttons. Speaking
+   * is still one tap; it is no longer the only tap. The recorder that splits a
+   * whole spoken day into separate entries is a different thing again, and the
+   * sheet keeps a door to it — see `onSpeakAll`.
+   */
+  const [composing, setComposing] = React.useState<{
+    kind: EntryType;
+    tagIds?: string[];
+  } | null>(null);
   const [speaking, setSpeaking] = React.useState<
     {
       type?: EntryType;
@@ -920,9 +950,13 @@ export default function App() {
           />
         )}
 
+        {/* Short press writes something down; held, it opens the dial.
+            The button is still a microphone because speaking is still the
+            fastest way in — the sheet it opens simply has a keyboard in it
+            too, which the recorder it used to open did not. */}
         <VoiceFab
           accent={tab === 'professional' ? 'secondary' : 'primary'}
-          onPress={() => setSpeaking({})}
+          onPress={() => setComposing({ kind: 'idea' })}
           onLongPress={() => setDialOpen(true)}
         />
 
@@ -932,9 +966,13 @@ export default function App() {
           onClose={() => setDialOpen(false)}
           /* Anything that is not one of the two shortcuts: the typed sheet,
              with the kind still to be chosen. */
+          /* The typed way in, which is now a sheet that can hold a deadline,
+             an hour and a priority rather than a box and a kind. Sleep and
+             the other kinds it does not write are still reachable from the
+             horizons, which is where they are logged from anyway. */
           onCustom={() => {
             setDialOpen(false);
-            setIntent({ domain: 'personal' });
+            setComposing({ kind: 'idea' });
           }}
           /* Straight to the microphone, like everything else on this dial.
              The whole gesture is a reach for speech — holding the microphone
@@ -944,7 +982,13 @@ export default function App() {
              still Custom, and the check-in is still one tap away on the rail. */
           onAsk={(prompt) => {
             setDialOpen(false);
-            setSpeaking({ type: prompt.type, domain: prompt.domain });
+            // The question's own kind, in a sheet you can answer by typing or
+            // by speaking. It used to open the recorder mid-question.
+            setComposing(
+              COMPOSABLE.has(prompt.type)
+                ? { kind: prompt.type }
+                : { kind: 'idea' },
+            );
           }}
           /* Straight to the microphone, not to a form.
              Holding the button is already reaching for speech; landing on an
@@ -955,7 +999,11 @@ export default function App() {
              kind and the filing both settled before a word is said. */
           onPick={(type, domain, tagIds) => {
             setDialOpen(false);
-            setSpeaking({ type, domain, tagIds });
+            // The kinds that are words open the composer; mood and sleep are a
+            // row of faces and a pair of hours, which no text field can hold,
+            // so those keep the microphone they always had.
+            if (COMPOSABLE.has(type)) setComposing({ kind: type, tagIds });
+            else setSpeaking({ type, domain, tagIds });
           }}
           /* A seat with a template behind it asks instead of recording — the
              same interview the Templates screen runs, started from the dial so
@@ -1162,6 +1210,22 @@ export default function App() {
 
         {/* Speaking is the way in; typing is where it lands when the words
             cannot be sorted, so the voice screen sits under the sheet. */}
+        {/* The typed composer. Over the horizons and under the voice sheet,
+            like every other thing that writes an entry. */}
+        {composing && (
+          <EntryComposer
+            kind={composing.kind}
+            seed={composing.tagIds ? { tagIds: composing.tagIds } : undefined}
+            onClose={() => setComposing(null)}
+            /* The recorder that splits a whole spoken day into separate
+               entries, which is a different thing from dictating one field. */
+            onSpeakAll={() => {
+              setComposing(null);
+              setSpeaking({});
+            }}
+          />
+        )}
+
         {speaking && (
           <VoiceEntry
             intent={

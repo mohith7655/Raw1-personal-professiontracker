@@ -9,7 +9,7 @@ import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { MOOD_WORDS, tagsIn, type Automation, type TagScope } from './types';
+import { MOOD_WORDS, tagsIn, type Automation, type Dated, type TagScope } from './types';
 import { dayParts } from './lib/slots';
 import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, DIAL_BASICS, dialSeats, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSeat, type DialSettings, MAX_DAY_PARTS, MAX_DIAL_BASICS, MAX_DIAL_HOLD_TAGS, type DayPart, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type DaySummary, type Trip, type Template, type Voice, DEFAULT_VOICE } from './types';
 
@@ -237,6 +237,20 @@ function partsWith(state: State, id: string, patch: Partial<DayPart>): DayPart[]
   return dayParts(state).map((part) => (part.id === id ? { ...part, ...patch } : part));
 }
 
+/**
+ * The deadline fields, written only where they were actually given.
+ *
+ * Absent rather than `undefined`, so a record captured without a deadline does
+ * not carry three empty keys into storage and out again for the rest of its
+ * life. Nothing reads them as different — `due === undefined` either way — but
+ * one shape is what a record written before any of this existed looks like.
+ */
+const dated = (extra?: Dated): Dated => ({
+  ...(extra?.due !== undefined ? { due: extra.due } : {}),
+  ...(extra?.priority ? { priority: extra.priority } : {}),
+  ...(extra?.remindId ? { remindId: extra.remindId } : {}),
+});
+
 export const actions = {
   logSleep(total: number, deep: number, on?: string) {
     const date = dayOf(on);
@@ -428,7 +442,21 @@ export const actions = {
     commit({ ...state, meals: [...state.meals, meal] });
   },
 
-  addIdea(text: string, on?: string, tagIds?: string[], routineId?: string, aside?: string) {
+  /**
+   * `extra` is what the composer collects beyond the words — see `Dated`.
+   *
+   * Optional and last, because every existing caller files without any of it:
+   * a thought said into the microphone is a thought, not a commitment, and
+   * nothing should have to decide on a deadline to write one down.
+   */
+  addIdea(
+    text: string,
+    on?: string,
+    tagIds?: string[],
+    routineId?: string,
+    aside?: string,
+    extra?: Dated,
+  ): Idea {
     const idea: Idea = {
       id: id(),
       ts: momentOf(on),
@@ -436,8 +464,10 @@ export const actions = {
       ...(tagIds?.length ? { tagIds } : {}),
       ...(routineId ? { routineId } : {}),
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
+      ...dated(extra),
     };
     commit({ ...state, ideas: [idea, ...state.ideas] });
+    return idea;
   },
 
   updateIdea(ideaId: string, text: string) {
@@ -447,7 +477,14 @@ export const actions = {
     });
   },
 
-  addTask(text: string, on?: string, tagIds?: string[], routineId?: string, aside?: string) {
+  addTask(
+    text: string,
+    on?: string,
+    tagIds?: string[],
+    routineId?: string,
+    aside?: string,
+    extra?: Dated,
+  ): Task {
     const task: Task = {
       id: id(),
       ts: momentOf(on),
@@ -456,8 +493,46 @@ export const actions = {
       ...(tagIds?.length ? { tagIds } : {}),
       ...(routineId ? { routineId } : {}),
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
+      ...dated(extra),
     };
     commit({ ...state, tasks: [task, ...state.tasks] });
+    return task;
+  },
+
+  /**
+   * Changes what is owed and when, on a task or an idea alike.
+   *
+   * One action for both because the composer that edits them is one sheet, and
+   * the fields it edits are the same three. `undefined` in the patch clears a
+   * field rather than leaving it — taking a deadline off is a thing people do,
+   * and a patch that could only ever set would make it impossible.
+   */
+  setDue(recordId: string, patch: Dated) {
+    const apply = <T extends Dated & { id: string }>(row: T): T =>
+      row.id === recordId
+        ? ({
+            ...row,
+            due: patch.due,
+            priority: patch.priority,
+            remindId: patch.remindId,
+          } as T)
+        : row;
+    commit({
+      ...state,
+      tasks: state.tasks.map(apply),
+      ideas: state.ideas.map(apply),
+    });
+  },
+
+  /** Notes the notification that will announce a deadline — see `armDeadline`. */
+  attachDeadlineReminder(recordId: string, remindId: string) {
+    const apply = <T extends Dated & { id: string }>(row: T): T =>
+      row.id === recordId ? { ...row, remindId } : row;
+    commit({
+      ...state,
+      tasks: state.tasks.map(apply),
+      ideas: state.ideas.map(apply),
+    });
   },
 
   toggleTask(taskId: string) {

@@ -5,6 +5,9 @@ import { Card } from '../components/ui';
 import { clockNow } from '../lib/date';
 import { actions, meetingsByTime, tsDay, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
+import { byUrgency, dueLabel, dueTone } from '../lib/deadline';
+import { cancelDeadline } from '../notify';
+import { PRIORITY_LABEL, PRIORITY_MARK } from '../types';
 import { dayKey } from '../lib/date';
 
 /**
@@ -89,12 +92,21 @@ export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => 
         {tasks.length === 0 ? (
           <Text style={styles.empty}>Nothing queued. Speak or type a task to add one.</Text>
         ) : (
-          tasks.map((task, i) => (
+          [...tasks].sort(byUrgency).map((task, i) => (
             <Pressable
               key={task.id}
-              onPress={() => actions.toggleTask(task.id)}
+              onPress={() => {
+                // Ticking it off retires the nudge that was going to announce
+                // its deadline: a reminder for something already done is the
+                // one reminder nobody forgives.
+                if (!task.done) void cancelDeadline(task.remindId);
+                actions.toggleTask(task.id);
+              }}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: task.done }}
+              accessibilityLabel={`${task.text}${
+                task.due !== undefined ? `, due ${dueLabel(task.due)}` : ''
+              }${task.priority ? `, ${PRIORITY_LABEL[task.priority]} priority` : ''}`}
               style={[styles.taskRow, i > 0 && styles.divided]}
             >
               <View style={[styles.box, task.done && styles.boxOn]}>
@@ -111,7 +123,41 @@ export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => 
                   </Svg>
                 )}
               </View>
-              <Text style={[styles.taskText, task.done && styles.taskDone]}>{task.text}</Text>
+
+              <View style={styles.taskBody}>
+                <Text style={[styles.taskText, task.done && styles.taskDone]}>{task.text}</Text>
+
+                {/* What the row could not say before: when it is owed, how
+                    much it matters, and whether the phone will say so.
+
+                    Drawn only where there is something to draw — a line of
+                    empty markers under every task is a list describing its own
+                    schema. A task that was typed in a hurry with no deadline
+                    reads exactly as it always did. */}
+                {!task.done && (task.due !== undefined || task.priority || task.remindId) && (
+                  <View style={styles.marks}>
+                    {task.priority && (
+                      <Text
+                        style={[
+                          styles.priority,
+                          task.priority === 'high' && styles.priorityHigh,
+                        ]}
+                      >
+                        {PRIORITY_MARK[task.priority]}
+                      </Text>
+                    )}
+                    {task.due !== undefined && (
+                      <Text style={[styles.due, styles[`due_${dueTone(task.due)}`]]}>
+                        {dueLabel(task.due)}
+                      </Text>
+                    )}
+                    {/* A bell means the phone will say so at the hour. Without
+                        it a deadline is a note to yourself, which is a
+                        different promise. */}
+                    {task.remindId && <Text style={styles.bell}>🔔</Text>}
+                  </View>
+                )}
+              </View>
             </Pressable>
           ))
         )}
@@ -259,6 +305,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   boxOn: { backgroundColor: color.secondary, borderColor: color.secondary },
+  taskBody: { flex: 1, minWidth: 0, gap: 3 },
+  /** The row's second line: when, how much, and whether it will be announced. */
+  marks: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  due: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.inkFaint },
+  /** Late is the only one that takes a colour. The rest are facts, not alarms. */
+  due_overdue: { color: color.overdue },
+  due_today: { color: color.primaryInk },
+  due_soon: { color: color.inkSoft },
+  due_later: { color: color.inkFaint },
+  priority: { ...type.small, fontSize: 12, fontFamily: font.bold, color: color.inkFaint },
+  priorityHigh: { color: color.overdue },
+  bell: { fontSize: 10 },
   taskText: { ...type.body, flex: 1 },
   taskDone: { color: color.inkFaint, textDecorationLine: 'line-through' },
 

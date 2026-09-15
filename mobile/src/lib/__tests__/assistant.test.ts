@@ -73,6 +73,7 @@ const brief = (over: Partial<Brief> = {}): Brief => ({
   questions: [],
   tasks: [],
   kinds: ['idea', 'task'],
+  logs: ['meeting', 'idea', 'task', 'workout', 'note'],
   ...over,
 });
 
@@ -97,9 +98,23 @@ describe('checking what the model came back with', () => {
     expect(plan?.act).toEqual({ kind: 'none' });
   });
 
-  it('will not write a task with no words in it', () => {
+  it('turns a task with no words in it into the questions that ask for them', () => {
+    // It used to be dropped, on the reasoning that a task with no words is not
+    // a task. It is not a task *yet* — and the first thing an intake asks is
+    // what it should say, so there is somewhere for the sentence to go now.
     expect(normalisePlan({ say: 'Added.', act: { kind: 'task', text: '  ' } })?.act).toEqual({
-      kind: 'none',
+      kind: 'log',
+      type: 'task',
+    });
+  });
+
+  it('takes every way the model says "write this down" as one act', () => {
+    // The model has always answered "task" and "note"; both mean an entry, and
+    // an entry is taken down rather than filed on the spot — see `lib/intake`.
+    expect(normalisePlan({ say: 'Right.', act: { kind: 'task', text: 'Call Ravi' } })?.act).toEqual({
+      kind: 'log',
+      type: 'task',
+      text: 'Call Ravi',
     });
   });
 
@@ -126,18 +141,26 @@ describe('checking what the model came back with', () => {
     });
   });
 
-  it('files a note as a kind the journal actually keeps', () => {
+  it('takes a note down as a kind the intake actually has questions for', () => {
     const plan = normalisePlan({
       say: 'Noted.',
       act: { kind: 'note', text: 'Ravi is moving to Leeds', type: 'nonsense' },
     });
-    // An unknown kind is still something the person said, so it lands as an
-    // idea rather than being thrown away.
+    // An unknown kind is still something the person said, so it lands on the
+    // plain entry rather than being thrown away.
     expect(plan?.act).toEqual({
-      kind: 'note',
+      kind: 'log',
+      type: 'note',
       text: 'Ravi is moving to Leeds',
-      type: 'idea',
     });
+  });
+
+  it('keeps the kind when the model named one the intake knows', () => {
+    const plan = normalisePlan({
+      say: 'Right, a meeting.',
+      act: { kind: 'log', type: 'meeting' },
+    });
+    expect(plan?.act).toEqual({ kind: 'log', type: 'meeting' });
   });
 });
 
@@ -193,7 +216,11 @@ describe('what it says with no model to ask', () => {
 
     // Their capitals, not the matcher's: "Dr Aziz" is a name and "dr aziz"
     // is not.
-    expect(plan.act).toEqual({ kind: 'task', text: 'Call Dr Aziz about the referral' });
+    expect(plan.act).toMatchObject({
+      kind: 'log',
+      type: 'task',
+      text: 'Call Dr Aziz about the referral',
+    });
   });
 
   it('asks for the hour instead of picking one', () => {
@@ -261,20 +288,44 @@ describe('what it says with no model to ask', () => {
     // and is plainly not a request to tick anything off.
     const plan = localPlan('create a task to complete the report', brief());
 
-    expect(plan.act).toMatchObject({ kind: 'task', text: 'Complete the report' });
+    expect(plan.act).toMatchObject({ kind: 'log', type: 'task', text: 'Complete the report' });
   });
 
   it('takes a task said as "create a task stating..."', () => {
     const plan = localPlan('Create a task stating I have a meeting at 2am', brief());
 
-    expect(plan.act).toMatchObject({ kind: 'task', text: 'I have a meeting at 2am' });
+    expect(plan.act).toMatchObject({ kind: 'log', type: 'task', text: 'I have a meeting at 2am' });
   });
 
-  it('asks what the task should say when it was not told', () => {
+  it('opens the task’s own questions when it was told nothing but the kind', () => {
+    // It used to answer "What should the task say?" and leave the act empty,
+    // which put the next sentence back through the whole matcher. The intake
+    // asks that same question and is waiting for the answer to it.
     const plan = localPlan('create a task', brief());
 
-    expect(plan.act).toEqual({ kind: 'none' });
-    expect(plan.say).toBe('What should the task say?');
+    expect(plan.act).toEqual({ kind: 'log', type: 'task' });
+  });
+
+  it('opens the right questions for each kind it was asked to take down', () => {
+    expect(localPlan('log a meeting', brief()).act).toEqual({ kind: 'log', type: 'meeting' });
+    expect(localPlan('log my workout', brief()).act).toEqual({ kind: 'log', type: 'workout' });
+    expect(localPlan('capture an idea', brief()).act).toEqual({ kind: 'log', type: 'idea' });
+    expect(localPlan('make a new entry', brief()).act).toEqual({ kind: 'log', type: 'note' });
+  });
+
+  it('keeps the subject when the sentence already gave one', () => {
+    expect(localPlan('log a meeting about the Q4 pricing', brief()).act).toEqual({
+      kind: 'log',
+      type: 'meeting',
+      text: 'The Q4 pricing',
+    });
+  });
+
+  it('does not open an intake for a question wearing the same nouns', () => {
+    // "How long was my workout" and "log my workout" are the same two words
+    // doing opposite jobs, and only the shape of the sentence tells them apart.
+    expect(localPlan('how long was my workout today', brief()).act).toEqual({ kind: 'none' });
+    expect(localPlan('what did I do at the gym', brief()).act).toEqual({ kind: 'none' });
   });
 
   it('logs a drink, and still answers a question about drinks', () => {
@@ -351,13 +402,6 @@ describe('doing what was decided', () => {
     await unloadStore();
   });
 
-  it('writes the task and says what it wrote', () => {
-    const applied = applyAct({ kind: 'task', text: 'Call the dentist' });
-
-    expect(getState().tasks[0]).toMatchObject({ text: 'Call the dentist', done: false });
-    expect(applied).toEqual({ receipt: 'Task · Call the dentist' });
-  });
-
   it('writes the standing question at the hour it was given', () => {
     applyAct({ kind: 'question', question: 'How is the knee?', time: '20:00', type: 'idea' });
 
@@ -368,10 +412,15 @@ describe('doing what was decided', () => {
     });
   });
 
-  it('files a note as the kind it is', () => {
-    applyAct({ kind: 'note', text: 'Grain bowl for lunch', type: 'meal' });
-
-    expect(getState().meals[0]).toMatchObject({ text: 'Grain bowl for lunch' });
+  it('writes no entry at all — every one of those goes through the intake', () => {
+    // The acts left here are a completion, two measurements and a standing
+    // question, and none of them is a record anybody would look for by
+    // category. Everything that is becomes a `log`, which is a conversation
+    // rather than a write. See `lib/intake`.
+    expect(applyAct({ kind: 'log', type: 'meeting' })).toBeNull();
+    expect(getState().meetings).toHaveLength(0);
+    expect(getState().ideas).toHaveLength(0);
+    expect(getState().tasks).toHaveLength(0);
   });
 
   it('changes nothing for the acts that change nothing', () => {
@@ -484,7 +533,15 @@ describe('what the assistant is told about the journal', () => {
     // any of the model's business.
     expect(out.tasks).toEqual([{ id: 't1', text: 'Call the dentist' }]);
     expect(out.now).toBe('14:30');
-    expect(Object.keys(out)).toEqual(['now', 'today', 'day', 'questions', 'tasks', 'kinds']);
+    expect(Object.keys(out)).toEqual([
+      'now',
+      'today',
+      'day',
+      'questions',
+      'tasks',
+      'kinds',
+      'logs',
+    ]);
   });
 
   it('carries the day’s numbers, and leaves out the ones nothing recorded', () => {

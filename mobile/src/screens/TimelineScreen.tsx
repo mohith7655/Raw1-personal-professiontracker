@@ -5,6 +5,7 @@ import Svg, { Path } from 'react-native-svg';
 import { isApiConfigured, summariseDay } from '../ai';
 import { CategoryPicker } from '../components/CategoryPicker';
 import { EntryActions } from '../components/EntryActions';
+import { EntryComposer } from '../components/EntryComposer';
 import { CheckInTimeline } from '../components/CheckInTimeline';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
 import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
@@ -523,6 +524,14 @@ export function TimelineScreen({
    * rid of.
    */
   const [picked, setPicked] = React.useState<string | null>(null);
+  /**
+   * The words a new task is being written from, or null.
+   *
+   * Held here rather than inside the actions sheet because the sheet closes
+   * first: the composer is the thing on screen afterwards, and one sheet
+   * sliding out from under another is how a stack of modals goes wrong.
+   */
+  const [spawning, setSpawning] = React.useState<string | null>(null);
   /** The record whose actions are open, if any — see `EntryActions`. */
   const [acting, setActing] = React.useState<TimelineEvent | null>(null);
 
@@ -1004,6 +1013,22 @@ export function TimelineScreen({
         <EntryActions
           event={events.find((e) => e.id === acting.id) ?? acting}
           onClose={() => setActing(null)}
+          /* The words go to the composer rather than straight into a task: a
+             task made from a meeting is exactly the one that wants a deadline
+             on it, and the actions sheet has no room to ask. */
+          onSpawnTask={(words) => {
+            setActing(null);
+            setSpawning(words);
+          }}
+        />
+      )}
+
+      {/* A task being written out of something else — see `EntryComposer`. */}
+      {spawning !== null && (
+        <EntryComposer
+          kind="task"
+          seed={{ title: spawning }}
+          onClose={() => setSpawning(null)}
         />
       )}
 

@@ -26,6 +26,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/segment"
+  to = "/.netlify/functions/segment"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/transcribe"
   to = "/.netlify/functions/transcribe"
   status = 200

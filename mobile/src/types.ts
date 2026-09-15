@@ -284,7 +284,7 @@ export type Person = {
   routineId?: string;
 };
 
-export type Idea = {
+export type Idea = Dated & {
   id: string;
   ts: number;
   text: string;
@@ -317,7 +317,67 @@ export type Idea = {
    */
   routineId?: string;
 };
-export type Task = {
+/**
+ * How much something matters, when somebody has said.
+ *
+ * Three, because a scale people actually use has three points: the thing that
+ * has to happen, the thing that should, and the thing that would be nice. Five
+ * levels turn into "everything is a four" within a fortnight.
+ *
+ * Absent is unranked and is the common case — most of what gets captured is
+ * neither urgent nor not, and an app that makes you rank every thought is an
+ * app you stop capturing thoughts into.
+ */
+export type Priority = 'low' | 'normal' | 'high';
+
+export const PRIORITIES: Priority[] = ['high', 'normal', 'low'];
+
+export const PRIORITY_LABEL: Record<Priority, string> = {
+  high: 'High',
+  normal: 'Normal',
+  low: 'Low',
+};
+
+/** The mark a priority wears in a list. Colour is the theme's business. */
+export const PRIORITY_MARK: Record<Priority, string> = {
+  high: '!!',
+  normal: '!',
+  low: '·',
+};
+
+/**
+ * What a capture carries besides its words.
+ *
+ * One shape for tasks and ideas alike, because the sheet that writes them is
+ * one sheet — see `EntryComposer`. An idea with a deadline is a perfectly
+ * ordinary thing to want, and having to first decide it was "really a task"
+ * in order to give it one is the app asking you to file before you have
+ * finished thinking.
+ */
+export type Dated = {
+  /**
+   * When it is owed, as epoch milliseconds. Absent is undated.
+   *
+   * A moment rather than a day, because "Friday" and "Friday at four" are
+   * different promises and the second one is the one a reminder can be hung
+   * off. A deadline with no time set lands at the end of that day — see
+   * `dueAt`.
+   */
+  due?: number;
+  priority?: Priority;
+  /**
+   * The scheduled notification that will announce the deadline.
+   *
+   * Kept on the record so it can be taken back: a deadline moved, or a task
+   * ticked off, has to cancel the nudge that was going to announce the old
+   * one, and the OS is the only thing holding that queue. Stale after it
+   * fires, which costs nothing — cancelling an id that has already gone off
+   * is a no-op.
+   */
+  remindId?: string;
+};
+
+export type Task = Dated & {
   id: string;
   ts: number;
   text: string;

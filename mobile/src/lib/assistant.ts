@@ -1,8 +1,8 @@
 import { clockNow, dayKey, fromMinutes, hoursLabel } from './date';
-import { fileEntry } from './fileEntry';
+import { INTAKE_KINDS, INTAKE_OPENER, type IntakeKind } from './intake';
 import { pendingPrompts, type Prompt } from './prompts';
 import { actions, getState, hydrationFor, mealsFor, metricsFor, nightFor } from '../store';
-import { GLASS_ML, TYPE_LABEL, type EntryType, type State } from '../types';
+import { GLASS_ML, type EntryType, type State } from '../types';
 
 /**
  * The assistant you talk to, and what it is allowed to do about it.
@@ -13,10 +13,17 @@ import { GLASS_ML, TYPE_LABEL, type EntryType, type State } from '../types';
  *
  * ── Why the acts are a closed list ──────────────────────────────────────
  * A model that can write to a journal is a model that can invent one. So it
- * never writes: it returns one of six acts, this file checks the act against
- * what the act needs, and only then does anything happen. Anything malformed,
- * unknown, or missing a field is dropped to `none` and the assistant has
- * simply said a sentence — which is the failure everyone can live with.
+ * never writes: it returns one of the acts below, this file checks the act
+ * against what the act needs, and only then does anything happen. Anything
+ * malformed, unknown, or missing a field is dropped to `none` and the
+ * assistant has simply said a sentence — which is the failure everyone can
+ * live with.
+ *
+ * And an entry is not among the things an act can write. Every one of those is
+ * a `log`, which opens that kind's own questions and files nothing until they
+ * are answered — see `lib/intake`. The model can no longer put a line in the
+ * journal at all; the most it can do is say what somebody is about to be asked
+ * about.
  *
  * ── Why there is a local fallback ───────────────────────────────────────
  * Every other AI call in the app is additive: the proxy being down costs a
@@ -32,7 +39,21 @@ export type Act =
   | { kind: 'none' }
   /** Read out the day's unanswered questions and take the answers. */
   | { kind: 'questions' }
-  | { kind: 'task'; text: string; when?: string }
+  /**
+   * Take something down, properly — see `lib/intake`.
+   *
+   * The one act that writes an entry, and it does not write one: it opens the
+   * kind's own questions, which end at a category and a tag. Everything the
+   * model can say about a new entry arrives here, including the plain "task"
+   * and "note" it has always returned — see `actOf`. That is deliberate and is
+   * the whole point: there is now no way to express "file this immediately
+   * with nothing on it", so there is no way for one to happen.
+   *
+   * `text` is what the opening sentence already said, when it said anything.
+   * "Remind me to call the dentist" has answered the first question before it
+   * was asked, and asking it anyway is the app not listening.
+   */
+  | { kind: 'log'; type: IntakeKind; text?: string; when?: string }
   /**
    * Tick one off.
    *
@@ -49,8 +70,6 @@ export type Act =
   | { kind: 'water'; ml: number; when?: string }
   /** A standing question, added to the ones the day asks. */
   | { kind: 'question'; question: string; time: string; type: EntryType }
-  /** Something said in passing, filed as the kind it is. */
-  | { kind: 'note'; text: string; type: EntryType }
   /** The conversation is over. */
   | { kind: 'done' };
 
@@ -84,8 +103,17 @@ export type Brief = {
   questions: { id: string; q: string }[];
   /** What is still owed, newest first. Capped — this is read aloud. */
   tasks: { id: string; text: string }[];
-  /** The kinds a question or a note may file as. */
+  /** The kinds a standing question may file its answers as. */
   kinds: EntryType[];
+  /**
+   * The kinds something can be taken down as — see `lib/intake`.
+   *
+   * Apart from `kinds` because they are not the same list and never were: a
+   * standing question files an answer as one of the journal's own types, and
+   * an intake is a set of questions about a thing somebody is describing. A
+   * workout is on this list and on no other.
+   */
+  logs: IntakeKind[];
 };
 
 /**
@@ -119,11 +147,27 @@ export type Day = {
 /** How many of each the assistant is told about, and will read out. */
 export const MAX_SPOKEN = 6;
 
-/** The kinds a spoken note or question may be filed as. */
+/** The kinds a standing question may file its answers as. */
 export const SPOKEN_KINDS: EntryType[] = ['idea', 'task', 'meal', 'meeting', 'person'];
 
 const isKind = (value: unknown): value is EntryType =>
   typeof value === 'string' && (SPOKEN_KINDS as string[]).includes(value);
+
+/**
+ * Which intake a kind names, whatever it was called.
+ *
+ * The model has always answered "note" for anything worth keeping and "task"
+ * for anything owed, and those words carry through to here rather than being
+ * rejected: the journal's `emotion` and `sleep` have no intake — they are a
+ * row of faces and a number of hours — so they land on the plain entry, which
+ * is where an unrecognised kind has always landed.
+ */
+function intakeKindOf(value: unknown): IntakeKind {
+  if (typeof value !== 'string') return 'note';
+  const said = value.trim().toLowerCase();
+  const hit = INTAKE_KINDS.find((kind) => kind === said);
+  return hit ?? 'note';
+}
 
 export function briefOf(state: State, now: Date = new Date()): Brief {
   const open = state.tasks.filter((task) => !task.done).slice(0, MAX_SPOKEN);
@@ -136,6 +180,7 @@ export function briefOf(state: State, now: Date = new Date()): Brief {
       .map((prompt) => ({ id: prompt.id, q: prompt.question })),
     tasks: open.map((task) => ({ id: task.id, text: task.text })),
     kinds: SPOKEN_KINDS,
+    logs: INTAKE_KINDS,
   };
 }
 
@@ -242,9 +287,21 @@ function actOf(raw: unknown): Act {
       return { kind: 'questions' };
     case 'done':
       return { kind: 'done' };
+    // The three ways the model says "write this down", all one act. A task
+    // with no words in it is no longer dropped: the intake's first question is
+    // what the task should say, so an act missing its words is a conversation
+    // that has started rather than one that has failed.
+    case 'log':
+      return {
+        kind: 'log',
+        type: intakeKindOf(act.type),
+        ...(text ? { text } : {}),
+        ...(whenOf(act.when) ?? {}),
+      };
     case 'task':
-      // A task with no words is not a task. The assistant asks for them.
-      return text ? { kind: 'task', text, ...(whenOf(act.when) ?? {}) } : { kind: 'none' };
+      return { kind: 'log', type: 'task', ...(text ? { text } : {}), ...(whenOf(act.when) ?? {}) };
+    case 'note':
+      return { kind: 'log', type: intakeKindOf(act.type), ...(text ? { text } : {}) };
     case 'complete': {
       const id = typeof act.id === 'string' ? act.id.trim() : '';
       // One or the other, or there is nothing to tick off — and "which one"
@@ -272,8 +329,6 @@ function actOf(raw: unknown): Act {
       if (!question || !time) return { kind: 'none' };
       return { kind: 'question', question, time, type: isKind(act.type) ? act.type : 'idea' };
     }
-    case 'note':
-      return text ? { kind: 'note', text, type: isKind(act.type) ? act.type : 'idea' } : { kind: 'none' };
     default:
       return { kind: 'none' };
   }
@@ -340,13 +395,19 @@ export function timeOf(raw: unknown): string | null {
  */
 export type Applied = { receipt: string } | { trouble: string } | null;
 
-/** Does the act. Null for the acts that change nothing. */
+/**
+ * Does the act. Null for the acts that change nothing.
+ *
+ * Note what is *not* here: nothing that writes an entry. Ticking a task off, a
+ * night, a glass of water and a standing question are all that is left, and
+ * none of them is a record you would ever go looking for by category — a
+ * measurement is a number against a day, and a completion is a flag on
+ * something already filed. Everything that is an entry goes through `log`,
+ * which is the screen's business because it is a conversation rather than a
+ * write. See `lib/intake`.
+ */
 export function applyAct(act: Act): Applied {
   switch (act.kind) {
-    case 'task':
-      actions.addTask(act.text, act.when);
-      return { receipt: `Task · ${act.text}` };
-
     case 'complete': {
       // Resolved against the journal as it is now, never against the brief:
       // the brief was assembled several sentences ago, and a task ticked off
@@ -382,10 +443,6 @@ export function applyAct(act: Act): Applied {
     case 'question':
       actions.addAsk(act.question, act.time, act.type);
       return { receipt: `Question at ${act.time} · ${act.question}` };
-
-    case 'note':
-      fileEntry(act.type, act.text);
-      return { receipt: `${TYPE_LABEL[act.type] ?? 'Note'} · ${act.text}` };
 
     default:
       return null;
@@ -546,17 +603,31 @@ export function localPlan(said: string, brief: Brief): Plan {
     return { say: `Added ${ml} millilitres.`, act: { kind: 'water', ml, when: dayFor(words) } };
   }
 
-  // A task, however it was asked for.
+  // A task, however it was asked for. Ahead of the kinds below it, because
+  // this is the one pattern that pulls the words out of the sentence as well
+  // as naming the kind — "add a task to call the dentist" is a task *and* its
+  // first answer, and reaching `intakeSaid` first would keep only the noun.
   const asked = words.match(
     /\b(?:remind me to|remember to|add (?:a |an )?(?:task|todo|reminder)(?: to| that| stating| saying| called)?|create (?:a |an )?(?:task|todo|reminder)(?: to| that| stating| saying| called)?|make (?:a |an )?(?:task|todo|reminder)(?: to| that| stating| saying| called)?|new task(?: to| that| stating| saying| called)?|put (?:down )?(?:a )?(?:task|reminder)(?: to| that| stating| saying| called)?)\s+(.+)$/,
   );
   if (asked?.[1]) {
     const text = tidy(said, asked[1]);
-    return { say: `Added: ${text}.`, act: { kind: 'task', text, when: dayFor(words) } };
+    return {
+      say: 'Taking that down.',
+      act: { kind: 'log', type: 'task', text, when: dayFor(words) },
+    };
   }
-  // Asked for by name with nothing to put in it.
-  if (/\b(add|create|make|new)\b.*\b(task|todo|reminder)\b/.test(words)) {
-    return { say: 'What should the task say?', act: { kind: 'none' } };
+
+  // Anything else somebody asked to take down — a meeting, an idea, a
+  // workout, or just an entry. Named but not yet described, so the intake
+  // opens on its own first question. See `lib/intake`.
+  const logging = intakeSaid(words);
+  if (logging) {
+    const text = subjectSaid(said, words);
+    return {
+      say: INTAKE_OPENER[logging],
+      act: { kind: 'log', type: logging, ...(text ? { text } : {}) },
+    };
   }
 
   // A standing question. The hour is what makes it one rather than a note, so
@@ -622,9 +693,69 @@ export function localPlan(said: string, brief: Brief): Plan {
 
   return {
     say:
-      'I can take a task down or tick one off, log your sleep or a glass of water, read out your questions, or tell you your steps. Which?',
+      'I can take down a meeting, an idea, a workout or a task, tick one off, log your sleep or a glass of water, read out your questions, or tell you your steps. Which?',
     act: { kind: 'none' },
   };
+}
+
+/**
+ * Which intake somebody just asked for, or none.
+ *
+ * Two halves, and both have to agree. There has to be a verb that means write
+ * this down — otherwise "how long was my workout" opens a workout intake — and
+ * there has to be a noun naming the kind. A sentence with the verb and no noun
+ * is somebody mid-thought and falls through to the rest of `localPlan`, which
+ * is where "add a task to call the dentist" is already handled with its words.
+ *
+ * Questions are ruled out first and explicitly, because the nouns are shared:
+ * "what did I do at the gym" and "log my gym session" are the same two words
+ * doing opposite jobs, and only the shape of the sentence tells them apart.
+ */
+export function intakeSaid(words: string): IntakeKind | null {
+  if (
+    /\bhow (much|many|long|did|was|is|are)\b|\bwhat (did|was|are|is|have)\b|\bwhen (did|was)\b|\bhave i\b|\bdid i\b|\bam i\b/.test(
+      words,
+    )
+  ) {
+    return null;
+  }
+  if (
+    !/\b(log|logged|record|capture|take down|write down|note down|jot down|add|create|make|new|start|enter|file)\b/.test(
+      words,
+    )
+  ) {
+    return null;
+  }
+
+  if (/\bmeeting\b|\bcatch ?-?up\b|\bone[ -]on[ -]one\b|\b1:1\b|\bstand ?-?up\b|\bsync\b/.test(words)) {
+    return 'meeting';
+  }
+  if (/\bwork ?-?out\b|\bgym\b|\btraining\b|\bexercise\b|\bsession\b|\brun\b|\bcycle\b|\bswim\b/.test(words)) {
+    return 'workout';
+  }
+  if (/\bidea\b|\bthought\b/.test(words)) return 'idea';
+  if (/\btask\b|\bto ?-?do\b|\breminder\b/.test(words)) return 'task';
+  if (/\bmeal\b|\bbreakfast\b|\blunch\b|\bdinner\b|\bsnack\b|\bwhat i ate\b/.test(words)) {
+    return 'meal';
+  }
+  if (/\bperson\b|\bsomeone\b|\bsomebody\b|\bmet\b|\bcontact\b/.test(words)) return 'person';
+  if (/\bentry\b|\bnote\b|\bjournal\b/.test(words)) return 'note';
+  return null;
+}
+
+/**
+ * The subject, when the sentence that asked for the intake already gave one.
+ *
+ * Only after a word that plainly introduces one — "about", "called",
+ * "regarding". "Log a meeting about pricing" has said what it was about;
+ * "log a meeting with the design team at four" has said several things and
+ * none of them is the agenda, so it is left for the question to ask.
+ */
+export function subjectSaid(original: string, words: string): string | undefined {
+  const tail = words.match(/\b(?:about|regarding|called|titled|saying)\s+(.+)$/);
+  if (!tail?.[1]) return undefined;
+  const text = tidy(original, tail[1]);
+  return text.length > 1 ? text : undefined;
 }
 
 /**

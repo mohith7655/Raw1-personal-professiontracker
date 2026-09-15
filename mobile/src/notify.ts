@@ -4,11 +4,12 @@ import { clockRaised } from './lib/askClock';
 import { askTextAt } from './lib/askText';
 import { askTimes, blockLagMinutes } from './lib/asks';
 import { agoLabel, minutesOfDay } from './lib/date';
+import { remindAt } from './lib/deadline';
 import { SLOT_GREETING } from './lib/prompts';
 import { describe, triggerLive } from './lib/triggers';
 import { stopGeofences, syncGeofences } from './places';
 import { actions } from './store';
-import { BLOCK_VERB, type BreakSlot, type Person, type Reminders, type State } from './types';
+import { BLOCK_VERB, type BreakSlot, type Person, type Priority, type Reminders, type State } from './types';
 
 /**
  * Local notifications — the app's only voice outside itself.
@@ -60,7 +61,16 @@ export type Payload =
    * journal does not contain. `disableAll` is the exception, and should be:
    * switching reminders off means all of them.
    */
-  | { kind: 'stay'; placeId: string };
+  | { kind: 'stay'; placeId: string }
+  /**
+   * A deadline coming round, on a task or an idea that was given one.
+   *
+   * Dated like a follow-up rather than scheduled with the day's reminders: it
+   * announces one moment somebody chose, and the rewrites below are about a
+   * schedule the journal describes. `resyncAll` re-arms it, so a reinstall or
+   * a permission granted late does not lose a deadline that was already set.
+   */
+  | { kind: 'due'; recordId: string };
 
 /**
  * Kept at the pre-rename id. Android never shows it — the user sees the
@@ -582,6 +592,56 @@ export async function armFollowUp(person: Person): Promise<void> {
   }
 }
 
+/**
+ * Announces a deadline, at the moment it falls.
+ *
+ * On the hour itself and not before — see `remindAt`. Returns nothing: the id
+ * goes onto the record through the store, so that moving the deadline or
+ * ticking the thing off can take the nudge back.
+ *
+ * Everything about it is best-effort. A deadline that could not be scheduled
+ * is still drawn on its row, in the tone that says it is late; a notification
+ * is how the app tells you when you are not looking at it, never the only
+ * place the fact lives.
+ */
+export async function armDeadline(record: {
+  id: string;
+  text?: string;
+  title?: string;
+  due?: number;
+  priority?: Priority;
+}): Promise<void> {
+  if (!REMINDERS_SUPPORTED) return;
+  const when = remindAt(record.due);
+  if (!when) return;
+  const words = (record.text ?? record.title ?? 'Something').slice(0, 120);
+  try {
+    const id = await schedule(
+      { kind: 'due', recordId: record.id },
+      record.priority === 'high' ? `Due now · ${words}` : words,
+      'This is the time you set for it.',
+      {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: when,
+        channelId: CHANNEL,
+      },
+    );
+    if (id) actions.attachDeadlineReminder(record.id, id);
+  } catch {
+    /* the deadline still shows on its row; only the push is lost */
+  }
+}
+
+/** Takes back a deadline's nudge, for one moved, cleared or already met. */
+export async function cancelDeadline(remindId?: string): Promise<void> {
+  if (!REMINDERS_SUPPORTED || !remindId) return;
+  try {
+    await Notifications.cancelScheduledNotificationAsync(remindId);
+  } catch {
+    /* already fired or already gone */
+  }
+}
+
 /** Drops a nudge whose follow-up has been answered or pushed out. */
 export async function cancelFollowUp(reminderId: string | null | undefined): Promise<void> {
   if (!REMINDERS_SUPPORTED || !reminderId) return;
@@ -621,6 +681,18 @@ async function runResyncAll(state: State): Promise<void> {
     if (person.followUpAt <= Date.now()) continue;
     if (person.reminderId && scheduled.has(person.reminderId)) continue;
     await armFollowUp(person);
+  }
+
+  // And the deadlines, for the same reason: a reinstall, or a permission
+  // granted after the fact, leaves the journal describing hours that nothing
+  // is scheduled for. A task already ticked off is not re-armed, and neither
+  // is one whose hour has gone — that one is late, which its row already says.
+  const armed = new Set(await idsOfKind('due'));
+  for (const record of [...state.tasks, ...state.ideas]) {
+    if (record.due === undefined || record.due <= Date.now()) continue;
+    if ('done' in record && record.done) continue;
+    if (record.remindId && armed.has(record.remindId)) continue;
+    await armDeadline(record);
   }
 }
 

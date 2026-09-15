@@ -1,6 +1,15 @@
 import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import React from 'react';
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Animated,
+  Easing,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { extractEntries, summariseMeeting, transcribe } from '../ai';
@@ -19,9 +28,24 @@ import { color, font, hairline, radius, TRANSITION_MS, type } from '../theme';
 import { categoriesOf, tagsIn, TYPE_LABEL, type Domain, type EntryType } from '../types';
 import { closeMic, MAX_STORY_SECONDS, openMic, readClip } from '../voice';
 import { FilingPicker } from './FilingPicker';
+import { MicGlyph } from './MicGlyph';
 import { toast } from './Toast';
 
 type Phase =
+  /**
+   * Open, with a field to type in and a microphone to press. Nothing is
+   * listening.
+   *
+   * This is where the sheet starts now. It used to start at `arming` — the
+   * recorder opening by itself on mount, on the reasoning that pressing the
+   * capture button *was* the consent to speak. That reasoning held while the
+   * only way here was a deliberate reach for the microphone; it stopped
+   * holding the moment a kind could be picked from a dial, or a question
+   * answered from the ring, and it was never true for somebody who simply
+   * wanted to write a sentence. A screen that is already recording is a
+   * screen you have to escape.
+   */
+  | 'idle'
   | 'arming'
   | 'recording'
   | 'transcribing'
@@ -85,7 +109,9 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const status = useAudioRecorderState(recorder, 250);
 
-  const [phase, setPhase] = React.useState<Phase>('arming');
+  const [phase, setPhase] = React.useState<Phase>('idle');
+  /** What has been typed, and what a finished clip is appended to. */
+  const [words, setWords] = React.useState('');
   const [saved, setSaved] = React.useState<SpokenEntry[]>([]);
   const [transcript, setTranscript] = React.useState('');
   const [review, setReview] = React.useState<Review | null>(null);
@@ -151,32 +177,33 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   }, []);
 
   // ── record ────────────────────────────────────────────────────────────
-  // Pressing + is the consent to speak; making it a second tap on a mic would
-  // put a button between the user and the sentence they already have ready.
-  React.useEffect(() => {
-    let cancelled = false;
-
-    (async () => {
-      if (!(await openMic())) {
-        if (!cancelled && alive.current) setPhase('blocked');
-        return;
-      }
-      try {
-        await recorder.prepareToRecordAsync();
-        if (cancelled || !alive.current) return;
-        recorder.record();
-        live.current = true;
-        setPhase('recording');
-      } catch {
-        if (!cancelled && alive.current) setPhase('blocked');
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  /**
+   * Opens the microphone, on a press and only on a press.
+   *
+   * It used to run itself on mount. The argument for that was that reaching
+   * for the capture button is already the consent to speak — true of the one
+   * door that existed then, and false of every door added since: a kind picked
+   * off a dial, a question answered from the ring, a sheet opened to type a
+   * sentence. A screen that is listening before you have decided to talk is a
+   * screen you have to get out of.
+   */
+  const listen = React.useCallback(async () => {
+    if (phase === 'recording') return;
+    setPhase('arming');
+    if (!(await openMic())) {
+      if (alive.current) setPhase('blocked');
+      return;
+    }
+    try {
+      await recorder.prepareToRecordAsync();
+      if (!alive.current) return;
+      recorder.record();
+      live.current = true;
+      setPhase('recording');
+    } catch {
+      if (alive.current) setPhase('blocked');
+    }
+  }, [phase, recorder]);
 
   /**
    * Writes the entries and shows the receipt.
@@ -198,6 +225,32 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
       toast(`${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} saved`);
     }
   }, []);
+
+  /**
+   * Files what was typed, without the microphone ever opening.
+   *
+   * The same destination a spoken clip reaches, by the shorter road: the
+   * splitter is what turns "about six hours, and a grain bowl at lunch" into
+   * two entries, and somebody typing has already done that division themselves
+   * by choosing when to stop typing.
+   *
+   * With no kind picked there is nothing to file it *as*, so the words go to
+   * the typed sheet, which asks — see `onType`.
+   */
+  const saveTyped = React.useCallback(() => {
+    const said = words.trim();
+    if (!said) return;
+    if (!intent) {
+      onType(said);
+      return;
+    }
+    const entry = spokenAs(said, intent.type, intent.at);
+    if (!entry) {
+      onType(said);
+      return;
+    }
+    file([entry], intent.tagIds);
+  }, [file, intent, onType, words]);
 
   // ── stop, transcribe, split, file ─────────────────────────────────────
   const finish = React.useCallback(async () => {
@@ -470,6 +523,8 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
             <Text style={styles.headline}>
               {phase === 'arming'
                 ? 'Opening the microphone…'
+                : phase === 'idle' && !intent
+                  ? 'What happened?'
                 : phase === 'transcribing'
                   ? 'Writing it down…'
                   : phase === 'sorting'
@@ -492,6 +547,34 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
             {(phase === 'sorting' || phase === 'summarising') && !!transcript && (
               <Text style={styles.transcript}>{transcript}</Text>
             )}
+
+            {/* Waiting, not listening.
+                A field to write in and a microphone to press — and the screen
+                does neither until it is asked to. Anything dictated lands in
+                the same field, so a sentence half-typed and a sentence spoken
+                end up in one place that can still be corrected. */}
+            {phase === 'idle' && (
+              <View style={styles.compose}>
+                <TextInput
+                  value={words}
+                  onChangeText={setWords}
+                  placeholder={intent ? 'Type it here' : 'Type it here, or press the microphone'}
+                  placeholderTextColor={color.inkFaint}
+                  multiline
+                  autoFocus={false}
+                  accessibilityLabel="What you want to say"
+                  style={styles.field}
+                />
+                <Pressable
+                  onPress={() => void listen()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Press to record"
+                  style={({ pressed }) => [styles.mic, pressed && { opacity: 0.7 }]}
+                >
+                  <MicGlyph size={26} tint={color.onAccent} />
+                </Pressable>
+              </View>
+            )}
           </>
         )}
       </ScrollView>
@@ -510,6 +593,18 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
               </Svg>
             </Animated.View>
             <Text style={styles.stopText}>{countdown(seconds)} · Stop and save</Text>
+          </Pressable>
+        )}
+
+        {phase === 'idle' && (
+          <Pressable
+            onPress={saveTyped}
+            disabled={!words.trim()}
+            accessibilityRole="button"
+            accessibilityLabel="Save it"
+            style={[styles.stop, !words.trim() && styles.stopDim]}
+          >
+            <Text style={styles.stopText}>Save</Text>
           </Pressable>
         )}
 
@@ -539,10 +634,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
           </Pressable>
         )}
 
-        {(phase === 'arming' ||
-          phase === 'blocked' ||
-          phase === 'recording' ||
-          phase === 'review') && (
+        {(phase === 'blocked' || phase === 'recording' || phase === 'review') && (
           <Pressable
             // The words survive the way out. Before there are any it opens an
             // empty sheet; after the review it hands over the transcript, so
@@ -747,6 +839,29 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingVertical: 18,
   },
+  /** The waiting state: a field with a microphone sitting beside it. */
+  compose: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, marginTop: 18 },
+  field: {
+    flex: 1,
+    minHeight: 96,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    textAlignVertical: 'top',
+    ...type.body,
+    color: color.ink,
+  },
+  mic: {
+    width: 56,
+    height: 56,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.primary,
+  },
+  stopDim: { opacity: 0.45 },
   stopText: { ...type.button, color: color.onAccent },
 
   waitBar: {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { VoiceEntry } from '../VoiceEntry';
 import { actions, getState, unloadStore } from '../../store';
 import type { MeetingSummary } from '../../lib/summary';
@@ -83,11 +83,86 @@ async function speak(props: Partial<React.ComponentProps<typeof VoiceEntry>> = {
       {...props}
     />,
   );
+  // The sheet opens waiting rather than listening now: a field to type in and
+  // a microphone to press. Recording is a decision, so the tests make it too.
+  await fireEvent.press(await screen.findByLabelText('Press to record'));
   await fireEvent.press(await screen.findByLabelText('Stop and save'));
   return { onType, onClose, view };
 }
 
 const meetings = () => getState().meetings;
+
+/**
+ * The sheet before anything has been said.
+ *
+ * It used to open with the recorder already running, on the reasoning that
+ * reaching for the capture button was the consent to speak. That held while
+ * that was the only door; it stopped holding the moment a kind could be picked
+ * off a dial or a question answered from the ring, and it was never true of
+ * somebody who wanted to write a sentence.
+ */
+describe('opening the sheet', () => {
+  const open = async (props: Partial<React.ComponentProps<typeof VoiceEntry>> = {}) => {
+    const onType = jest.fn();
+    const onClose = jest.fn();
+    await render(
+      <VoiceEntry
+        intent={{ domain: 'professional', type: 'meeting' }}
+        onClose={onClose}
+        onType={onType}
+        {...props}
+      />,
+    );
+    return { onType, onClose };
+  };
+
+  it('waits, rather than listening', async () => {
+    await open();
+
+    expect(await screen.findByLabelText('What you want to say')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Press to record')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Stop and save')).not.toBeOnTheScreen();
+  });
+
+  it('records only once the microphone is pressed', async () => {
+    await open();
+
+    await fireEvent.press(screen.getByLabelText('Press to record'));
+
+    expect(await screen.findByLabelText('Stop and save')).toBeOnTheScreen();
+  });
+
+  it('files what was typed, with the microphone never opening', async () => {
+    await open();
+
+    await fireEvent.changeText(
+      screen.getByLabelText('What you want to say'),
+      'Standup with the design team',
+    );
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    await waitFor(() => expect(meetings()[0]?.title).toBe('Standup with the design team'));
+  });
+
+  it('has nothing to save until something is written', async () => {
+    await open();
+
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    expect(meetings()).toHaveLength(0);
+  });
+
+  it('asks which kind when none was picked, rather than guessing', async () => {
+    const { onType } = await open({ intent: undefined });
+
+    await fireEvent.changeText(screen.getByLabelText('What you want to say'), 'A thought');
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    // With no kind there is nothing to file it *as*, so the words go to the
+    // sheet that asks.
+    await waitFor(() => expect(onType).toHaveBeenCalledWith('A thought'));
+  });
+});
 
 describe('a spoken meeting', () => {
   it('asks which version to keep, and shows both', async () => {

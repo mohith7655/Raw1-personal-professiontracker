@@ -24,6 +24,15 @@ loadEnv();
 
 const PORT = Number(process.env.PORT) || 5173;
 const MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+/**
+ * The model for the calls that have to understand rather than classify.
+ *
+ * Most of what this proxy does is a judgement one sentence wide, and the small
+ * model is right for those. Sorting a paragraph into the four records it holds
+ * is not one of those — see `netlify/functions/lib/ai.mjs`, which this file
+ * mirrors so local dev and production behave identically.
+ */
+const DEEP_MODEL = process.env.OPENAI_DEEP_MODEL || 'gpt-4o';
 const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe';
 const KEY = process.env.OPENAI_API_KEY || '';
 const PUBLIC = path.join(__dirname, 'public');
@@ -42,7 +51,7 @@ const MIME = {
 };
 
 // --- openai ------------------------------------------------------------
-async function askJSON(system, user, maxTokens = 220) {
+async function askJSON(system, user, maxTokens = 220, { deep = false } = {}) {
   if (!KEY) throw new Error('OPENAI_API_KEY missing');
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
@@ -51,7 +60,7 @@ async function askJSON(system, user, maxTokens = 220) {
       Authorization: `Bearer ${KEY}`,
     },
     body: JSON.stringify({
-      model: MODEL,
+      model: deep ? DEEP_MODEL : MODEL,
       temperature: 0,
       max_tokens: maxTokens,
       response_format: { type: 'json_object' },
@@ -199,6 +208,89 @@ async function extract(body) {
     ok: true,
     entries: entries.filter((e) => e && types.includes(e.type)).slice(0, 8),
   };
+}
+
+const SEGMENT_SYSTEM = `You sort ONE thing somebody said into the separate records it holds.
+
+You receive JSON: { said, now: "HH:MM", today: "YYYY-MM-DD" }
+
+Return ONLY JSON: {"entries":[ ... ]}
+
+Each entry:
+{"type":"meeting"|"task"|"idea"|"reference"|"person"|"meal",
+ "text":"their own words for this one thing",
+ "with":"who it was with",                 // meeting only, omit if not said
+ "setting":"work"|"personal",              // meeting only, omit if not said
+ "dueInMinutes":number,                    // task only, see below
+ "dueDay":"today"|"tomorrow"|"YYYY-MM-DD", // task only
+ "dueTime":"HH:MM",                        // task only, 24-hour
+ "dueSaid":true,                           // task only, see below
+ "confidence":0.0-1.0}
+
+Type meanings:
+- meeting: a conversation that happened, or one that is scheduled
+- task: something the speaker now owes. One entry per action.
+- idea: a thought or a proposal with no action attached to it yet
+- reference: a thing to go and look at rather than do — an app, a document, a
+  link, somebody's work. Something to consult.
+- person: someone newly met, worth remembering
+- meal: something eaten or drunk
+
+One entry per distinct thing, and never two entries for one thing. "I met Raman
+and he asked me to update the UI, and the reference is the IR time queue app"
+is three: a meeting, a task, and a reference. But the event where somebody was
+met belongs to that person's entry rather than being a meeting of its own —
+"met Priya at the design meetup" is one entry, never two.
+
+text: their wording for that one thing, trimmed of filler and of the leading
+"I need to" / "he asked me to" / "I had". "Update the UI and the idea section",
+not "he asked me to update the UI and the idea section". Never invent words
+they did not say, and never improve the ones they did.
+
+DEADLINES. Never do clock arithmetic — the app owns the clock.
+- "in three hours", "in twenty minutes": dueInMinutes, and nothing else.
+- "by four", "at 4am", "tonight at eight": dueTime in 24-hour, with dueDay.
+- "tomorrow", "by Friday", "next week": dueDay, and no dueTime.
+- a deadline was clearly meant but you cannot pin it down ("soon", "before the
+  end of the week", "ASAP"): dueSaid true, and none of the three above. The app
+  will ask.
+- no deadline was mentioned at all: leave all four out. Do NOT set dueSaid.
+
+Leave any field out rather than guessing at it. A field you are unsure of is a
+question the app can ask; a field you invented is a fact nobody said.
+
+confidence: how sure you are this is a real, distinct record. Entries below 0.5
+are dropped, so use it — a passing remark is not an entry.
+
+If there is nothing worth filing in what they said, return {"entries":[]}.`;
+
+/**
+ * Sorting one spoken update into the records it holds.
+ *
+ * The deep model, deliberately — everything it misses becomes the assistant
+ * asking for something the person already said out loud, which is the exact
+ * failure this endpoint exists to end.
+ *
+ * Passed through as the model gave it. Turning "in three hours" into an actual
+ * moment is the app's job and only the app's: it is the side holding the clock.
+ */
+async function segment(body) {
+  const said = String(body.said || '').slice(0, 1200).trim();
+  if (said.length < 4) return { ok: true, entries: [] };
+
+  const out = await askJSON(
+    SEGMENT_SYSTEM,
+    JSON.stringify({
+      said,
+      now: String(body.now || '').slice(0, 5),
+      today: String(body.today || '').slice(0, 10),
+    }),
+    700,
+    { deep: true },
+  );
+
+  const entries = Array.isArray(out.entries) ? out.entries.slice(0, 10) : [];
+  return { ok: true, entries };
 }
 
 /**
@@ -692,6 +784,7 @@ const server = http.createServer(async (req, res) => {
       if (req.url === '/api/classify') return json(res, 200, await classify(body));
       if (req.url === '/api/sleep-insight') return json(res, 200, await sleepInsight(body));
       if (req.url === '/api/extract') return json(res, 200, await extract(body));
+      if (req.url === '/api/segment') return json(res, 200, await segment(body));
       if (req.url === '/api/summarise') return json(res, 200, await summarise(body));
       if (req.url === '/api/day-summary') return json(res, 200, await daySummary(body));
       if (req.url === '/api/interview') return json(res, 200, await interview(body));

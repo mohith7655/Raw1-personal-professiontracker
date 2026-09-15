@@ -26,12 +26,31 @@ import { toast } from './Toast';
  * editing the words and a popover has nowhere to put a text field. The words
  * are the first thing in it and everything else is underneath.
  */
+/**
+ * The kinds that can produce a task.
+ *
+ * A meeting and an idea are where work gets decided; the rest are records of
+ * something that already happened. A task spawned from a meal is not a thing
+ * anybody has ever wanted.
+ */
+const SPAWNS = new Set(['Idea', 'Meeting']);
+
 export function EntryActions({
   event,
   onClose,
+  onSpawnTask,
 }: {
   event: TimelineEvent;
   onClose: () => void;
+  /**
+   * Opens the composer on a new task, carrying these words.
+   *
+   * Handed up rather than filed here, because a task made from a meeting is
+   * exactly the task that wants a deadline on it — and this sheet has no room
+   * to ask for one. Optional, so a host with nowhere to put a composer simply
+   * does not offer the action.
+   */
+  onSpawnTask?: (words: string) => void;
 }) {
   const insets = useSafeAreaInsets();
   const editable = EDITABLE.has(event.kind);
@@ -237,6 +256,24 @@ export function EntryActions({
                   />
                 </View>
               </View>
+            )}
+
+            {/* The thing this record turns into.
+                A meeting and an idea are both places where work gets decided
+                and neither could produce any: "I said I would send the deck"
+                lived in a sentence, and the only way to make it a task was to
+                type it a second time somewhere else. This opens the composer
+                with the words already in it, so what is left to say is when. */}
+            {SPAWNS.has(event.kind) && (
+              <Pressable
+                onPress={() => onSpawnTask?.(event.title)}
+                accessibilityRole="button"
+                accessibilityLabel="Make a task out of this"
+                style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+              >
+                <Text style={styles.actionGlyph}>☑</Text>
+                <Text style={styles.actionText}>Make a task from this</Text>
+              </Pressable>
             )}
 
             {settle && (

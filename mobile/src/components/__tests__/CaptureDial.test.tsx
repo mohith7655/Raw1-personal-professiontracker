@@ -165,6 +165,44 @@ describe('changing what the dial offers', () => {
  * why it is out of the fan with "Edit these" rather than being a seat.
  */
 describe('talking to it instead of filing something', () => {
+  it('sits on the ring itself, not in a corner', async () => {
+    await render(
+      <CaptureDial
+        open
+        pending={[]}
+        onPick={() => {}}
+        onCustom={() => {}}
+        onAsk={() => {}}
+        onClose={() => {}}
+        onAssistant={() => {}}
+      />,
+    );
+
+    // It was a capsule at the bottom of the screen, hard against the tab bar —
+    // the part a thumb holding the microphone can least reach, for the one
+    // thing on this dial somebody opens it to do.
+    expect(await screen.findByText('Ask me')).toBeOnTheScreen();
+  });
+
+  it('is there whatever the seats are set to', async () => {
+    // Every kind taken off the ring: the assistant is not one of them, so
+    // nothing on the Speak dial screen can take it off.
+    for (const key of getState().dial.basics ?? []) actions.toggleDialBasic(key);
+    await render(
+      <CaptureDial
+        open
+        pending={[]}
+        onPick={() => {}}
+        onCustom={() => {}}
+        onAsk={() => {}}
+        onClose={() => {}}
+        onAssistant={() => {}}
+      />,
+    );
+
+    expect(await screen.findByLabelText('Talk to the assistant')).toBeOnTheScreen();
+  });
+
   it('offers the assistant beside the way to edit the seats', async () => {
     const onAssistant = jest.fn();
     await render(

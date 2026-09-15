@@ -22,9 +22,13 @@ jest.mock('../../speech', () => ({
   hush: () => mockHush(),
 }));
 
+/** What the sorter comes back with, when a test wants it to find something. */
+const mockSegment = jest.fn(async (_text: string) => [] as unknown[]);
+
 jest.mock('../../ai', () => ({
   isApiConfigured: true,
   assistantTurn: (input: unknown) => mockAssistantTurn(input),
+  segmentSaid: (text: string) => mockSegment(text),
 }));
 
 /** What the stand-in listener hands back when it is pressed. */
@@ -51,6 +55,8 @@ beforeEach(async () => {
   mockAssistantTurn.mockReset();
   mockAssistantTurn.mockResolvedValue(null);
   mockHeard.words = null;
+  mockSegment.mockReset();
+  mockSegment.mockResolvedValue([]);
   await unloadStore();
 });
 
@@ -125,16 +131,318 @@ describe('a pause in the conversation', () => {
   });
 });
 
-describe('what it does with what it is told', () => {
-  it('takes a task down and says it did', async () => {
+describe('a whole update, sorted rather than interrogated', () => {
+  /** The paragraph that used to become one wrong task and five questions. */
+  const UPDATE =
+    'I just had a meeting with Raman and he asked me to update the UI and the idea section, the deadline is three hours from now, and the reference is the IR time queue app';
+
+  /** What was actually said to it, verbatim from the run that went wrong. */
+  const REAL =
+    'Basically, I just had a meeting with the web dev and all of us discussed working on the font change. ' +
+    'So my task would be working with Nikhil on finding the media files where the font is not Google Poppins. ' +
+    'And the second task would be working on the journal app, mostly making the changes on the UI/UX of the app. ' +
+    'And the deadline would be at 5 a.m. today. ' +
+    'And also file both of these tasks under the category of professional and tag would be work.';
+
+  const found = () => [
+    { id: 'a', type: 'meeting', text: 'Caught up with Raman', with: 'Raman', setting: 'work' },
+    { id: 'b', type: 'task', text: 'Update the UI and the idea section', due: Date.now() + 3 * 3_600_000 },
+    { id: 'c', type: 'reference', text: 'The IR time queue app' },
+  ];
+
+  it('says what it found, and asks nothing the paragraph already answered', async () => {
+    actions.addTag('Work', 'box', '#111');
+    mockSegment.mockResolvedValue(found());
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+
+    // One line back, not a march of questions. Who the meeting was with and
+    // when the task is owed were both said, so neither is asked.
+    expect(
+      await screen.findByText('I got 1 meeting, 1 task and 1 reference. Shall I file that?'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('Who was it with?')).not.toBeOnTheScreen();
+    expect(screen.queryByText('When is it owed?')).not.toBeOnTheScreen();
+    expect(getState().tasks).toHaveLength(0);
+  });
+
+  it('shows every part back as a row that can be corrected', async () => {
+    mockSegment.mockResolvedValue(found());
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+
+    // The review the voice cannot give you: a sentence says "one meeting, one
+    // task and a reference"; these are the things you can actually check.
+    expect(await screen.findByText('Caught up with Raman')).toBeOnTheScreen();
+    expect(screen.getByText('Update the UI and the idea section')).toBeOnTheScreen();
+    expect(screen.getByText('The IR time queue app')).toBeOnTheScreen();
+    // And the one mistake worth catching is one tap away from fixed.
+    expect(
+      screen.getByLabelText('The IR time queue app as Task'),
+    ).toBeOnTheScreen();
+  });
+
+  it('files all of it under one category and one tag', async () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const app = actions.addTag('App', 'tag', '#111', work.id)!;
+    mockSegment.mockResolvedValue(found());
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+
+    await answer('yes');
+    expect(await screen.findByText('Which category does all this go under?')).toBeOnTheScreen();
+    await answer('work');
+    expect(await screen.findByText('And which tags?')).toBeOnTheScreen();
+    await answer('app');
+
+    await waitFor(() => expect(getState().meetings).toHaveLength(1));
+    // Three records, one filing — which is the only thing in the journal
+    // saying they came out of the same afternoon.
+    expect(getState().meetings[0]).toMatchObject({
+      title: 'Caught up with Raman',
+      tagIds: [work.id, app.id],
+    });
+    expect(getState().tasks[0]).toMatchObject({ tagIds: [work.id, app.id] });
+    expect(getState().ideas[0].text).toBe('Reference · The IR time queue app');
+    // The deadline they said once, on the task, never asked for again.
+    expect(getState().tasks[0].due).toBeDefined();
+  });
+
+  it('asks about a deadline that was promised and not pinned down', async () => {
+    actions.addTag('Work', 'box', '#111');
+    mockSegment.mockResolvedValue([
+      { id: 'a', type: 'task', text: 'Chase the invoice', dueSaid: true },
+    ]);
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+    await answer('yes');
+
+    // The one follow-up worth having: an undated task somebody believes they
+    // dated is the bad case.
+    expect(await screen.findByText('When is "Chase the invoice" owed?')).toBeOnTheScreen();
+    await answer('tomorrow');
+    expect(await screen.findByText('Which category does all this go under?')).toBeOnTheScreen();
+  });
+
+  it('drops the whole batch rather than filing part of it', async () => {
+    mockSegment.mockResolvedValue(found());
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+
+    await fireEvent.press(await screen.findByLabelText('Drop all of this'));
+
+    await waitFor(() => expect(screen.getByText(/Dropped it/)).toBeOnTheScreen());
+    expect(getState().meetings).toHaveLength(0);
+    expect(getState().tasks).toHaveLength(0);
+  });
+
+  it('leaves a one-line instruction to the acts that already handle it', async () => {
+    actions.addTag('Work', 'box', '#111');
+
     await render(<AssistantScreen onDone={() => {}} />);
     await answer(null);
     await type('remind me to call the dentist');
 
-    await waitFor(() => expect(getState().tasks[0]?.text).toBe('Call the dentist'));
+    // Too short to be an update, so the sorter is never asked.
+    expect(mockSegment).not.toHaveBeenCalled();
+    expect(await screen.findByText('When is it owed?')).toBeOnTheScreen();
+  });
+
+  it('sorts it on the device when the sorter cannot be reached', async () => {
+    actions.addTag('Work', 'box', '#111');
+    // No signal, no key, or the endpoint is not deployed yet. This used to
+    // fall through to the turn-by-turn conversation, which asks for the first
+    // task's name, then its deadline, then the second task's name — the exact
+    // loop the sorter exists to end, one dropped request away the whole time.
+    mockSegment.mockResolvedValue([]);
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(REAL);
+
+    await waitFor(() => expect(mockSegment).toHaveBeenCalled());
+    expect(
+      await screen.findByText('I got 1 meeting and 2 tasks. Shall I file that?'),
+    ).toBeOnTheScreen();
+    // And never the model's own question about naming the first task.
+    expect(mockAssistantTurn).not.toHaveBeenCalled();
+  });
+
+  it('does not ask for a category the paragraph already named', async () => {
+    const pro = actions.addTag('Professional', 'box', '#111')!;
+    const work = actions.addTag('Work', 'tag', '#111', pro.id)!;
+    mockSegment.mockResolvedValue([]);
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(REAL);
+    await answer('yes');
+
+    // "Under the category of professional and tag would be work" is an answer
+    // to the last two questions, given before they were asked.
+    await waitFor(() => expect(getState().tasks.length).toBeGreaterThan(0));
+    expect(screen.queryByText('Which category does all this go under?')).not.toBeOnTheScreen();
+    expect(getState().tasks[0].tagIds).toEqual([pro.id, work.id]);
+  });
+
+  it('files both tasks, not just the first one', async () => {
+    const pro = actions.addTag('Professional', 'box', '#111')!;
+    actions.addTag('Work', 'tag', '#111', pro.id);
+    mockSegment.mockResolvedValue([]);
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(REAL);
+    await answer('yes');
+
+    // It used to file one task and stop, because the conversation only ever
+    // held one act at a time.
+    await waitFor(() => expect(getState().tasks).toHaveLength(2));
+    expect(getState().meetings).toHaveLength(1);
+  });
+
+  it('shows what was answered, not just what was asked', async () => {
+    const pro = actions.addTag('Professional', 'box', '#111')!;
+    actions.addTag('Work', 'tag', '#111', pro.id);
+    mockSegment.mockResolvedValue(found());
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+    await answer('yes');
+
+    // The answers were invisible in the transcript, which read as the app
+    // filing things nobody had answered: a question, then a receipt.
+    expect(await screen.findByText('yes')).toBeOnTheScreen();
+  });
+});
+
+describe('what it does with what it is told', () => {
+  it('asks about a task rather than filing it on the strength of one sentence', async () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const pricing = actions.addTag('Pricing', 'tag', '#111', work.id)!;
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type('remind me to call the dentist');
+
+    // It heard the words and wrote nothing. A task with no heading and no
+    // label is a line of text in a list nobody can filter.
+    expect(await screen.findByText('When is it owed?')).toBeOnTheScreen();
+    expect(getState().tasks).toHaveLength(0);
+
+    await answer('tomorrow');
+    expect(await screen.findByText('Which category does it go under?')).toBeOnTheScreen();
+    expect(getState().tasks).toHaveLength(0);
+
+    await answer('work');
+    expect(await screen.findByText('And which tags?')).toBeOnTheScreen();
+    await answer('pricing');
+
+    await waitFor(() => expect(getState().tasks).toHaveLength(1));
+    expect(getState().tasks[0]).toMatchObject({
+      text: 'Call the dentist',
+      // The heading rides in with the labels as one flat list — see `lib/filing`.
+      tagIds: [work.id, pricing.id],
+    });
     // The receipt is the journal's claim, separate from the assistant's
     // sentence about it.
     expect(await screen.findByText('Task · Call the dentist')).toBeOnTheScreen();
+  });
+
+  it('asks a meeting the questions a meeting has, and files what they raised', async () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const pricing = actions.addTag('Pricing', 'tag', '#111', work.id)!;
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type('log a meeting');
+
+    expect(await screen.findByText('What was the meeting about?')).toBeOnTheScreen();
+    await answer('Q4 pricing');
+    expect(await screen.findByText('Who was it with?')).toBeOnTheScreen();
+    await answer('Priya and Ravi');
+    expect(await screen.findByText('Was that work, or a personal catch-up?')).toBeOnTheScreen();
+    await answer('work');
+    expect(await screen.findByText('Anything to do off the back of it?')).toBeOnTheScreen();
+    await answer('send the deck, then book the follow-up');
+    await answer('work');
+    await answer('pricing');
+
+    await waitFor(() => expect(getState().meetings).toHaveLength(1));
+    expect(getState().meetings[0]).toMatchObject({
+      title: 'Q4 pricing',
+      note: 'With Priya and Ravi · Work',
+      tagIds: [work.id, pricing.id],
+    });
+    // The things it left you owing, wearing the same filing as the meeting.
+    expect(getState().tasks.map((task) => task.text).sort()).toEqual([
+      'Book the follow-up',
+      'Send the deck',
+    ]);
+    expect(getState().tasks.every((task) => task.tagIds?.[0] === work.id)).toBe(true);
+  });
+
+  it('offers to make a label it was told about and does not have', async () => {
+    actions.addTag('Work', 'box', '#111');
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type('make a new entry');
+
+    await answer('Ravi is moving to Leeds');
+    await answer('work');
+    expect(await screen.findByText('And which tags?')).toBeOnTheScreen();
+    await answer('relocations');
+
+    // Offered rather than made: a misheard word becoming a permanent tag that
+    // nobody ever saw is how a vocabulary fills with rubbish.
+    const offer = await screen.findByLabelText('Make the tag relocations and add it');
+    expect(getState().tags).toHaveLength(1);
+
+    await fireEvent.press(offer);
+    await waitFor(() => expect(getState().tags).toHaveLength(2));
+    // Made under the heading it is being filed against, in its colour.
+    expect(getState().tags[1]).toMatchObject({ label: 'relocations', kind: 'tag' });
+  });
+
+  it('will not file an entry that has not been filed anywhere', async () => {
+    actions.addTag('Work', 'box', '#111');
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type('make a new entry');
+    await answer('Ravi is moving to Leeds');
+
+    // The category question, asked and not answered with a category.
+    expect(await screen.findByText('Which category does it go under?')).toBeOnTheScreen();
+    await answer('the usual one');
+
+    // Asked again rather than guessed at, and still nothing written.
+    expect(await screen.findByText(/It needs a category/)).toBeOnTheScreen();
+    expect(getState().ideas).toHaveLength(0);
+  });
+
+  it('drops a half-answered entry rather than filing part of one', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type('log an idea');
+    await answer('A shared deck template');
+
+    await fireEvent.press(await screen.findByLabelText('Drop this entry'));
+
+    await waitFor(() => expect(screen.getByText(/Dropped it/)).toBeOnTheScreen());
+    expect(getState().ideas).toHaveLength(0);
   });
 
   it('reads the day’s numbers back without writing anything', async () => {

@@ -14,6 +14,19 @@ import type { Prompt } from '../lib/prompts';
 import { accentOf, color, font, hairline, lift, radius, type } from '../theme';
 import { useStore } from '../store';
 import {
+  ASK_H,
+  ASK_W,
+  FROM,
+  MAX_ASKS,
+  SEAT_H,
+  TO,
+  askRadiusFor,
+  cornerBottom,
+  ringRadiusFor,
+  seatWidthFor,
+  spotOn,
+} from '../lib/dialLayout';
+import {
   MAX_DIAL_HOLD_TAGS,
   PERSONAL_TYPES,
   ringSeats,
@@ -110,67 +123,12 @@ function filingOf(seat: Basic, also?: string): string[] {
   return [...new Set(ids.filter((id): id is string => !!id))];
 }
 
-/** The arc, in degrees: 180° is due left of the microphone, 90° straight up. */
-const FROM = 184;
-const TO = 92;
-
 /**
- * Near enough that seats sit right around the thumb without reaching.
- *
- * 102 rather than 88, which was too close for the ring to hold three. The
- * seats are 66 wide on a 92° arc, so at 88 the centres were only 69 apart and
- * the corners of the top two clipped each other — a few points, but on the two
- * pills furthest from the thumb, which is where the eye lands last and trusts
- * most. The arc cannot widen: it is anchored in the bottom-right corner, and
- * past 90° a seat swings off the right edge of the screen. So the radius is
- * the only thing left to give.
+ * Every radius and size the dial is drawn at lives in `lib/dialLayout`, with
+ * the arithmetic that proves none of them lands on another — see the tests
+ * beside it. It was all here, and a fourth seat on the ring was found sitting
+ * across a question card by looking at a screenshot.
  */
-const INNER_RADIUS = 102;
-/**
- * Far enough out to read as a second ring directly above the inner one.
- *
- * Both rings run between the same two angles, so their ends sit on the same
- * radial line and the gap between the rings is the *only* thing keeping the
- * first question off the first seat. At 142 that gap was 54 points against
- * half-widths summing to 80, and the two overlapped by 26 — which is what the
- * dial actually looked like: a question card sitting across Mood and Idea.
- * 188 clears the inner ring, and clears four cards against each other.
- */
-const OUTER_RADIUS = 188;
-
-/**
- * Inner seats hold one bold word.
- *
- * Wider than they were. As bare text a seat only had to cover the word; as a
- * pill it has to hold it with air on both sides, and "Custom" set bold at 13
- * very nearly filled the old 58.
- */
-const SEAT_W = 66;
-const SEAT_H = 40;
-
-/**
- * Outer seats hold a question, so they are wider and two lines deep.
- *
- * Sized against the arc rather than the words. The arc is 92° wide, so a
- * shorter radius is a shorter arc and less room per card: at 188 points four
- * questions sit about 99 apart, which an 86-point card clears and a 94-point
- * one does not. 86 rather than a wider card and a wider radius because the
- * ring has a hard ceiling to the right: the top card sits nearly due north of
- * the microphone, and every point of width there is a point nearer the edge of
- * the screen. At 86 it clears that edge by 10.
- */
-const ASK_W = 86;
-const ASK_H = 48;
-
-/**
- * The most the outer ring can hold, whatever the setting says.
- *
- * The arc is fixed and so are the cards on it: at four the spacing between
- * centres is about 99 points against an 86-point card, so a fifth would put
- * two of them edge to edge and the ring would read as one shape. The user
- * chooses how many seats up to this; they cannot choose past the geometry.
- */
-const MAX_ASKS = 4;
 
 /**
  * The layer that opens under a held seat.
@@ -246,6 +204,31 @@ export function CaptureDial({
   const state = useStore();
   const { dial } = state;
   const basics = React.useMemo(() => basicsOf(dial, state.templates), [dial, state.templates]);
+  /**
+   * The ring's positions: the assistant, then the kinds.
+   *
+   * The assistant is always the first of them and is not one of the kinds —
+   * it cannot be taken off, reordered, or edited away, because it is the one
+   * seat that does not record anything. It was a capsule in the corner, down
+   * among the tab bar, which is the part of the screen a thumb holding the
+   * microphone can least reach.
+   */
+  const talks = !!onAssistant;
+  const seats = basics.length + (talks ? 1 : 0);
+  const ringRadius = ringRadiusFor(seats);
+  const ringSeatW = seatWidthFor(seats);
+  /**
+   * The questions ride out with the seats.
+   *
+   * Both arcs run between the same two angles but hold different numbers of
+   * things, so a question rarely sits directly above a seat — it sits between
+   * two of them, and what matters is the diagonal rather than the difference
+   * in radius. A four-seat ring at 136 ran through questions at 188 by
+   * nineteen points while the radii looked fifty apart.
+   */
+  const askRadius = askRadiusFor(seats);
+  /** Where a kind sits, once the assistant has taken the first position. */
+  const seatIndex = (index: number) => index + (talks ? 1 : 0);
   /**
    * The seat whose layer is open, by index, or null while none is.
    *
@@ -327,14 +310,15 @@ export function CaptureDial({
    * middle of the arc rather than at its start — one option pinned to the far
    * left of a sweep it does not fill reads as the first of several missing.
    */
+  /**
+   * One card's corner, from the offset `spotOn` works out.
+   *
+   * The arithmetic is shared with the tests that prove nothing overlaps; all
+   * this adds is the microphone's own position on the screen.
+   */
   const seatAt = (index: number, count: number, radius: number, w: number, h: number) => {
-    const degrees =
-      count > 1 ? FROM + ((TO - FROM) / (count - 1)) * index : (FROM + TO) / 2;
-    const angle = (degrees * Math.PI) / 180;
-    return {
-      right: centreRight - radius * Math.cos(angle) - w / 2,
-      bottom: centreBottom + radius * Math.sin(angle) - h / 2,
-    };
+    const spot = spotOn(index, count, radius, w, h);
+    return { right: centreRight + spot.x - w / 2, bottom: centreBottom + spot.y - h / 2 };
   };
 
   return (
@@ -364,7 +348,7 @@ export function CaptureDial({
           <Seat
             key={prompt.id}
             anim={anim}
-            position={seatAt(index, asks.length, OUTER_RADIUS, ASK_W, ASK_H)}
+            position={seatAt(index, asks.length, askRadius, ASK_W, ASK_H)}
             width={ASK_W}
             height={ASK_H}
             onPress={() => onAsk(prompt)}
@@ -380,39 +364,51 @@ export function CaptureDial({
           </Seat>
         ))}
 
-      {/* Out of the fan, in the corner the seats never reach: neither of these
-          is one of the things being chosen between, so neither sits among
-          them.
+      {/* Out of the fan, in the corner the seats never reach: the way to change
+          what the seats are is not one of the things being chosen between, so
+          it does not sit among them.
 
-          One row, not two stacked. They were a capsule above a capsule, which
-          put the upper one into the arc the seats swing through and the lower
-          one hard against the tab bar — two hit targets in a column at the
-          exact spot the thumb is already travelling. Side by side they read as
-          what they are: the pair of things this dial can do that are not
-          filing something. */}
-      {(onAssistant || onEdit) && (
-        <Animated.View style={[styles.editWrap, { opacity: anim }]}>
-          {onAssistant && (
-            <Pressable
-              onPress={onAssistant}
-              accessibilityRole="button"
-              accessibilityLabel="Talk to the assistant"
-              style={({ pressed }) => [styles.edit, pressed && styles.pressed]}
-            >
-              <Text style={styles.editText}>🗣 Ask me</Text>
-            </Pressable>
-          )}
-          {onEdit && (
-            <Pressable
-              onPress={onEdit}
-              accessibilityRole="button"
-              accessibilityLabel="Edit what the dial offers"
-              style={({ pressed }) => [styles.edit, pressed && styles.pressed]}
-            >
-              <Text style={styles.editText}>✎ Edit these</Text>
-            </Pressable>
-          )}
+          It is the only thing down here now. "Ask me" shared this corner for a
+          while and it was the wrong place for it — hard against the tab bar,
+          in the part of the screen a thumb holding the microphone can least
+          reach, for the one thing on this dial somebody opens it to do. It is
+          a seat on the ring above. */}
+      {onEdit && (
+        <Animated.View
+          style={[styles.editWrap, { opacity: anim, bottom: cornerBottom(insets.bottom) }]}
+        >
+          <Pressable
+            onPress={onEdit}
+            accessibilityRole="button"
+            accessibilityLabel="Edit what the dial offers"
+            style={({ pressed }) => [styles.edit, pressed && styles.pressed]}
+          >
+            <Text style={styles.editText}>✎ Edit</Text>
+          </Pressable>
         </Animated.View>
+      )}
+
+      {/* ── the assistant, first on the ring ──
+
+          Nearest the thumb, and permanent. Every other seat here records
+          something *at* the journal; this one talks *to* it, which is why it
+          is neither a kind nor editable — and why it is drawn in the accent
+          filled rather than outlined, so a ring read without looking has one
+          seat that is plainly not another kind of entry. */}
+      {onAssistant && (
+        <Seat
+          anim={anim}
+          position={seatAt(0, seats, ringRadius, ringSeatW, SEAT_H)}
+          width={ringSeatW}
+          height={SEAT_H}
+          onPress={onAssistant}
+          accessibilityLabel="Talk to the assistant"
+          fill={styles.talkFill}
+        >
+          <Text style={styles.talkLabel} numberOfLines={1}>
+            Ask me
+          </Text>
+        </Seat>
       )}
 
       {/* ── inner ring: the basics ── */}
@@ -437,8 +433,8 @@ export function CaptureDial({
           <Seat
             key={basic.key}
             anim={anim}
-            position={seatAt(index, basics.length, INNER_RADIUS, SEAT_W, SEAT_H)}
-            width={SEAT_W}
+            position={seatAt(seatIndex(index), seats, ringRadius, ringSeatW, SEAT_H)}
+            width={ringSeatW}
             height={SEAT_H}
             onPress={() => {
               // A seat with its layer open is a seat you are choosing a label
@@ -514,15 +510,15 @@ export function CaptureDial({
             // Centred on the seat's own angle so the labels fan out from under
             // it, rather than from the microphone like the rings do.
             const seatAngle =
-              basics.length > 1
-                ? FROM + ((TO - FROM) / (basics.length - 1)) * held
+              seats > 1
+                ? FROM + ((TO - FROM) / (seats - 1)) * seatIndex(held)
                 : (FROM + TO) / 2;
             const spread =
               holdTags.length > 1
                 ? seatAngle - HOLD_SWEEP / 2 + (HOLD_SWEEP / (holdTags.length - 1)) * at
                 : seatAngle;
             const radians = (spread * Math.PI) / 180;
-            const seatPos = seatAt(held, basics.length, INNER_RADIUS, 0, 0);
+            const seatPos = seatAt(seatIndex(held), seats, ringRadius, 0, 0);
 
             const type = basics[held].type!;
             const domain: Domain = PERSONAL_TYPES.includes(type) ? 'personal' : 'professional';
@@ -656,14 +652,27 @@ const styles = StyleSheet.create({
    * be a little longer before the pair would otherwise run under the
    * microphone.
    */
-  editWrap: {
-    position: 'absolute',
-    left: 20,
-    right: 96,
-    bottom: 34,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+  /**
+   * The corner control's box. Its `bottom` is given at the point of use, from
+   * `cornerBottom` — it depends on the phone's gesture inset, which a
+   * stylesheet cannot see. It used to be a flat 34, which put it inside the
+   * tab bar on every device: the capsule rendered behind the bar and poked out
+   * along the bottom edge of the screen.
+   */
+  editWrap: { position: 'absolute', left: 20 },
+  /**
+   * The assistant's seat: filled, where every other seat is outlined.
+   *
+   * The one seat on this ring that does not record anything, and a ring read
+   * without looking needs that to be visible before it is read.
+   */
+  talkFill: { backgroundColor: color.primary, borderColor: color.primary },
+  talkLabel: {
+    ...type.small,
+    fontSize: 13,
+    fontFamily: font.bold,
+    color: color.onAccent,
+    textAlign: 'center',
   },
   edit: {
     paddingHorizontal: 12,

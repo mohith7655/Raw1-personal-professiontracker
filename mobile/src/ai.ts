@@ -8,6 +8,7 @@ import {
 } from './lib/daySummary';
 import { normalisePlan, type Brief, type Exchange, type Plan } from './lib/assistant';
 import { normaliseExtraction, type SpokenEntry } from './lib/extract';
+import { clockFor, normaliseSegments, type Segment } from './lib/segment';
 import type { Unheard } from './lib/heard';
 import { normaliseSummary, worthSummarising, type MeetingSummary, type RawSummary } from './lib/summary';
 import type { TimelineEvent } from './lib/timeline';
@@ -195,6 +196,30 @@ export async function geocode(
   const out = await post<{ ok: boolean; places: GeoPlace[] }>('/api/geocode', input);
   if (!out || !out.ok) return null;
   return out.places ?? [];
+}
+
+/**
+ * One spoken update, sorted into the records it holds.
+ *
+ * The deep call of the app — see the proxy's `DEEP_MODEL`. Everything else
+ * here is a judgement one sentence wide, where a wrong answer costs a
+ * suggestion; this one reads a paragraph and has to come back with all of what
+ * is in it, because anything it misses becomes a question about something the
+ * person already said.
+ *
+ * Empty for a note too short to hold two facts, and for every failure in
+ * between — the caller then falls back to asking the kind's own questions,
+ * which is what it did before this existed. Nothing is lost when it fails; the
+ * conversation is just longer.
+ */
+export async function segmentSaid(text: string, now: Date = new Date()): Promise<Segment[]> {
+  if (text.trim().length < 4) return [];
+  const out = await post<{ entries: unknown }>(
+    '/api/segment',
+    { said: text, ...clockFor(now) },
+    EXTRACT_TIMEOUT_MS,
+  );
+  return normaliseSegments(out?.entries, now);
 }
 
 export async function extractEntries(text: string): Promise<SpokenEntry[]> {

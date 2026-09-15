@@ -49,6 +49,9 @@ const trimBrief = (brief) => ({
     .map((item) => ({ id: line(item?.id, 60), text: line(item?.text) }))
     .filter((item) => item.text),
   kinds: (Array.isArray(brief?.kinds) ? brief.kinds : []).slice(0, 12).map((k) => line(k, 20)),
+  // The kinds that can be taken down, which is not the same list — a workout
+  // is on this one and on no other. See `lib/intake`.
+  logs: (Array.isArray(brief?.logs) ? brief.logs : []).slice(0, 12).map((k) => line(k, 20)),
 });
 
 /**

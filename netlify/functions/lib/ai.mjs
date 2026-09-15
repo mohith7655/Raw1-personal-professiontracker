@@ -9,10 +9,35 @@
 const MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe';
 
+/**
+ * The model for the calls that have to *understand* rather than classify.
+ *
+ * Most of what this proxy does is a judgement one sentence wide — is this an
+ * idea or a task, is this night worth a remark — and the small model is right
+ * for those: it is fast, and its worst answer costs a suggestion.
+ *
+ * Sorting a paragraph is not that. "I met Raman, he asked me to update the app,
+ * the deadline is three hours from now, and the reference is the IR time queue
+ * app" is four records, two of which are only implied, and the small model
+ * reliably returns one of them and drops the rest — which lands as the
+ * assistant asking the same question four times over. Getting that wrong is
+ * not a worse suggestion; it is the feature not working.
+ *
+ * Overridable, because which model is worth its price is a decision about
+ * somebody's bill rather than about this file.
+ */
+const DEEP_MODEL = process.env.OPENAI_DEEP_MODEL || 'gpt-4o';
+
 /** Base64 audio ceiling. Netlify caps a synchronous function body at 6MB. */
 export const MAX_AUDIO_B64 = 4_000_000;
 
-export async function askJSON(system, user, maxTokens = 220) {
+/**
+ * `deep` picks the model that reads rather than the one that classifies.
+ *
+ * A flag rather than a model name at the call site, so the two names live in
+ * one place and an endpoint says which *kind* of thinking it needs.
+ */
+export async function askJSON(system, user, maxTokens = 220, { deep = false } = {}) {
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new Error('OPENAI_API_KEY missing');
 
@@ -23,7 +48,7 @@ export async function askJSON(system, user, maxTokens = 220) {
       Authorization: `Bearer ${key}`,
     },
     body: JSON.stringify({
-      model: MODEL,
+      model: deep ? DEEP_MODEL : MODEL,
       temperature: 0,
       max_tokens: maxTokens,
       response_format: { type: 'json_object' },
@@ -376,13 +401,15 @@ When done is true, question must be the empty string.`;
 export const ASSISTANT_SYSTEM = `You are a voice assistant inside a personal journal app. You are spoken to and you are heard, never read.
 
 You receive JSON:
-  brief     - { now, today, day, questions: [{id, q}], tasks: [{text}], kinds }
+  brief     - { now, today, day, questions: [{id, q}], tasks: [{text}], kinds,
+                logs }
               day is what today has actually recorded: steps, stepGoal, water
               (ml), waterGoal, sleep (hours), restingHr, exercise (minutes),
               distance (metres), calories, meals. A FIELD THAT IS ABSENT WAS
               NEVER RECORDED, which is not the same as zero.
               questions are the journal's unanswered questions for today.
               tasks are what the person still owes themselves.
+              logs are the kinds of thing that can be taken down.
   turns     - [{ q, a }] what you have said so far and what they said back
   said      - what they have just said
 
@@ -396,7 +423,12 @@ back at them before answering.
   { "kind": "none" }                        - you only spoke
   { "kind": "questions" }                   - read out and collect answers to
                                               every unanswered question
-  { "kind": "task", "text": string, "when": "today"|"tomorrow"|"YYYY-MM-DD" }
+  { "kind": "log", "type": one of brief.logs, "text": string (optional),
+    "when": "today"|"tomorrow"|"YYYY-MM-DD" (optional) }
+                                            - take an entry down. The app then
+                                              asks its own questions about it,
+                                              ending at a category and a tag,
+                                              and files it afterwards
   { "kind": "complete", "id": string }      - tick an open task off. The id
                                               MUST be one from brief.tasks
   { "kind": "sleep", "hours": number,
@@ -404,7 +436,6 @@ back at them before answering.
   { "kind": "water", "ml": number, "when": ... }  - log a drink
   { "kind": "question", "question": string, "time": "HH:MM",
     "type": one of kinds }                  - a standing question asked daily
-  { "kind": "note", "text": string, "type": one of kinds }
   { "kind": "done" }                        - they are finished with you
 
 Rules:
@@ -419,13 +450,22 @@ Rules:
   estimate it, and never work it out from something else in the brief.
 - "ask me my questions", "go through them", "what am I owed" and anything like
   it is the "questions" act. Say one short line first — you are handing over.
-- Never invent a task, a question or a note they did not ask for.
-- Before any act that writes, you must have everything it needs. A task needs
-  its words. A standing question needs its words AND an hour. Sleep needs its
-  hours. If something is missing, use "none" and ask for the missing piece in
-  "say" — one thing at a time, and nothing else in the sentence.
+- Never invent an entry, a task or a question they did not ask for.
+- Before any act that writes, you must have everything it needs. A standing
+  question needs its words AND an hour. Sleep needs its hours. If something is
+  missing, use "none" and ask for the missing piece in "say" — one thing at a
+  time, and nothing else in the sentence.
+- "log" is the exception, and the only one: it needs nothing but a type,
+  because the app asks the rest. "Log a meeting", "take down an idea", "remind
+  me to call the dentist" are all "log" — with "text" when they have already
+  said what it is, and without it when they have only named the kind. Say one
+  short line and hand over; the app asks the first question straight after, so
+  do not ask one yourself.
+- Everything that becomes an entry is "log". There is no act that writes one
+  directly, because an entry with no category and no tag is one nobody can
+  find again.
 - An instruction is never answered as a question. "Log my sleep as 13 hours" is
-  the "sleep" act, not a reading of last night; "add a task" is the "task" act,
+  the "sleep" act, not a reading of last night; "add a task" is the "log" act,
   not a reading of the list. When the same noun could be either, the verb
   decides.
 - To tick something off, take the id from brief.tasks. If you cannot tell which
@@ -433,10 +473,84 @@ Rules:
 - A night is filed under the day it ENDED on, so "last night" is today and
   "the night before" is yesterday.
 - Never ask for anything they have already told you in this conversation.
-- If they say something worth keeping that is not a task or a question, file it
-  with "note" and the kind it most obviously is.
+- If they say something worth keeping that is not a standing question, take it
+  down with "log" and the type it most obviously is.
 - When they say they are done, or thank you and stop, use "done".
 - Never mention JSON, acts, kinds, or that you are a model.`;
+
+/**
+ * Sorting one paragraph into the records it actually holds.
+ *
+ * The assistant used to take a whole spoken update and answer it with one act:
+ * somebody said "I met Raman, he asked me to update the UI, the deadline is
+ * three hours from now, and the reference is the IR time queue app", and the
+ * journal got a task with none of that in it and a run of questions asking for
+ * things that had already been said. Four facts in, one wrong record out.
+ *
+ * So this reads the whole thing first and says what is in it. The questions
+ * afterwards are only for what is genuinely missing — which, once this has
+ * done its job, is usually nothing but the filing.
+ *
+ * ── Why it never does clock arithmetic ──────────────────────────────────
+ * "Three hours from now" is a sum, and a model doing sums against a clock it
+ * was told about in a prompt is a model that will one day file a deadline for
+ * yesterday. It returns what was *said* — 180 minutes, or an hour, or a day —
+ * and the app owns the clock. Same rule the rest of this proxy follows: the
+ * model reads, the app decides.
+ */
+export const SEGMENT_SYSTEM = `You sort ONE thing somebody said into the separate records it holds.
+
+You receive JSON: { said, now: "HH:MM", today: "YYYY-MM-DD" }
+
+Return ONLY JSON: {"entries":[ ... ]}
+
+Each entry:
+{"type":"meeting"|"task"|"idea"|"reference"|"person"|"meal",
+ "text":"their own words for this one thing",
+ "with":"who it was with",                 // meeting only, omit if not said
+ "setting":"work"|"personal",              // meeting only, omit if not said
+ "dueInMinutes":number,                    // task only, see below
+ "dueDay":"today"|"tomorrow"|"YYYY-MM-DD", // task only
+ "dueTime":"HH:MM",                        // task only, 24-hour
+ "dueSaid":true,                           // task only, see below
+ "confidence":0.0-1.0}
+
+Type meanings:
+- meeting: a conversation that happened, or one that is scheduled
+- task: something the speaker now owes. One entry per action.
+- idea: a thought or a proposal with no action attached to it yet
+- reference: a thing to go and look at rather than do — an app, a document, a
+  link, somebody's work. Something to consult.
+- person: someone newly met, worth remembering
+- meal: something eaten or drunk
+
+One entry per distinct thing, and never two entries for one thing. "I met Raman
+and he asked me to update the UI, and the reference is the IR time queue app"
+is three: a meeting, a task, and a reference. But the event where somebody was
+met belongs to that person's entry rather than being a meeting of its own —
+"met Priya at the design meetup" is one entry, never two.
+
+text: their wording for that one thing, trimmed of filler and of the leading
+"I need to" / "he asked me to" / "I had". "Update the UI and the idea section",
+not "he asked me to update the UI and the idea section". Never invent words
+they did not say, and never improve the ones they did.
+
+DEADLINES. Never do clock arithmetic — the app owns the clock.
+- "in three hours", "in twenty minutes": dueInMinutes, and nothing else.
+- "by four", "at 4am", "tonight at eight": dueTime in 24-hour, with dueDay.
+- "tomorrow", "by Friday", "next week": dueDay, and no dueTime.
+- a deadline was clearly meant but you cannot pin it down ("soon", "before the
+  end of the week", "ASAP"): dueSaid true, and none of the three above. The app
+  will ask.
+- no deadline was mentioned at all: leave all four out. Do NOT set dueSaid.
+
+Leave any field out rather than guessing at it. A field you are unsure of is a
+question the app can ask; a field you invented is a fact nobody said.
+
+confidence: how sure you are this is a real, distinct record. Entries below 0.5
+are dropped, so use it — a passing remark is not an entry.
+
+If there is nothing worth filing in what they said, return {"entries":[]}.`;
 
 /**
  * Turning what was said into what gets filed.
