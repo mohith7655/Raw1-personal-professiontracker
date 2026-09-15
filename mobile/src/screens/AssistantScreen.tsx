@@ -13,6 +13,7 @@ import { FilingPicker } from '../components/FilingPicker';
 import { Listener } from '../components/Listener';
 import { MicGlyph } from '../components/MicGlyph';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { SlashMenu } from '../components/SlashMenu';
 import { assistantTurn, isApiConfigured, segmentSaid } from '../ai';
 import {
   applyAct,
@@ -22,6 +23,7 @@ import {
   type Exchange,
   type Plan,
 } from '../lib/assistant';
+import { matchCommands, slashOf, type Command, type Where } from '../lib/commands';
 import { dayKey } from '../lib/date';
 import { dueAt, dueLabel } from '../lib/deadline';
 import { fileEntry } from '../lib/fileEntry';
@@ -32,6 +34,7 @@ import {
   blocking,
   choose,
   fileIntake,
+  jumpTo,
   matchCategory,
   matchTags,
   saidNothing,
@@ -724,15 +727,92 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const waiting = phase === 'thinking';
+
+  // ── the slash menu ────────────────────────────────────────────────────
+
+  /** What is happening, in the terms the command table is written in. */
+  const where: Where = sorted ? 'sorted' : intake ? 'intake' : 'talking';
+  /** The query being typed after the slash, or null for ordinary prose. */
+  const query = slashOf(draft);
+  /**
+   * The questions this run actually has.
+   *
+   * `/deadline` belongs to a task and to nothing else — a meeting has no slot
+   * for one — so the row is filtered out rather than offered and then refused.
+   * A command that appears and does nothing is worse than one that is missing.
+   */
+  const slots = React.useMemo(() => {
+    if (sorted) return ['category', 'tags'];
+    return intake ? slotsFor(intake.kind).map((s) => s.id) : [];
+  }, [intake, sorted]);
+  const offered = React.useMemo(
+    () => (query === null ? [] : matchCommands(query, where, slots)),
+    [query, slots, where],
+  );
+
+  /** Does what a command says, in whatever is running when it was picked. */
+  const run = (command: Command) => {
+    setDraft('');
+    hush();
+    setEar(null);
+    const doing = command.doing;
+
+    switch (doing.do) {
+      case 'log':
+        void askIntake(startIntake(doing.type));
+        return;
+      case 'questions':
+        queue.current = questionsToRun(getState());
+        if (queue.current.length === 0) {
+          void speak('Nothing is waiting. You are up to date.');
+          return;
+        }
+        void nextQuestion();
+        return;
+      case 'done':
+        void stop();
+        return;
+      case 'drop':
+        void (sorted ? dropSorted() : dropIntake());
+        return;
+      case 'file':
+        // Only offered on a sorted batch, where moving on with nothing left to
+        // ask is what files it.
+        if (sorted) void askSorted(reviewed(sorted));
+        return;
+      case 'skip':
+        if (intake) void askIntake(skip(intake));
+        return;
+      case 'jump':
+        if (sorted) {
+          // The filing is drawn from the review onwards, so getting to it is
+          // getting past the review.
+          void askSorted(reviewed(sorted));
+          return;
+        }
+        if (intake) {
+          const want = doing.to === 'deadline' ? 'when' : doing.to;
+          void askIntake(jumpTo(intake, want));
+        }
+        return;
+    }
+  };
+
   const send = () => {
+    // A slash line is a command being confirmed rather than a sentence being
+    // sent: return takes the first row, which is the one the menu marks. A
+    // query matching nothing is left in the field rather than filed as prose.
+    if (query !== null) {
+      if (offered.length > 0) run(offered[0]);
+      return;
+    }
     const typed = draft.trim();
     if (!typed) return;
     hush();
     setEar(null);
     took(typed);
   };
-
-  const waiting = phase === 'thinking';
 
   // ── the controls under a question being asked about an entry ──────────
 
@@ -1172,31 +1252,38 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
             </Pressable>
             <Text style={styles.talkHint}>{waiting ? 'Thinking…' : 'Tap to talk'}</Text>
 
-            {/* The quiet room's way in, under the microphone rather than
-                beside it: a train, a meeting, somebody asleep in the next
-                room. Same turn, same acts — only the door differs. */}
-            <View style={styles.typed}>
-              <TextInput
-                value={draft}
-                onChangeText={setDraft}
-                placeholder="Or type it"
-                placeholderTextColor={color.inkFaint}
-                onSubmitEditing={send}
-                returnKeyType="send"
-                accessibilityLabel="Say something to the assistant"
-                style={styles.input}
-              />
-              <Pressable
-                onPress={send}
-                accessibilityRole="button"
-                accessibilityLabel="Send"
-                style={({ pressed }) => [styles.send, pressed && styles.pressed]}
-              >
-                <Text style={styles.sendText}>Send</Text>
-              </Pressable>
-            </View>
           </>
         )}
+
+        {/* The quiet room's way in, and the only way to the slash menu — so it
+            stays put whether or not the microphone is open. It used to swap
+            out for the listener, which meant the commands that only exist
+            mid-run (`/category`, `/deadline`, `/skip`) were unreachable at
+            exactly the moment they apply: the ear opens behind every question,
+            so the field was gone for all of them. Typing takes the microphone
+            back; see `send` and `run`, which both hush it. */}
+        {query !== null && <SlashMenu commands={offered} onPick={run} />}
+
+        <View style={styles.typed}>
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={ear !== null ? 'Or type it — / for commands' : 'Or type it'}
+            placeholderTextColor={color.inkFaint}
+            onSubmitEditing={send}
+            returnKeyType="send"
+            accessibilityLabel="Say something to the assistant"
+            style={styles.input}
+          />
+          <Pressable
+            onPress={send}
+            accessibilityRole="button"
+            accessibilityLabel="Send"
+            style={({ pressed }) => [styles.send, pressed && styles.pressed]}
+          >
+            <Text style={styles.sendText}>Send</Text>
+          </Pressable>
+        </View>
 
         <Pressable
           onPress={leave}

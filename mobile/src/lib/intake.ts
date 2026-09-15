@@ -717,6 +717,25 @@ export function skip(intake: Intake): Intake {
   return settle({ ...intake, at: intake.at + 1 });
 }
 
+/**
+ * Straight to one named question, wherever it sits in the run.
+ *
+ * For the slash menu — see `lib/commands`. Somebody who knows they want to set
+ * the deadline should not have to answer their way down to it, and somebody
+ * who has already picked a category should be able to go back and change it.
+ *
+ * Deliberately *not* settled afterwards. Every other move through an intake
+ * lands on the next question that still needs an answer, which is right when
+ * the conversation is driving; here the person named the question, and being
+ * bounced past it because it happens to be answered already would be the app
+ * overruling an explicit instruction. Unchanged for a slot this kind does not
+ * have, which is why the menu filters those rows out first.
+ */
+export function jumpTo(intake: Intake, slotId: string): Intake {
+  const at = slotsFor(intake.kind).findIndex((slot) => slot.id === slotId);
+  return at < 0 ? intake : { ...intake, at };
+}
+
 // ── what it becomes ───────────────────────────────────────────────────
 
 const joined = (parts: string[], join = ' · '): string =>

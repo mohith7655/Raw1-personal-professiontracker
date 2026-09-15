@@ -387,6 +387,115 @@ describe('a whole update, sorted rather than interrogated', () => {
   });
 });
 
+describe('the slash menu', () => {
+  /** Types into the field without sending it, which is what opens the menu. */
+  const typing = async (words: string) =>
+    fireEvent.changeText(screen.getByLabelText('Say something to the assistant'), words);
+
+  it('offers what there is the moment a slash is typed', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await typing('/');
+
+    // The list is also the answer to "what can this actually do", which used
+    // to be a sentence the assistant recited when it was confused.
+    expect(await screen.findByLabelText(/^Meeting\./)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Task\./)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Workout\./)).toBeOnTheScreen();
+  });
+
+  it('narrows as more is typed, and says so when nothing matches', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await typing('/wor');
+
+    expect(await screen.findByLabelText(/^Workout\./)).toBeOnTheScreen();
+    expect(screen.queryByLabelText(/^Meeting\./)).not.toBeOnTheScreen();
+
+    await typing('/zzz');
+    expect(await screen.findByText(/No command by that name/i)).toBeOnTheScreen();
+  });
+
+  it('starts the kind that was picked, without going near the matcher', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await typing('/meeting');
+    await fireEvent.press(await screen.findByLabelText(/^Meeting\./));
+
+    expect(await screen.findByText('What was the meeting about?')).toBeOnTheScreen();
+    // A command is a decision already made; it does not go through the model.
+    expect(mockAssistantTurn).not.toHaveBeenCalled();
+  });
+
+  it('takes the first row on return, so the whole word never has to be typed', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await typing('/wor');
+    await fireEvent.press(screen.getByLabelText('Send'));
+
+    expect(await screen.findByText('What did you do?')).toBeOnTheScreen();
+  });
+
+  it('leaves a sentence that merely starts with a slash alone', async () => {
+    actions.addTag('Work', 'box', '#111');
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await typing('/task list for Priya');
+
+    // A space means they went back to writing prose.
+    expect(screen.queryByLabelText(/^Task\./)).not.toBeOnTheScreen();
+  });
+
+  it('offers the filing only once something is being filed', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await typing('/');
+    expect(screen.queryByLabelText(/^Category\./)).not.toBeOnTheScreen();
+
+    await typing('/idea');
+    await fireEvent.press(await screen.findByLabelText(/^Idea\./));
+    await answer('A shared deck template');
+    await typing('/');
+
+    expect(await screen.findByLabelText(/^Category\./)).toBeOnTheScreen();
+    // And the kinds are gone, because starting one now would throw this away.
+    expect(screen.queryByLabelText(/^Meeting\./)).not.toBeOnTheScreen();
+  });
+
+  it('jumps straight to a question, including one already answered', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await typing('/task');
+    await fireEvent.press(await screen.findByLabelText(/^Task\./));
+    await answer('Call the dentist');
+    await answer('tomorrow');
+
+    expect(await screen.findByText('Which category does it go under?')).toBeOnTheScreen();
+
+    await typing('/deadline');
+    await fireEvent.press(await screen.findByLabelText(/^Deadline\./));
+
+    // Back to a question that was answered — the person named it. Asked a
+    // second time, so the transcript holds it twice.
+    await waitFor(() => expect(screen.getAllByText('When is it owed?')).toHaveLength(2));
+    expect(screen.getByLabelText('Next week')).toBeOnTheScreen();
+  });
+
+  it('drops what is in progress when asked to', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await typing('/idea');
+    await fireEvent.press(await screen.findByLabelText(/^Idea\./));
+    await answer('A shared deck template');
+
+    await typing('/drop');
+    await fireEvent.press(await screen.findByLabelText(/^Drop it\./));
+
+    await waitFor(() => expect(screen.getByText(/Dropped it/)).toBeOnTheScreen());
+    expect(getState().ideas).toHaveLength(0);
+  });
+});
+
 describe('what it does with what it is told', () => {
   it('asks about a task rather than filing it on the strength of one sentence', async () => {
     const work = actions.addTag('Work', 'box', '#111')!;
