@@ -280,6 +280,72 @@ describe('the tasks it leaves you owing', () => {
   });
 });
 
+describe('the slash menu', () => {
+  it('offers the sheet’s own controls the moment a slash is typed', async () => {
+    await render(<EntryComposer onClose={() => {}} />);
+
+    await type('Title', '/');
+
+    // The four round buttons under the fields are glyphs you have to already
+    // know. This is the list that says what they are.
+    expect(await screen.findByLabelText(/^Day\./)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Category\./)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Priority\./)).toBeOnTheScreen();
+  });
+
+  it('works in the memo as well as the title', async () => {
+    await render(<EntryComposer onClose={() => {}} />);
+
+    await fireEvent(screen.getByLabelText('Memo'), 'focus');
+    await type('Memo', '/pri');
+
+    expect(await screen.findByLabelText(/^Priority\./)).toBeOnTheScreen();
+    expect(screen.queryByLabelText(/^Day\./)).not.toBeOnTheScreen();
+  });
+
+  it('opens the panel that was picked, and takes the slash back out', async () => {
+    await render(<EntryComposer onClose={() => {}} />);
+
+    await type('Title', '/date');
+    await fireEvent.press(await screen.findByLabelText(/^Day\./));
+
+    expect(await screen.findByLabelText('Due Tomorrow')).toBeOnTheScreen();
+    // The slash was an instruction, not something to file.
+    expect(screen.getByLabelText('Title').props.value).toBe('');
+  });
+
+  it('changes which bucket it files as', async () => {
+    await render(<EntryComposer onClose={() => {}} />);
+
+    await type('Title', '/meeting');
+    await fireEvent.press(await screen.findByLabelText(/^File as Meeting\./));
+    await type('Title', 'Rota review');
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    await waitFor(() => expect(getState().meetings[0]?.title).toBe('Rota review'));
+  });
+
+  it('keeps the task list off a kind that cannot carry one', async () => {
+    await render(<EntryComposer kind="task" onClose={() => {}} />);
+
+    await type('Title', '/');
+    // A task holding tasks is a project, which this sheet is not for.
+    expect(screen.queryByLabelText(/^Tasks it leaves\./)).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('File as Meeting'));
+    await type('Title', '/');
+    expect(await screen.findByLabelText(/^Tasks it leaves\./)).toBeOnTheScreen();
+  });
+
+  it('leaves a title that merely starts with a slash alone', async () => {
+    await render(<EntryComposer onClose={() => {}} />);
+
+    await type('Title', '/w reduce the file sizes');
+
+    expect(screen.queryByLabelText(/^Day\./)).not.toBeOnTheScreen();
+  });
+});
+
 describe('what it can carry', () => {
   it('takes a deadline, and hands it to the scheduler', async () => {
     await render(<EntryComposer kind="task" onClose={() => {}} />);

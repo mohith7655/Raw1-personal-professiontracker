@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { matchCommands, slashOf, type Command } from '../lib/commands';
 import { dayKey } from '../lib/date';
 import { END_OF_DAY, dueAt, dueLabel, dueTone } from '../lib/deadline';
 import { fileEntry } from '../lib/fileEntry';
@@ -28,6 +29,7 @@ import {
   type Priority,
 } from '../types';
 import { FilingPicker } from './FilingPicker';
+import { SlashMenu } from './SlashMenu';
 import { MonthPicker } from './MonthPicker';
 import { MicButton } from './MicButton';
 import { TimeField } from './TimeField';
@@ -177,6 +179,41 @@ export function EntryComposer({
   const [openOn, setOpenOn] = React.useState<{ id: string; which: 'day' | 'time' } | null>(null);
 
   const carries = CARRIES_TASKS.includes(kind);
+
+  /**
+   * Which field is being typed into, so the slash menu knows whose slash it is.
+   *
+   * Both fields take one. The title is where somebody reaches first and the
+   * memo is where they are when they realise they wanted a deadline, and a
+   * menu that only worked in one of them would be a menu you have to remember
+   * the location of.
+   */
+  const [typing, setTyping] = React.useState<'title' | 'memo'>('title');
+  const query = slashOf(typing === 'title' ? title : body);
+  const offered = React.useMemo(
+    // The sheet's own controls, by name. A row of round glyphs is four things
+    // you have to already know; a list of words is four that say what they are.
+    () => (query === null ? [] : matchCommands(query, 'composer', carries ? ['tasks'] : [])),
+    [carries, query],
+  );
+
+  /** Clears the slash out of whichever field it was typed in. */
+  const clearSlash = () => (typing === 'title' ? setTitle('') : setBody(''));
+
+  /** Does what a command says. Every one of these is a button on this sheet. */
+  const run = (command: Command) => {
+    clearSlash();
+    const doing = command.doing;
+    if (doing.do === 'kind') {
+      setKind(doing.type);
+      return;
+    }
+    if (doing.do === 'panel') {
+      setPanel(doing.which);
+      return;
+    }
+    if (doing.do === 'file') void save();
+  };
   /** Rows with nothing typed in them are drafts, not tasks. */
   const written = React.useMemo(() => todos.filter((todo) => todo.text.trim()), [todos]);
 
@@ -286,11 +323,17 @@ export function EntryComposer({
           })}
         </View>
 
+        {/* What typing `/` offers, above the fields it was typed in. The four
+            round buttons below are the same things, and they are glyphs: this
+            is the list that says what they are. */}
+        {query !== null && <SlashMenu commands={offered} onPick={run} />}
+
         <ScrollView keyboardShouldPersistTaps="handled" style={styles.body}>
           <TextInput
             value={title}
             onChangeText={setTitle}
-            placeholder="Title"
+            onFocus={() => setTyping('title')}
+            placeholder="Title  ( / for shortcuts )"
             placeholderTextColor={color.inkFaint}
             accessibilityLabel="Title"
             style={styles.title}
@@ -300,6 +343,7 @@ export function EntryComposer({
             <TextInput
               value={body}
               onChangeText={setBody}
+              onFocus={() => setTyping('memo')}
               placeholder="Memo"
               placeholderTextColor={color.inkFaint}
               multiline

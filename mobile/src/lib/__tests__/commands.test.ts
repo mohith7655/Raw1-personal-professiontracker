@@ -75,8 +75,29 @@ describe('what the menu offers', () => {
     expect(matchCommands('zzz', 'talking')).toEqual([]);
   });
 
-  it('gives every row a key of its own', () => {
-    expect(new Set(COMMANDS.map((c) => c.key)).size).toBe(COMMANDS.length);
+  it('gives every row a key of its own, in each place it is offered', () => {
+    // Unique per context rather than across the table: `/tags` means "pick the
+    // labels" wherever it appears, and the row that does it differs by screen.
+    for (const where of ['talking', 'intake', 'sorted', 'composer'] as const) {
+      const here = COMMANDS.filter((c) => c.where.includes(where)).map((c) => c.key);
+      expect(new Set(here).size).toBe(here.length);
+    }
+  });
+
+  it('offers the sheet its own controls by name', () => {
+    // A row of round glyphs is four things you have to already know.
+    const sheet = matchCommands('', 'composer', ['tasks']).map((c) => c.key);
+    expect(sheet).toEqual(
+      expect.arrayContaining(['idea', 'task', 'date', 'time', 'priority', 'category', 'tags', 'todo', 'save']),
+    );
+    // And nothing that belongs to a conversation it is not part of.
+    expect(sheet).not.toContain('skip');
+    expect(sheet).not.toContain('questions');
+  });
+
+  it('keeps the sheet’s task list off the kinds that cannot carry one', () => {
+    expect(matchCommands('', 'composer', ['tasks']).map((c) => c.key)).toContain('todo');
+    expect(matchCommands('', 'composer', []).map((c) => c.key)).not.toContain('todo');
   });
 });
 
