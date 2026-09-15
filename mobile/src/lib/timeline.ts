@@ -28,6 +28,14 @@ export type TimelineEvent = {
   /** Ids from `state.tags`, carried through so a row can wear its labels. */
   tagIds?: string[];
   /**
+   * The record this one came out of — see `Task.fromId`.
+   *
+   * Carried so the day can draw them together. A task that came out of a
+   * meeting belongs under that meeting, not four rows below it in clock order
+   * with a shared category as the only hint that they are related.
+   */
+  fromId?: string;
+  /**
    * A line written by hand about the record — see `Idea.aside` and `Night.aside`.
    *
    * On the row rather than only inside the record, because a note nobody can
@@ -268,6 +276,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       domain: 'professional',
       kind: 'Task',
       title: task.text,
+      ...(task.fromId ? { fromId: task.fromId } : {}),
       detail: task.done ? 'Done' : undefined,
       closed: task.done,
       tagIds: task.tagIds,
@@ -290,6 +299,7 @@ export function buildTimeline(state: State): TimelineEvent[] {
       tagIds: idea.tagIds,
       routineId: idea.routineId,
       aside: idea.aside,
+      ...(idea.fromId ? { fromId: idea.fromId } : {}),
     });
   }
 
@@ -388,4 +398,45 @@ export function totalsOf(events: TimelineEvent[], state: State): Totals {
   }
 
   return { events: events.length, days: days.size, byKind, sleepHours, sleepNights };
+}
+
+
+/**
+ * The day's rows, with what came out of a thing drawn under the thing.
+ *
+ * A meeting leaves you owing two calls, and in clock order those calls land
+ * wherever their own stamps put them — four rows down, under a heading that
+ * says nothing about the meeting. The reader is left inferring the connection
+ * from a shared category, which two unrelated afternoons under Work would
+ * share just as well.
+ *
+ * So a child is lifted out of its place in the day and set directly under its
+ * parent, in the order the parent raised them. Everything else keeps the order
+ * it had: this moves the few rows that name a parent and nothing else.
+ *
+ * A child whose parent is not in this list — filed on another day, or deleted
+ * since — stays exactly where it was. It is still owed; it has simply lost the
+ * note saying where it came from, which is the failure this shape is built to
+ * fail with. See `Task.fromId`.
+ */
+export function nested(events: TimelineEvent[]): (TimelineEvent & { under?: boolean })[] {
+  const parents = new Set(events.map((event) => event.id));
+  const children = new Map<string, TimelineEvent[]>();
+
+  for (const event of events) {
+    if (!event.fromId || !parents.has(event.fromId) || event.fromId === event.id) continue;
+    const kin = children.get(event.fromId) ?? [];
+    kin.push(event);
+    children.set(event.fromId, kin);
+  }
+  if (children.size === 0) return events;
+
+  const moved = new Set([...children.values()].flat().map((event) => event.id));
+  const out: (TimelineEvent & { under?: boolean })[] = [];
+  for (const event of events) {
+    if (moved.has(event.id)) continue;
+    out.push(event);
+    for (const child of children.get(event.id) ?? []) out.push({ ...child, under: true });
+  }
+  return out;
 }

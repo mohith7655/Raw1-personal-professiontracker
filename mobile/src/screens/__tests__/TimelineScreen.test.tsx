@@ -307,3 +307,41 @@ describe('the window the entries run over', () => {
     expect(screen.getByText(/Entries · past 7 days/)).toBeOnTheScreen();
   });
 });
+
+
+describe('a meeting and what it left you owing', () => {
+  const pick = async (label: RegExp) => fireEvent.press(await screen.findByLabelText(label));
+
+  it('draws the task under the meeting it came out of', async () => {
+    const meeting = actions.addMeeting('Rota review', dayKey());
+    actions.addTask('Send Priya the draft', dayKey(), undefined, undefined, undefined, {
+      fromId: meeting.id,
+    });
+    await open();
+
+    expect(await screen.findByText('↳ from the entry above')).toBeOnTheScreen();
+  });
+
+  it('lets both of them be edited, however they were filed', async () => {
+    // Filed by the assistant rather than typed, which is the same write —
+    // `saveSpoken` and `addTask` make ordinary records.
+    const meeting = actions.addMeeting('Rota review', dayKey());
+    actions.addTask('Send Priya the draft', dayKey(), undefined, undefined, undefined, {
+      fromId: meeting.id,
+    });
+    await open();
+
+    await pick(/^Task at .*Send Priya the draft/);
+    await fireEvent.press(await screen.findByLabelText('Edit or delete this task'));
+    expect(await screen.findByDisplayValue('Send Priya the draft')).toBeOnTheScreen();
+  });
+
+  it('edits the meeting the same way', async () => {
+    actions.addMeeting('Rota review', dayKey());
+    await open();
+
+    await pick(/^Meeting at .*Rota review/);
+    await fireEvent.press(await screen.findByLabelText('Edit or delete this meeting'));
+    expect(await screen.findByDisplayValue('Rota review')).toBeOnTheScreen();
+  });
+});

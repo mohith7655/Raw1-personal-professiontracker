@@ -243,21 +243,31 @@ export function EntryComposer({
     };
 
     const on = day ?? undefined;
+    /** The record the tasks below will name as where they came from. */
+    let parent: string | undefined;
     if (kind === 'task') {
       const task = actions.addTask(text, on, tagIds, undefined, aside, extra);
       void armDeadline(task);
+      parent = task.id;
     } else if (kind === 'meeting') {
       // A meeting's own clock is the day and hour chosen here, which is what
       // `addMeeting` would otherwise go looking for inside the words.
-      actions.addMeeting(timed ? `${time} ${text}` : text, on, tagIds, undefined, aside);
+      parent = actions.addMeeting(
+        timed ? `${time} ${text}` : text,
+        on,
+        tagIds,
+        undefined,
+        aside,
+      ).id;
     } else if (kind === 'idea') {
       const idea = actions.addIdea(text, on, tagIds, undefined, aside, extra);
       void armDeadline(idea);
+      parent = idea.id;
     } else {
       // Meals and people, which have their own homes in the journal and no
       // deadline to carry — a meal is a thing that happened, and a person's
       // own nudge is the follow-up `fileEntry` arms.
-      fileEntry(kind, text, { on, tagIds, aside });
+      parent = fileEntry(kind, text, { on, tagIds, aside });
     }
 
     // What it leaves you owing, wearing the entry's filing. Written after it
@@ -276,7 +286,13 @@ export function EntryComposer({
         tagIds,
         undefined,
         undefined,
-        owed !== undefined ? { due: owed } : {},
+        {
+          ...(owed !== undefined ? { due: owed } : {}),
+          // Named as having come out of the entry above, so the day can draw
+          // them together rather than leaving a reader to infer it from a
+          // shared category. See `Task.fromId`.
+          ...(parent ? { fromId: parent } : {}),
+        },
       );
       void armDeadline(task);
     }

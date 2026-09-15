@@ -309,6 +309,42 @@ describe('writing the whole update to the journal', () => {
     expect(getState().tasks[0].due).toBe(at('2026-09-16T17:30:00'));
   });
 
+  it('names the meeting on everything that came out of it', () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const app = actions.addTag('App', 'tag', '#111', work.id)!;
+
+    let sorted = reviewed(UPDATE());
+    sorted = withTags(withCategory(sorted, work.id), [app.id]);
+    fileSorted(sorted, NOW);
+
+    // A shared category says two records were filed the same way. It does not
+    // say they came out of the same afternoon, which is what a reader looking
+    // at a day actually wants to know.
+    const meeting = getState().meetings[0];
+    expect(getState().tasks[0].fromId).toBe(meeting.id);
+    expect(getState().ideas[0].fromId).toBe(meeting.id);
+    // And the meeting names nothing: the child points at the parent, so
+    // deleting the parent leaves tasks pointing at nothing rather than a list
+    // that has to be pruned by every delete in the app.
+    expect(meeting).not.toHaveProperty('fromId');
+  });
+
+  it('leaves two tasks said together unrelated', () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const app = actions.addTag('App', 'tag', '#111', work.id)!;
+
+    let batch = sortedOf([
+      seg({ type: 'task', text: 'Send the deck' }),
+      seg({ type: 'task', text: 'Book the room' }),
+    ]);
+    batch = withTags(withCategory(reviewed(batch), work.id), [app.id]);
+    fileSorted(batch, NOW);
+
+    // Inventing a parent would put one of them under the other on the day for
+    // no reason anybody could see.
+    expect(getState().tasks.every((task) => task.fromId === undefined)).toBe(true);
+  });
+
   it('writes nothing at all when the filing is missing', () => {
     expect(fileSorted(reviewed(UPDATE()), NOW)).toBeNull();
     expect(getState().meetings).toHaveLength(0);

@@ -12,7 +12,23 @@ import { normaliseEmotionTags } from './emotion';
  */
 
 /** An entry the model proposed, resolved to exactly what the store will write. */
-export type SpokenEntry =
+export type SpokenEntry = Spoken & {
+  /**
+   * The id to write it under, when the caller needs to know it in advance.
+   *
+   * A meeting and the two tasks it left have to be written in one commit, and
+   * the tasks have to name the meeting — which means somebody has to know the
+   * meeting's id before the commit happens. The caller mints it and hands it
+   * in rather than the store minting it and handing it back, because the
+   * second half of that is a batch write that has to return a shape. See
+   * `fileSorted`.
+   */
+  id?: string;
+  /** The record this one came out of — see `Task.fromId`. */
+  fromId?: string;
+};
+
+type Spoken =
   | { type: 'sleep'; date: string; text: string; total: number; deep: number }
   | { type: 'emotion'; date: string; text: string; tags: string[] }
   | { type: 'meal'; date: string; time: string; text: string; kind?: MealKind }

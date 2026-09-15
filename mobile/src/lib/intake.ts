@@ -2,6 +2,7 @@ import { armFollowUp } from '../notify';
 import { actions } from '../store';
 import { MOOD_WORDS, type Tag } from '../types';
 import { clockNow, dayKey, epochAt } from './date';
+import { uuid } from './uuid';
 import type { SpokenEntry } from './extract';
 
 /**
@@ -759,6 +760,9 @@ export function entriesOf(intake: Intake, now: Date = new Date()): SpokenEntry[]
   const time = clockNow(now);
   const ts = epochAt(date, time);
   const out: SpokenEntry[] = [];
+  // Minted here so the tasks written beside it can name it in the same
+  // commit — see `Task.fromId`. The entry itself is always the first one out.
+  const parent = uuid();
 
   switch (intake.kind) {
     case 'meeting': {
@@ -817,10 +821,20 @@ export function entriesOf(intake: Intake, now: Date = new Date()): SpokenEntry[]
       out.push({ type: 'idea', date, ts, text: subject });
   }
 
+  // The entry itself, which is whatever was pushed first.
+  if (out[0]) out[0] = { ...out[0], id: parent };
+
   for (const todo of tasks ?? []) {
     // A minute apart each, so a list said in one breath still reads back in
     // the order it was said rather than collapsing onto one stamp.
-    out.push({ type: 'task', date, ts: ts + out.length * 60_000, text: todo });
+    out.push({
+      type: 'task',
+      date,
+      ts: ts + out.length * 60_000,
+      text: todo,
+      // What the meeting left you owing, named as having come out of it.
+      fromId: parent,
+    });
   }
 
   return out;

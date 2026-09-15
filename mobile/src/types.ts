@@ -308,6 +308,29 @@ export type Idea = Dated & {
   aside?: string;
   tagIds?: string[];
   /**
+   * The record this one came out of.
+   *
+   * A meeting leaves you owing two calls; an idea leaves you owing a draft.
+   * Until now the only thing saying they belonged together was a shared
+   * category, which is a guess a reader has to make — two tasks and a meeting
+   * under Work on a Tuesday could be one afternoon or three unrelated ones,
+   * and the day gives no way to tell.
+   *
+   * So the child names its parent. On the child rather than a list on the
+   * parent, because that is the direction that cannot go stale: deleting a
+   * meeting leaves tasks pointing at nothing, which reads exactly as it should
+   * — they are still owed, they have simply lost the note about where they
+   * came from. A list on the meeting would have to be pruned by every delete
+   * in the app.
+   *
+   * Local only, like `tagIds`, `due` and `aside` beside it: the cloud schema
+   * has columns for the words and the date and nothing else.
+   *
+   * Absent on everything filed before this, and on everything written on its
+   * own, which is most of it.
+   */
+  fromId?: string;
+  /**
    * The routine that raised the question this answers — see `Routine`.
    *
    * Written once, when the answer is filed, rather than looked up later from
@@ -385,6 +408,30 @@ export type Task = Dated & {
   /** A line added by hand after the fact — see `Idea.aside`. */
   aside?: string;
   tagIds?: string[];
+  /**
+   * The record this one came out of.
+   *
+   * A meeting leaves you owing two calls; an idea leaves you owing a draft.
+   * Until now the only thing saying they belonged together was a shared
+   * category, which is a guess a reader has to make — two tasks and a meeting
+   * under Work on a Tuesday could be one afternoon or three unrelated ones,
+   * and the day gives no way to tell.
+   *
+   * So the child names its parent. On the child rather than a list on the
+   * parent, because that is the direction that cannot go stale: deleting a
+   * meeting leaves tasks pointing at nothing, which reads exactly as it should
+   * — they are still owed, they have simply lost the note about where they
+   * came from. A list on the meeting would have to be pruned by every delete
+   * in the app.
+   *
+   * Local only, like `tagIds`, `due` and `aside` beside it: the cloud schema
+   * has columns for the words and the date and nothing else.
+   *
+   * Absent on everything filed before this, and on everything written on its
+   * own, which is most of it.
+   */
+  fromId?: string;
+
   /**
    * The routine that raised the question this answers — see `Routine`.
    *

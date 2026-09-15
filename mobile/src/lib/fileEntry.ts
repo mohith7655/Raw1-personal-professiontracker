@@ -14,6 +14,11 @@ import type { EntryType, MealKind } from '../types';
  * `person` is the one that is more than a write: a name filed without the
  * nudge that brings it back is a contact list, and the whole point of keeping
  * it is being asked about them again. See `armFollowUp`.
+ *
+ * Returns the id it was written under, for a caller that has something to hang
+ * off it — the tasks a meeting left you owing name the meeting. See
+ * `Task.fromId`. Undefined only for a kind whose store action mints nothing
+ * worth naming.
  */
 export function fileEntry(
   type: EntryType,
@@ -33,28 +38,25 @@ export function fileEntry(
      */
     aside?: string;
   } = {},
-): void {
+): string {
   const { on, tagIds, routineId, mealKind, aside } = opts;
   switch (type) {
     case 'meal':
-      actions.addMeal(text, mealKind, on, tagIds, routineId, aside);
-      return;
+      return actions.addMeal(text, mealKind, on, tagIds, routineId, aside).id;
     case 'person': {
       const person = actions.addPerson(text, undefined, on, tagIds, routineId, aside);
       void armFollowUp(person);
-      return;
+      return person.id;
     }
     case 'task':
-      actions.addTask(text, on, tagIds, routineId, aside);
-      return;
+      return actions.addTask(text, on, tagIds, routineId, aside).id;
     case 'meeting':
-      actions.addMeeting(text, on, tagIds, routineId, aside);
-      return;
+      return actions.addMeeting(text, on, tagIds, routineId, aside).id;
     // An idea is the fallback as well as a kind of its own: `emotion` and
     // `sleep` are answered on their own scales and never reach here, and a
     // kind this does not know is still something the person said.
     case 'idea':
     default:
-      actions.addIdea(text, on, tagIds, routineId, aside);
+      return actions.addIdea(text, on, tagIds, routineId, aside).id;
   }
 }

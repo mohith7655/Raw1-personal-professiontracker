@@ -187,6 +187,19 @@ describe('the tasks it leaves you owing', () => {
     });
   });
 
+  it('names the entry they came out of', async () => {
+    await render(<EntryComposer kind="meeting" onClose={() => {}} />);
+
+    await type('Title', 'Rota review');
+    await owe('Send Priya the draft');
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    // So the day can draw them together, rather than leaving a reader to infer
+    // it from a category two unrelated afternoons would share.
+    await waitFor(() => expect(getState().tasks).toHaveLength(1));
+    expect(getState().tasks[0].fromId).toBe(getState().meetings[0].id);
+  });
+
   it('gives each one a deadline of its own, not the entry’s', async () => {
     await render(<EntryComposer kind="idea" onClose={() => {}} />);
 

@@ -426,7 +426,7 @@ export const actions = {
     tagIds?: string[],
     routineId?: string,
     aside?: string,
-  ) {
+  ): Meal {
     const meal: Meal = {
       id: id(),
       date: dayOf(on),
@@ -440,6 +440,7 @@ export const actions = {
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
     };
     commit({ ...state, meals: [...state.meals, meal] });
+    return meal;
   },
 
   /**
@@ -455,7 +456,7 @@ export const actions = {
     tagIds?: string[],
     routineId?: string,
     aside?: string,
-    extra?: Dated,
+    extra?: Dated & { fromId?: string },
   ): Idea {
     const idea: Idea = {
       id: id(),
@@ -464,6 +465,7 @@ export const actions = {
       ...(tagIds?.length ? { tagIds } : {}),
       ...(routineId ? { routineId } : {}),
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
+      ...(extra?.fromId ? { fromId: extra.fromId } : {}),
       ...dated(extra),
     };
     commit({ ...state, ideas: [idea, ...state.ideas] });
@@ -483,7 +485,10 @@ export const actions = {
     tagIds?: string[],
     routineId?: string,
     aside?: string,
-    extra?: Dated,
+    // `fromId` rides in with the dated fields rather than taking a seventh
+    // parameter of its own: every caller that knows where a task came from is
+    // already passing this object. See `Task.fromId`.
+    extra?: Dated & { fromId?: string },
   ): Task {
     const task: Task = {
       id: id(),
@@ -493,6 +498,7 @@ export const actions = {
       ...(tagIds?.length ? { tagIds } : {}),
       ...(routineId ? { routineId } : {}),
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
+      ...(extra?.fromId ? { fromId: extra.fromId } : {}),
       ...dated(extra),
     };
     commit({ ...state, tasks: [task, ...state.tasks] });
@@ -599,7 +605,14 @@ export const actions = {
     });
   },
 
-  addMeeting(text: string, on?: string, tagIds?: string[], routineId?: string, aside?: string) {
+  /** Returns the meeting, so a caller can hang what it left you owing off it. */
+  addMeeting(
+    text: string,
+    on?: string,
+    tagIds?: string[],
+    routineId?: string,
+    aside?: string,
+  ): Meeting {
     // "sync with design at 4" / "14:00 Sync" — pull a time out if one is there,
     // otherwise drop it at the next round hour.
     const match = text.match(/\b(\d{1,2})[:.](\d{2})\b/);
@@ -616,21 +629,20 @@ export const actions = {
       })();
     }
     const title = text.replace(/\b\d{1,2}[:.]\d{2}\b/, '').trim() || 'Untitled';
-    const meetings = [
-      ...state.meetings,
-      {
-        id: id(),
-        date: dayOf(on),
-        time,
-        title,
-        attended: false,
-        ...(tagIds?.length ? { tagIds } : {}),
-        ...(routineId ? { routineId } : {}),
-        ...(aside?.trim() ? { aside: aside.trim() } : {}),
-      },
-    ];
+    const meeting: Meeting = {
+      id: id(),
+      date: dayOf(on),
+      time,
+      title,
+      attended: false,
+      ...(tagIds?.length ? { tagIds } : {}),
+      ...(routineId ? { routineId } : {}),
+      ...(aside?.trim() ? { aside: aside.trim() } : {}),
+    };
+    const meetings = [...state.meetings, meeting];
     meetings.sort((a, b) => minutesOfDay(a.time) - minutesOfDay(b.time));
     commit({ ...state, meetings });
+    return meeting;
   },
 
   markAttended(meetingId: string) {
@@ -669,6 +681,10 @@ export const actions = {
     const met: Person[] = [];
 
     for (const entry of entries) {
+      // Minted by the caller when it had to know the id before the commit —
+      // a meeting whose tasks name it, written in one go. See `SpokenEntry`.
+      const rowId = entry.id ?? id();
+      const from = entry.fromId ? { fromId: entry.fromId } : {};
       switch (entry.type) {
         case 'sleep': {
           const bedMin = 23 * 60 + 15;
@@ -697,7 +713,7 @@ export const actions = {
 
         case 'meal': {
           const meal: Meal = {
-            id: id(),
+            id: rowId,
             date: entry.date,
             time: entry.time,
             text: entry.text,
@@ -711,7 +727,7 @@ export const actions = {
         case 'person': {
           const days = next.reminders.followUpDays;
           const person: Person = {
-            id: id(),
+            id: rowId,
             date: entry.date,
             time: entry.time,
             name: personName(entry.text),
@@ -729,7 +745,7 @@ export const actions = {
         case 'idea':
           next = {
             ...next,
-            ideas: [{ id: id(), ts: entry.ts, text: entry.text, ...worn }, ...next.ideas],
+            ideas: [{ id: rowId, ts: entry.ts, text: entry.text, ...worn, ...from }, ...next.ideas],
           };
           break;
 
@@ -737,7 +753,7 @@ export const actions = {
           next = {
             ...next,
             tasks: [
-              { id: id(), ts: entry.ts, text: entry.text, done: false, ...worn },
+              { id: rowId, ts: entry.ts, text: entry.text, done: false, ...worn, ...from },
               ...next.tasks,
             ],
           };
@@ -747,7 +763,7 @@ export const actions = {
           const meetings = [
             ...next.meetings,
             {
-              id: id(),
+              id: rowId,
               date: entry.date,
               time: entry.time,
               title: entry.text,

@@ -1,4 +1,4 @@
-import { buildTimeline, isNilAnswer, newestFirst, type TimelineEvent } from '../timeline';
+import { buildTimeline, isNilAnswer, nested, newestFirst, type TimelineEvent } from '../timeline';
 import { actions, answeredOn, getState, unloadStore } from '../../store';
 
 /**
@@ -240,3 +240,67 @@ describe('a note on a night that gets re-measured', () => {
   });
 });
 
+
+
+describe('what came out of a thing, drawn under the thing', () => {
+  const row = (id: string, title: string, fromId?: string): TimelineEvent => ({
+    id,
+    rowId: id,
+    date: '2026-09-16',
+    time: '14:00',
+    domain: 'professional',
+    kind: fromId ? 'Task' : 'Meeting',
+    title,
+    ...(fromId ? { fromId } : {}),
+  });
+
+  it('lifts a task out of clock order and sets it under its meeting', () => {
+    // In clock order the two calls a meeting left you owing land wherever
+    // their own stamps put them, and the only hint that they are related is a
+    // category two unrelated afternoons would share just as well.
+    const out = nested([
+      row('m1', 'Rota review'),
+      row('x', 'Something else'),
+      row('t1', 'Send the deck', 'm1'),
+      row('t2', 'Book the room', 'm1'),
+    ]);
+
+    expect(out.map((e) => e.title)).toEqual([
+      'Rota review',
+      'Send the deck',
+      'Book the room',
+      'Something else',
+    ]);
+    expect(out.map((e) => e.under)).toEqual([undefined, true, true, undefined]);
+  });
+
+  it('leaves a child whose parent is not on this day where it was', () => {
+    // Still owed; it has simply lost the note saying where it came from, which
+    // is the failure this shape is built to fail with.
+    const out = nested([row('x', 'Something else'), row('t1', 'Send the deck', 'gone')]);
+
+    expect(out.map((e) => e.title)).toEqual(['Something else', 'Send the deck']);
+    expect(out.every((e) => !e.under)).toBe(true);
+  });
+
+  it('gives back exactly what it was handed when nothing names a parent', () => {
+    const plain = [row('m1', 'Rota review'), row('x', 'Something else')];
+    expect(nested(plain)).toBe(plain);
+  });
+
+  it('never puts a row under itself', () => {
+    const odd = { ...row('m1', 'Rota review'), fromId: 'm1' };
+    expect(nested([odd]).map((e) => e.under)).toEqual([undefined]);
+  });
+
+  it('carries the link onto the rows the day is built from', () => {
+    const meeting = actions.addMeeting('Rota review', '2026-09-16');
+    actions.addTask('Send the deck', '2026-09-16', undefined, undefined, undefined, {
+      fromId: meeting.id,
+    });
+
+    const day = buildTimeline(getState()).filter((e) => e.date === '2026-09-16');
+    expect(day.find((e) => e.kind === 'Task')?.fromId).toBe(meeting.id);
+    expect(nested(day).find((e) => e.kind === 'Task')?.under).toBe(true);
+  });
+});

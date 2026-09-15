@@ -30,7 +30,7 @@ import {
   type CheckQuestion,
   type Slot,
 } from '../lib/prompts';
-import { buildTimeline, newestFirst, type TimelineEvent, type TimelineKind } from '../lib/timeline';
+import { buildTimeline, nested, newestFirst, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, answeredOn, hydrationFor, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 import {
@@ -1001,7 +1001,7 @@ export function TimelineScreen({
               </EmptyState>
             </Card>
           ) : (
-            <Card style={styles.feedCard}>{shown.map((event, index) => <EventRow key={event.id} event={event} last={index === shown.length - 1} tags={state.tags} routine={state.routines.find((r) => r.id === event.routineId)} picked={picked === event.id} onPick={() => setPicked((was) => (was === event.id ? null : event.id))} onOpen={() => setActing(event)} />)}</Card>
+            <Card style={styles.feedCard}>{nested(shown).map((event, index, rows) => <EventRow key={event.id} event={event} under={event.under} last={index === rows.length - 1} tags={state.tags} routine={state.routines.find((r) => r.id === event.routineId)} picked={picked === event.id} onPick={() => setPicked((was) => (was === event.id ? null : event.id))} onOpen={() => setActing(event)} />)}</Card>
           )}
         </View>
       </ScrollView>
@@ -1106,6 +1106,7 @@ function EntryText({ text, style }: { text: string; style?: StyleProp<TextStyle>
 
 function EventRow({
   event,
+  under,
   last,
   tags,
   routine,
@@ -1127,6 +1128,14 @@ function EventRow({
    * pressing the row, which is where the attention already is.
    */
   picked: boolean;
+  /**
+   * Whether this came out of the row above it — see `nested`.
+   *
+   * Drawn indented, under its parent and out of clock order. A task a meeting
+   * left you owing belongs with the meeting; four rows below it under a
+   * heading of its own, the connection is something the reader has to guess.
+   */
+  under?: boolean;
   /** Picks this row, or puts it down again. */
   onPick: () => void;
   /** Opens what can be done to this record — see `EntryActions`. */
@@ -1190,6 +1199,7 @@ function EventRow({
       }`}
       style={({ pressed }) => [
         styles.event,
+        under && styles.eventUnder,
         picked && styles.eventPicked,
         pressed && styles.eventPressed,
       ]}
@@ -1205,6 +1215,9 @@ function EventRow({
             and the heading was arriving second, under a word the app chose
             for the kind of record. The kind is the app's vocabulary; the
             heading is the reader's, and the reader's goes on top. */}
+        {/* What it came out of, said once at the top of the row. The indent
+            says these belong together; this says why. */}
+        {under && <Text style={styles.eventFrom}>↳ from the entry above</Text>}
         {filed}
         {/*
           The kind, gone from the row — except where it is carrying a state.
@@ -1357,6 +1370,15 @@ const styles = StyleSheet.create({
   historyEmpty: { ...type.small, color: color.inkFaint, paddingVertical: 6 },
   feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primaryInk }, emptyCard: { padding: 16 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 14 }, /** A row is a control now, so it answers a finger landing on it. */ eventPressed: { opacity: 0.6 }, /** The row being looked at, lifted off the ones around it. */ eventPicked: { backgroundColor: color.sunken }, eventTime: { ...type.small, width: 48, paddingTop: 14, fontSize: 12 }, spine: { width: 16, alignItems: 'center' }, spineLine: { position: 'absolute', top: 18, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 16 }, eventBody: { flex: 1, paddingVertical: 11, paddingLeft: 10, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 3, fontSize: 12 }, /** The way into the sheet, opened out of the row it belongs to. */ eventEdit: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 10, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.full, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }, eventEditOn: { opacity: 0.6 }, eventEditGlyph: { ...type.small, fontSize: 13, color: color.inkSoft }, eventEditText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.ink }, /** A line written by hand about the record, quieter than the record itself. */ eventAside: { ...type.small, marginTop: 3, fontSize: 12, color: color.inkSoft }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
   // Above the words now, so the space belongs under it rather than over it.
+  /**
+   * A row that came out of the one above it — see `nested`.
+   *
+   * An indent and a tinted ground, which is the whole of it: the connection is
+   * a fact about where the row sits, and a box or a bracket around a group
+   * would be a second structure drawn over a day that already has one.
+   */
+  eventUnder: { paddingLeft: 30, backgroundColor: color.sunken },
+  eventFrom: { ...type.small, fontSize: 10, color: color.inkFaint, marginTop: 2 },
   eventTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 3, marginBottom: 4 },
   eventTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   eventTagText: { ...type.small, fontSize: 11, fontFamily: font.semibold },

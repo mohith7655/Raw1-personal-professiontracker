@@ -443,7 +443,29 @@ export { saidNothing };
  */
 export function entriesOf(sorted: Sorted, now: Date = new Date()): SpokenEntry[] {
   const at = stampsFor(sorted, now);
-  return sorted.items.map((item, index) => entryOf(item, at, index));
+  const parent = parentOf(sorted);
+  return sorted.items.map((item, index) => ({
+    ...entryOf(item, at, index),
+    id: item.id,
+    ...(parent && parent !== item.id ? { fromId: parent } : {}),
+  }));
+}
+
+/**
+ * Which of them the rest came out of.
+ *
+ * The meeting, when there is one — a paragraph about an afternoon is an
+ * afternoon that had a meeting in it, and the tasks and references in the same
+ * breath are what it left behind. Nothing otherwise: two tasks said together
+ * are two tasks, and inventing a parent for them would put one of them under
+ * the other on the day for no reason anybody could see.
+ *
+ * The first, if somehow there are two meetings. That is a paragraph about two
+ * afternoons and there is no telling which task belongs to which, so the whole
+ * thing keeps the shape it arrived in — one of them, with everything under it.
+ */
+function parentOf(sorted: Sorted): string | undefined {
+  return sorted.items.find((item) => item.type === 'meeting')?.id;
 }
 
 /** The one clock every record in a batch is stamped against. */
@@ -515,6 +537,9 @@ export function fileSorted(
   const at = stampsFor(sorted, now);
   const worn = [...(sorted.categoryId ? [sorted.categoryId] : []), ...sorted.tagIds];
   const owes = (item: Segment) => item.type === 'task' && item.due !== undefined;
+  const parent = parentOf(sorted);
+  const under = (item: Segment) =>
+    parent && parent !== item.id ? { fromId: parent } : {};
 
   const plain = sorted.items
     .map((item, index) => ({ item, index }))
@@ -522,7 +547,13 @@ export function fileSorted(
 
   if (plain.length > 0) {
     const met = actions.saveSpoken(
-      plain.map(({ item, index }) => entryOf(item, at, index)),
+      plain.map(({ item, index }) => ({
+        ...entryOf(item, at, index),
+        // The meeting keeps the id the list already gave it, so the tasks
+        // written beside it can name it in the same commit.
+        id: item.id,
+        ...under(item),
+      })),
       worn,
     );
     // A name filed without the nudge that brings it back is a contact list.
@@ -534,6 +565,7 @@ export function fileSorted(
     if (!owes(item)) continue;
     const task = actions.addTask(item.text, at.date, worn, undefined, undefined, {
       due: item.due,
+      ...under(item),
     });
     void armDeadline(task);
     dated += 1;
