@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { VoiceEntry } from '../VoiceEntry';
 import { actions, getState, unloadStore } from '../../store';
 import type { MeetingSummary } from '../../lib/summary';
+import { dayKey } from '../../lib/date';
 
 /**
  * A spoken meeting is asked about before it is filed.
@@ -298,5 +299,123 @@ describe('leaving the question unanswered', () => {
     await act(async () => view.unmount());
 
     expect(meetings()).toHaveLength(1);
+  });
+});
+
+
+/**
+ * A feeling is answered on the two scales, never in a box.
+ *
+ * The journal stopped holding a mood as words a long time ago — it is a
+ * position on each of two scales of five, see `DayFeel` — and this sheet had
+ * not caught up. It put "How are you feeling?" over a text field, which is a
+ * question you have to compose an answer to, and whatever you wrote could not
+ * be compared with yesterday: three words on Monday and one on Tuesday says
+ * nothing about which was the better day.
+ */
+describe('asking how a day feels', () => {
+  /** The sheet, opened on a kind. `open` above is another describe's. */
+  const on = async (type: 'emotion' | 'idea') => {
+    await render(
+      <VoiceEntry
+        intent={{ domain: type === 'emotion' ? 'personal' : 'professional', type }}
+        onClose={() => {}}
+        onType={() => {}}
+      />,
+    );
+  };
+  const feelings = () => on('emotion');
+
+  it('offers the two scales instead of a box to write in', async () => {
+    await feelings();
+
+    expect(await screen.findByText('Mood')).toBeOnTheScreen();
+    expect(screen.getByText('Energy')).toBeOnTheScreen();
+    // The layout that was there: gone, and with it the microphone that fed it.
+    expect(screen.queryByLabelText('What you want to say')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Press to record')).not.toBeOnTheScreen();
+  });
+
+  it('will not save a feeling nobody gave', async () => {
+    await feelings();
+
+    // Unanswered is a real state on both scales — see `FeelScale`.
+    expect(await screen.findByLabelText('Save it')).toBeDisabled();
+  });
+
+  it('files the day’s feeling from the scales', async () => {
+    await feelings();
+
+    await fireEvent.press(await screen.findByLabelText('Mood: Good'));
+    await fireEvent.press(screen.getByLabelText('Energy: Low'));
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    await waitFor(() => expect(getState().feels[dayKey()]).toEqual({ mood: 4, energy: 2 }));
+  });
+
+  it('leaves every other kind its box and its microphone', async () => {
+    // Everything else is a sentence, and a sentence is what the field is for.
+    await on('idea');
+
+    expect(await screen.findByLabelText('What you want to say')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Press to record')).toBeOnTheScreen();
+  });
+});
+
+
+/**
+ * Where it files, and when it is owed — on the way in.
+ *
+ * A task spoken here is a task like any other, and every other door into the
+ * journal asks both. This one asked neither: an entry landed under whatever
+ * the dial happened to be carrying, undated, and had to be found and filed
+ * again afterwards.
+ */
+describe('filing a spoken entry on the way in', () => {
+  const on = async (type: 'task' | 'meal') => {
+    actions.addTag('Work', 'box', '#111');
+    await render(
+      <VoiceEntry
+        intent={{ domain: 'professional', type }}
+        onClose={() => {}}
+        onType={() => {}}
+      />,
+    );
+  };
+
+  it('offers the heading and the labels', async () => {
+    await on('task');
+
+    expect(await screen.findByLabelText('Category Work')).toBeOnTheScreen();
+  });
+
+  it('offers a deadline on the kinds that can owe one', async () => {
+    await on('task');
+
+    expect(await screen.findByLabelText('Set when it is owed')).toBeOnTheScreen();
+  });
+
+  it('offers none on a kind that cannot', async () => {
+    // A meal is a thing that happened. A row offering it a deadline would be a
+    // control whose answer is thrown away on the way out.
+    await on('meal');
+
+    await waitFor(() => expect(screen.getByLabelText('Category Work')).toBeOnTheScreen());
+    expect(screen.queryByLabelText('Set when it is owed')).not.toBeOnTheScreen();
+  });
+
+  it('files the entry under both', async () => {
+    await on('task');
+
+    await fireEvent.press(await screen.findByLabelText('Category Work'));
+    await fireEvent.press(screen.getByLabelText('Set when it is owed'));
+    await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
+    await fireEvent.press(screen.getByLabelText('Set the deadline'));
+    await fireEvent.changeText(screen.getByLabelText('What you want to say'), 'Send the deck');
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    await waitFor(() => expect(getState().tasks).toHaveLength(1));
+    expect(getState().tasks[0].due).toBeDefined();
+    expect(getState().tasks[0].tagIds).toHaveLength(1);
   });
 });

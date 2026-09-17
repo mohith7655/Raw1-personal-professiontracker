@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { inbox, INBOX_MAX, type InboxItem } from '../lib/inbox';
 import { dayKey, rowDate } from '../lib/date';
+import { settleTask } from '../notify';
 import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 
@@ -71,7 +72,7 @@ export function NotificationsSheet({
     if (item.kind === 'task') {
       // Closed where it stands. Opening a check-in to tick off a task written
       // three days ago would be asking the wrong question about the wrong day.
-      if (item.taskId) actions.toggleTask(item.taskId);
+      if (item.taskId) void settleTask(item.taskId);
       return;
     }
     onClose();

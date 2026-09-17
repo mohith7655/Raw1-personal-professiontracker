@@ -4,12 +4,12 @@ import { clockRaised } from './lib/askClock';
 import { askTextAt } from './lib/askText';
 import { askTimes, blockLagMinutes } from './lib/asks';
 import { agoLabel, minutesOfDay } from './lib/date';
-import { remindAt } from './lib/deadline';
+import { earlyAt, earlyLabel, owedLabel, remindAt } from './lib/deadline';
 import { SLOT_GREETING } from './lib/prompts';
 import { describe, triggerLive } from './lib/triggers';
 import { stopGeofences, syncGeofences } from './places';
-import { actions } from './store';
-import { BLOCK_VERB, type BreakSlot, type Person, type Priority, type Reminders, type State } from './types';
+import { actions, getState } from './store';
+import { BLOCK_VERB, type BreakSlot, type Dated, type Person, type Reminders, type State } from './types';
 
 /**
  * Local notifications — the app's only voice outside itself.
@@ -70,7 +70,16 @@ export type Payload =
    * schedule the journal describes. `resyncAll` re-arms it, so a reinstall or
    * a permission granted late does not lose a deadline that was already set.
    */
-  | { kind: 'due'; recordId: string };
+  | { kind: 'due'; recordId: string }
+  /**
+   * The head start on a deadline, for one that was given one.
+   *
+   * Its own kind rather than a flag on `due`, because the two are cancelled
+   * and re-armed independently: taking the early alert off a task leaves its
+   * deadline exactly where it was, and a resync has to be able to tell which
+   * of the two it is looking at without opening the journal.
+   */
+  | { kind: 'early'; recordId: string };
 
 /**
  * Kept at the pre-rename id. Android never shows it — the user sees the
@@ -593,53 +602,128 @@ export async function armFollowUp(person: Person): Promise<void> {
 }
 
 /**
- * Announces a deadline, at the moment it falls.
+ * Announces a deadline: at the moment it falls, and — where one was asked for
+ * — at the head start before it.
  *
- * On the hour itself and not before — see `remindAt`. Returns nothing: the id
- * goes onto the record through the store, so that moving the deadline or
- * ticking the thing off can take the nudge back.
+ * Two notifications rather than one, and they are two promises rather than one
+ * in two halves. The hour's own nudge is the honest announcement and is all
+ * most deadlines want; the early one exists because "due now" about something
+ * you have to travel to or prepare for arrives exactly too late to be any use.
+ * Neither is invented: the head start is a number somebody chose, and a nudge
+ * at an hour nobody chose trains you to swipe away the ones at hours you did.
+ * See `remindAt` and `earlyAt`.
+ *
+ * Returns nothing: both ids go onto the record through the store, so that
+ * moving the deadline or ticking the thing off can take them back.
  *
  * Everything about it is best-effort. A deadline that could not be scheduled
  * is still drawn on its row, in the tone that says it is late; a notification
  * is how the app tells you when you are not looking at it, never the only
  * place the fact lives.
  */
-export async function armDeadline(record: {
+export async function armDeadline(record: Dated & {
   id: string;
   text?: string;
   title?: string;
-  due?: number;
-  priority?: Priority;
 }): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
   const when = remindAt(record.due);
-  if (!when) return;
+  const ahead = earlyAt(record);
+  if (!when && !ahead) return;
   const words = (record.text ?? record.title ?? 'Something').slice(0, 120);
+  const title = record.priority === 'high' ? `Due now · ${words}` : words;
   try {
-    const id = await schedule(
-      { kind: 'due', recordId: record.id },
-      record.priority === 'high' ? `Due now · ${words}` : words,
-      'This is the time you set for it.',
-      {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: when,
-        channelId: CHANNEL,
-      },
-    );
-    if (id) actions.attachDeadlineReminder(record.id, id);
+    // The head start first, so that a failure on either still leaves the other
+    // armed — two independent promises about one hour, not one promise in two
+    // halves.
+    if (ahead) {
+      const id = await schedule(
+        { kind: 'early', recordId: record.id },
+        // Named as a warning rather than as the deadline, because it is not
+        // the deadline: a notification at half four saying "due now" about
+        // something owed at five is the app lying to hurry you along.
+        `${earlyLabel(record.early)} · ${words}`,
+        // The hour it is warning about, said the way every other row in the
+        // app says it — so a notification and the task it is about never
+        // phrase one deadline two different ways. See `owedLabel`.
+        `Due ${owedLabel(record)}.`,
+        {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: ahead,
+          channelId: CHANNEL,
+        },
+      );
+      if (id) actions.attachDeadlineReminder(record.id, undefined, id);
+    }
+
+    if (when) {
+      const id = await schedule(
+        { kind: 'due', recordId: record.id },
+        title,
+        'This is the time you set for it.',
+        {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: when,
+          channelId: CHANNEL,
+        },
+      );
+      if (id) actions.attachDeadlineReminder(record.id, id);
+    }
   } catch {
     /* the deadline still shows on its row; only the push is lost */
   }
 }
 
-/** Takes back a deadline's nudge, for one moved, cleared or already met. */
-export async function cancelDeadline(remindId?: string): Promise<void> {
-  if (!REMINDERS_SUPPORTED || !remindId) return;
-  try {
-    await Notifications.cancelScheduledNotificationAsync(remindId);
-  } catch {
-    /* already fired or already gone */
+/**
+ * Takes back a deadline's nudges, for one moved, cleared or already met.
+ *
+ * Both ids, because a deadline with a head start on it queued two
+ * notifications and forgetting the early one is how somebody gets warned about
+ * a task they ticked off yesterday. Either may be absent, and cancelling an id
+ * that has already fired is a no-op.
+ */
+export async function cancelDeadline(remindId?: string, earlyId?: string): Promise<void> {
+  if (!REMINDERS_SUPPORTED) return;
+  for (const id of [remindId, earlyId]) {
+    if (!id) continue;
+    try {
+      await Notifications.cancelScheduledNotificationAsync(id);
+    } catch {
+      /* already fired or already gone */
+    }
   }
+}
+
+/**
+ * Ticks a task off, and settles what the phone still owes it.
+ *
+ * Three things have to happen together and were happening in one place out of
+ * five: the nudges for the task being closed are taken back, the task is
+ * flipped, and — where it repeats — the next one is armed. Two of the five
+ * screens that tick a task off cancelled nothing, so closing one from the
+ * Overview left its deadline notification queued and it arrived hours later
+ * about something already done.
+ *
+ * Here rather than in the store because two thirds of it is the notification
+ * queue, and the store has no business talking to that. Reopening does the
+ * opposite of nothing: it re-arms, because a task un-ticked before its hour is
+ * a task that is owed again. See `toggleTask`.
+ */
+export async function settleTask(taskId: string): Promise<void> {
+  const task = getState().tasks.find((t) => t.id === taskId);
+  if (!task) return;
+
+  // The flip first, and before any `await`, so the tick lands on the row in
+  // the same frame the thumb left it. Everything below is the phone's queue,
+  // which nobody is watching — and a checkbox that waits on a notification
+  // being cancelled is a checkbox that feels broken.
+  const again = actions.toggleTask(taskId);
+
+  await cancelDeadline(task.remindId, task.earlyId);
+  if (again) await armDeadline(again);
+  // Reopened: the promise stands again, so its nudge is put back. `armDeadline`
+  // declines an hour already gone, which is the common case here.
+  else if (task.done) await armDeadline({ ...task, remindId: undefined, earlyId: undefined });
 }
 
 /** Drops a nudge whose follow-up has been answered or pushed out. */
@@ -687,11 +771,16 @@ async function runResyncAll(state: State): Promise<void> {
   // granted after the fact, leaves the journal describing hours that nothing
   // is scheduled for. A task already ticked off is not re-armed, and neither
   // is one whose hour has gone — that one is late, which its row already says.
-  const armed = new Set(await idsOfKind('due'));
+  const armed = new Set([...(await idsOfKind('due')), ...(await idsOfKind('early'))]);
   for (const record of [...state.tasks, ...state.ideas]) {
     if (record.due === undefined || record.due <= Date.now()) continue;
     if ('done' in record && record.done) continue;
-    if (record.remindId && armed.has(record.remindId)) continue;
+    // Both halves have to be accounted for: a task whose deadline survived a
+    // restart but whose head start did not is one the phone will announce late
+    // and never early, which is the opposite of what was asked for.
+    const owes = record.remindId && armed.has(record.remindId);
+    const warns = !record.early || (record.earlyId && armed.has(record.earlyId));
+    if (owes && warns) continue;
     await armDeadline(record);
   }
 }
@@ -710,6 +799,8 @@ async function runDisableAll(): Promise<void> {
     await cancelKind('trigger');
     await cancelKind('break');
     await cancelKind('stay');
+    await cancelKind('due');
+    await cancelKind('early');
   } catch {
     /* nothing to undo */
   }

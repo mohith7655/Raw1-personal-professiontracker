@@ -1,106 +1,166 @@
 import React from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fromMinutes, minutesOfDay } from '../lib/date';
 import { color, font, hairline, lift, radius, type } from '../theme';
 
 /**
- * Interactive Clock Dial Face TimePicker for Web & Mobile Web.
+ * The hour, on wheels you scroll.
+ *
+ * This was a clock dial face, drawn by hand, and it could not do the job. The
+ * only things on it you could touch were the twelve printed numbers, so the
+ * minutes went 00, 05, 10 and stopped — a quarter past five was reachable and
+ * seventeen minutes past was not. Worse, there was no AM and no PM anywhere on
+ * it: which half of the day you got depended on which half the field already
+ * held, so a deadline at nine in the morning could not be moved to nine at
+ * night at all.
+ *
+ * Wheels instead, which is what the platform's own alarm clock uses and what
+ * `TimePicker` now asks Android for — `display: 'spinner'`. Every minute is
+ * reachable, the halves of the day are a column of their own, and scrolling
+ * past your answer costs a flick rather than a re-aimed drag.
+ *
+ * Web resolves this file in place of `TimePicker.tsx`; the two share a
+ * contract — `value` and `onConfirm` speak 24-hour `HH:MM`, whatever the
+ * wheels are showing.
  */
 export function TimePicker({
   title,
   value,
+  hour12 = false,
   onCancel,
   onConfirm,
 }: {
   title: string;
   /** HH:MM */
   value: string;
+  /** Whether the wheels carry an AM/PM column — see `TimePicker`. */
+  hour12?: boolean;
   onCancel: () => void;
   onConfirm: (time: string) => void;
 }) {
   const insets = useSafeAreaInsets();
-  const [totalMinutes, setTotalMinutes] = React.useState(() => minutesOfDay(value));
-  const [mode, setMode] = React.useState<'hours' | 'minutes'>('hours');
+  const start = minutesOfDay(value);
 
-  const hour = Math.floor(totalMinutes / 60);
-  const minute = totalMinutes % 60;
+  const [hour, setHour] = React.useState(Math.floor(start / 60));
+  const [minute, setMinute] = React.useState(start % 60);
 
-  const setHour = (h: number) => {
-    setTotalMinutes(h * 60 + minute);
-    // After picking hour, auto switch to minute selection
-    setMode('minutes');
-  };
+  /**
+   * The two halves of the day, held apart from the hour.
+   *
+   * On a 12-hour face the hour column runs 1–12 and says nothing about which
+   * half it means, so the half has to be its own answer. Derived from the hour
+   * at the start and independent afterwards: moving from 11 to 12 should not
+   * silently change the afternoon into the morning.
+   */
+  const [pm, setPm] = React.useState(hour >= 12);
 
-  const setMinute = (m: number) => {
-    setTotalMinutes(hour * 60 + m);
+  /** The hours on the wheel: 1–12 on a clock face, 0–23 otherwise. */
+  const hours = React.useMemo(
+    () => (hour12 ? Array.from({ length: 12 }, (_, i) => i + 1) : Array.from({ length: 24 }, (_, i) => i)),
+    [hour12],
+  );
+  const minutes = React.useMemo(() => Array.from({ length: 60 }, (_, i) => i), []);
+
+  /** Where the hour column sits, in its own numbering. */
+  const shown = hour12 ? (hour % 12 === 0 ? 12 : hour % 12) : hour;
+
+  /** Back to the one number this component exists to produce. */
+  const settle = (nextShown: number, nextPm: boolean) => {
+    if (!hour12) return nextShown;
+    if (nextShown === 12) return nextPm ? 12 : 0;
+    return nextPm ? nextShown + 12 : nextShown;
   };
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
       <View style={styles.root}>
-        <Pressable style={styles.scrim} onPress={onCancel} accessibilityRole="button" />
+        <Pressable
+          style={styles.scrim}
+          onPress={onCancel}
+          accessibilityRole="button"
+          accessibilityLabel="Close without setting a time"
+        />
 
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
           <View style={styles.grip} />
           <Text style={styles.title}>{title}</Text>
 
-          {/* Time Display Header */}
-          <View style={styles.timeDisplay}>
-            <Pressable onPress={() => setMode('hours')}>
-              <Text style={[styles.timeUnit, mode === 'hours' && styles.timeUnitActive]}>
-                {String(hour).padStart(2, '0')}
-              </Text>
-            </Pressable>
-            <Text style={styles.timeColon}>:</Text>
-            <Pressable onPress={() => setMode('minutes')}>
-              <Text style={[styles.timeUnit, mode === 'minutes' && styles.timeUnitActive]}>
-                {String(minute).padStart(2, '0')}
-              </Text>
-            </Pressable>
-          </View>
+          {/* What the wheels are pointing at, read back big. The wheels
+              themselves are a column of numbers with one of them centred, and
+              a line of the answer above them is what makes it unambiguous
+              which one that is. */}
+          <Text
+            style={styles.readout}
+            accessibilityLabel={`${shown}:${String(minute).padStart(2, '0')}${
+              hour12 ? (pm ? ' PM' : ' AM') : ''
+            }`}
+          >
+            {hour12 ? shown : String(shown).padStart(2, '0')}:{String(minute).padStart(2, '0')}
+            {hour12 ? (pm ? ' PM' : ' AM') : ''}
+          </Text>
 
-          {/* Mode Switcher */}
-          <View style={styles.modeTabs}>
-            <Pressable
-              onPress={() => setMode('hours')}
-              style={[styles.modeTab, mode === 'hours' && styles.modeTabActive]}
-            >
-              <Text style={[styles.modeTabText, mode === 'hours' && styles.modeTabTextActive]}>
-                Hours
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setMode('minutes')}
-              style={[styles.modeTab, mode === 'minutes' && styles.modeTabActive]}
-            >
-              <Text style={[styles.modeTabText, mode === 'minutes' && styles.modeTabTextActive]}>
-                Minutes
-              </Text>
-            </Pressable>
-          </View>
+          <View style={styles.wheels}>
+            {/* The band across the middle, behind the columns: the wheels have
+                no edges of their own, so without it "which one is chosen" is a
+                question of whether a number looks vertically centred. */}
+            <View style={styles.window} pointerEvents="none" />
 
-          {/* Clock Dial Face */}
-          <View style={styles.clockContainer}>
-            <ClockDial
-              mode={mode}
-              selectedHour={hour}
-              selectedMinute={minute}
-              onSelectHour={setHour}
-              onSelectMinute={setMinute}
+            <Wheel
+              label="Hour"
+              items={hours}
+              value={shown}
+              format={(n) => (hour12 ? String(n) : String(n).padStart(2, '0'))}
+              onChange={(next) => setHour(settle(next, pm))}
             />
+            <Text style={styles.colon}>:</Text>
+            <Wheel
+              label="Minute"
+              items={minutes}
+              value={minute}
+              format={(n) => String(n).padStart(2, '0')}
+              onChange={setMinute}
+            />
+            {hour12 && (
+              <Wheel
+                label="Morning or afternoon"
+                items={[0, 1]}
+                value={pm ? 1 : 0}
+                format={(n) => (n === 1 ? 'PM' : 'AM')}
+                onChange={(next) => {
+                  const nextPm = next === 1;
+                  setPm(nextPm);
+                  setHour(settle(shown, nextPm));
+                }}
+              />
+            )}
           </View>
 
-          {/* Action Buttons */}
-          <View style={styles.actions}>
-            <Pressable onPress={onCancel} style={styles.cancelBtn}>
-              <Text style={styles.cancelText}>Cancel</Text>
+          <View style={styles.foot}>
+            <Pressable
+              onPress={onCancel}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>Cancel</Text>
             </Pressable>
             <Pressable
-              onPress={() => onConfirm(fromMinutes(totalMinutes))}
-              style={styles.confirmBtn}
+              onPress={() => onConfirm(fromMinutes(hour * 60 + minute))}
+              accessibilityRole="button"
+              accessibilityLabel="Set time"
+              style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
             >
-              <Text style={styles.confirmText}>Set time</Text>
+              <Text style={styles.primaryText}>Set time</Text>
             </Pressable>
           </View>
         </View>
@@ -109,246 +169,154 @@ export function TimePicker({
   );
 }
 
-function ClockDial({
-  mode,
-  selectedHour,
-  selectedMinute,
-  onSelectHour,
-  onSelectMinute,
+/** How tall one number is. The window and the padding are both built from it. */
+const ITEM = 40;
+/** Rows of empty space above and below, so the ends can reach the middle. */
+const PAD = ITEM * 2;
+
+/**
+ * One column of numbers, snapped to whichever is in the middle.
+ *
+ * `onMomentumScrollEnd` rather than `onScroll`: a column reporting every value
+ * it slides past would set the hour forty times on the way to the one you
+ * meant, and each of those is a re-render under the thumb doing the scrolling.
+ * `onScrollEndDrag` covers the slow drag that never gets momentum, which
+ * otherwise ends with the wheel showing one number and the readout another.
+ */
+function Wheel({
+  label,
+  items,
+  value,
+  format,
+  onChange,
 }: {
-  mode: 'hours' | 'minutes';
-  selectedHour: number;
-  selectedMinute: number;
-  onSelectHour: (h: number) => void;
-  onSelectMinute: (m: number) => void;
+  label: string;
+  items: number[];
+  value: number;
+  format: (n: number) => string;
+  onChange: (next: number) => void;
 }) {
-  const isHours = mode === 'hours';
-  const size = 220;
-  const center = size / 2;
-  const radiusOuter = 82;
+  const list = React.useRef<ScrollView>(null);
+  const at = Math.max(0, items.indexOf(value));
 
-  const items = isHours
-    ? [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    : [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+  // Put the current value under the window on the way in, and whenever it is
+  // changed from outside — picking PM moves the hour, and the hour column has
+  // to follow it rather than sit on a number nothing agrees with.
+  React.useEffect(() => {
+    list.current?.scrollTo({ y: at * ITEM, animated: false });
+  }, [at]);
 
-  const activeVal = isHours ? (selectedHour % 12 === 0 ? 12 : selectedHour % 12) : Math.round(selectedMinute / 5) * 5;
-  const activeIdx = items.indexOf(activeVal >= 0 ? activeVal : items[0]);
-
-  const angleDeg = (activeIdx * (360 / items.length) - 90);
-  const angleRad = (angleDeg * Math.PI) / 180;
-  const handX = center + radiusOuter * Math.cos(angleRad);
-  const handY = center + radiusOuter * Math.sin(angleRad);
+  const settle = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const index = Math.round(e.nativeEvent.contentOffset.y / ITEM);
+    const next = items[Math.min(items.length - 1, Math.max(0, index))];
+    if (next !== undefined && next !== value) onChange(next);
+  };
 
   return (
-    <View style={[styles.clockDial, { width: size, height: size }]}>
-      <View style={[styles.centerHub, { left: center - 4, top: center - 4 }]} />
-
-      <View
-        style={[
-          styles.handLine,
-          {
-            left: center,
-            top: center,
-            width: radiusOuter,
-            transform: [
-              { translateY: -1.5 },
-              { rotate: `${angleDeg + 90}deg` },
-            ],
-          },
-        ]}
-      />
-      <View
-        style={[
-          styles.handCircle,
-          {
-            left: handX - 16,
-            top: handY - 16,
-          },
-        ]}
-      />
-
-      {items.map((val, idx) => {
-        const itemAngle = (idx * (360 / items.length) - 90) * (Math.PI / 180);
-        const x = center + radiusOuter * Math.cos(itemAngle);
-        const y = center + radiusOuter * Math.sin(itemAngle);
-        const isSelected = isHours
-          ? (selectedHour % 12 === val % 12)
-          : (Math.round(selectedMinute / 5) * 5 === val);
-
-        return (
-          <Pressable
-            key={val}
-            onPress={() => {
-              if (isHours) {
-                const isPm = selectedHour >= 12;
-                let targetH = val;
-                if (val === 12) targetH = isPm ? 12 : 0;
-                else if (isPm) targetH = val + 12;
-                onSelectHour(targetH);
-              } else {
-                onSelectMinute(val);
-              }
-            }}
-            style={[
-              styles.clockNum,
-              {
-                left: x - 16,
-                top: y - 16,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.clockNumText,
-                isSelected && styles.clockNumTextSelected,
-              ]}
-            >
-              {isHours ? val : String(val).padStart(2, '0')}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
+    <ScrollView
+      ref={list}
+      accessibilityLabel={label}
+      showsVerticalScrollIndicator={false}
+      snapToInterval={ITEM}
+      decelerationRate="fast"
+      onMomentumScrollEnd={settle}
+      onScrollEndDrag={settle}
+      style={styles.wheel}
+      contentContainerStyle={{ paddingVertical: PAD }}
+    >
+      {items.map((n) => (
+        <Pressable
+          key={n}
+          // Tappable as well as scrollable: the number two above the middle is
+          // a thing people aim at directly, and a column that only answers to
+          // a flick makes them flick until it lands.
+          onPress={() => onChange(n)}
+          accessibilityRole="button"
+          accessibilityLabel={`${label} ${format(n)}`}
+          style={styles.item}
+        >
+          <Text style={[styles.itemText, n === value && styles.itemTextOn]}>{format(n)}</Text>
+        </Pressable>
+      ))}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.35)' },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(17,24,39,0.42)' },
   sheet: {
     backgroundColor: color.card,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    ...lift.float,
   },
   grip: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: color.line,
     alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: radius.full,
+    backgroundColor: color.line,
     marginBottom: 10,
   },
-  title: { ...type.body, fontFamily: font.semibold, textAlign: 'center' },
-
-  timeDisplay: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 6,
-  },
-  timeUnit: {
-    fontFamily: font.bold,
-    fontSize: 42,
-    color: color.inkSoft,
-    paddingHorizontal: 6,
-  },
-  timeUnitActive: {
+  title: { ...type.body, fontFamily: font.semibold, color: color.ink, textAlign: 'center' },
+  readout: {
+    ...type.h2,
     color: color.primary,
-    backgroundColor: color.primaryFixed,
-    borderRadius: radius.md,
-  },
-  timeColon: {
-    fontFamily: font.bold,
-    fontSize: 40,
-    color: color.inkSoft,
+    textAlign: 'center',
+    paddingTop: 6,
+    paddingBottom: 10,
   },
 
-  modeTabs: {
+  wheels: {
     flexDirection: 'row',
-    backgroundColor: color.surface,
-    borderRadius: radius.lg,
-    padding: 3,
-    width: '100%',
-    maxWidth: 220,
-    marginBottom: 14,
-  },
-  modeTab: {
-    flex: 1,
-    paddingVertical: 6,
-    alignItems: 'center',
-    borderRadius: radius.md - 2,
-  },
-  modeTabActive: {
-    backgroundColor: color.card,
-    ...lift.card,
-  },
-  modeTabText: { ...type.small, fontSize: 12, color: color.inkSoft },
-  modeTabTextActive: { fontFamily: font.semibold, color: color.primaryInk },
-
-  clockContainer: {
-    alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: 6,
+    alignItems: 'center',
+    gap: 4,
+    height: ITEM * 5,
   },
-  clockDial: {
-    borderRadius: 110,
-    backgroundColor: color.surface,
-    position: 'relative',
+  /** The band the chosen number sits in — see the note where it is drawn. */
+  window: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: ITEM * 2,
+    height: ITEM,
+    borderRadius: radius.md,
+    backgroundColor: color.sunken,
+  },
+  wheel: { height: ITEM * 5 },
+  colon: { ...type.h2, color: color.inkFaint, paddingBottom: 4 },
+  item: { height: ITEM, minWidth: 56, alignItems: 'center', justifyContent: 'center' },
+  itemText: { ...type.body, fontSize: 19, color: color.inkFaint },
+  itemTextOn: { color: color.ink, fontFamily: font.semibold },
+
+  foot: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingTop: 14,
+    borderTopWidth: hairline.borderWidth,
+    borderTopColor: color.line,
+  },
+  secondary: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderRadius: radius.lg,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
   },
-  centerHub: {
-    position: 'absolute',
-    width: 8,
-    height: 8,
-    borderRadius: radius.xs,
-    backgroundColor: color.primary,
-    zIndex: 3,
-  },
-  handLine: {
-    position: 'absolute',
-    height: 3,
-    backgroundColor: color.primary,
-    zIndex: 2,
-  },
-  handCircle: {
-    position: 'absolute',
-    width: 32,
-    height: 32,
-    borderRadius: radius.xl,
-    backgroundColor: color.primary,
-    zIndex: 2,
-    opacity: 0.3,
-  },
-  clockNum: {
-    position: 'absolute',
-    width: 32,
-    height: 32,
-    borderRadius: radius.xl,
+  secondaryText: { ...type.body, fontFamily: font.medium, color: color.inkSoft },
+  primary: {
+    flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 4,
+    paddingVertical: 13,
+    borderRadius: radius.lg,
+    backgroundColor: color.primary,
   },
-  clockNumText: {
-    ...type.body,
-    fontSize: 14,
-    fontFamily: font.medium,
-    color: color.ink,
-  },
-  clockNumTextSelected: {
-    fontFamily: font.bold,
-    color: color.primaryInk,
-  },
+  primaryText: { ...type.body, fontFamily: font.semibold, color: color.onAccent },
 
-  actions: { flexDirection: 'row', gap: 10, marginTop: 16, width: '100%' },
-  cancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: radius.lg,
-    alignItems: 'center',
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  cancelText: { ...type.button, fontSize: 14, color: color.ink },
-  confirmBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: radius.lg,
-    alignItems: 'center',
-    backgroundColor: color.primary,
-  },
-  confirmText: { ...type.button, fontSize: 14, color: color.onAccent },
+  pressed: { opacity: 0.6 },
 });

@@ -2,6 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Polyline, Rect } from 'react-native-svg';
 import { Blank, Card, Pill, StatGrid, type Stat } from '../components/ui';
+import { useFloatingChromeScroll } from '../components/FloatingChrome';
 import { toast } from '../components/Toast';
 import { dayKey, hoursLabel, todayLabel } from '../lib/date';
 import { band, baselineOf, readiness } from '../lib/health';
@@ -22,6 +23,7 @@ import { ConnectHealth } from '../components/ConnectHealth';
  * unmeasured figure is greyed rather than dressed up as a reading.
  */
 export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
+  const { onScroll } = useFloatingChromeScroll();
   const state = useStore();
   const today = dayKey();
 
@@ -87,6 +89,8 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
       style={styles.scroll}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
     >
       <View style={styles.head}>
         <View style={styles.headText}>

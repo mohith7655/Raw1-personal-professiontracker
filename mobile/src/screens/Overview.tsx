@@ -8,7 +8,7 @@ import { agoLabel, fromMinutes, hoursLabel, todayLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
 import { pendingPrompts } from '../lib/prompts';
 import { mealStats, RANGE_LABEL, rangeDays, sleepStats, type Range } from '../lib/range';
-import { cancelFollowUp } from '../notify';
+import { cancelFollowUp, settleTask } from '../notify';
 import {
   actions,
   dueFollowUps,
@@ -187,7 +187,7 @@ export function Overview({
                 tasks.map((task) => (
                   <Pressable
                     key={task.id}
-                    onPress={() => actions.toggleTask(task.id)}
+                    onPress={() => void settleTask(task.id)}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: task.done }}
                     style={styles.line}

@@ -9,18 +9,37 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ConversationEntryTools } from '../components/ConversationEntryTools';
 import { FilingPicker } from '../components/FilingPicker';
 import { Listener } from '../components/Listener';
 import { MicButton } from '../components/MicButton';
+import { DueSheet } from '../components/DueSheet';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { TalkField, TalkLine, TalkMic, talk } from '../components/Talk';
 import { toast } from '../components/Toast';
 import { composeEntry, isApiConfigured, nextQuestion, type Turn } from '../ai';
-import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
-import { fileEntry } from '../lib/fileEntry';
+import {
+  captureEntryLocation,
+  placeAt,
+  saveEntryLocation,
+  type EntryPlace,
+} from '../lib/entryLocation';
+import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
+import { fileEntry, objectTimelineKindFor, OWEABLE } from '../lib/fileEntry';
+import { earlyLabel, owedLabel, splitDue } from '../lib/deadline';
 import { hush, say, type Said } from '../speech';
-import { useStore } from '../store';
+import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
-import { categoriesOf, tagsIn, TYPE_LABEL, type Template } from '../types';
+import {
+  categoriesOf,
+  PRIORITY_LABEL,
+  repeatLabel,
+  tagsIn,
+  TYPE_LABEL,
+  type Dated,
+  type EntryType,
+  type Template,
+} from '../types';
 import { joinDraft } from '../voice';
 
 /**
@@ -69,6 +88,7 @@ export function InterviewScreen({
   tagIds: filed,
   handsFree = false,
   onDone,
+  onConversationDepthChange,
 }: {
   template: Template;
   /**
@@ -95,9 +115,11 @@ export function InterviewScreen({
    * the Templates screen was started by somebody already reading the screen —
    * usually to see whether what they just wrote works — and taking the
    * keyboard away from them there would be taking away the way they test it.
-   */
+  */
   handsFree?: boolean;
   onDone: () => void;
+  /** Lets the shared host grow as answers join the interview. */
+  onConversationDepthChange?: (depth: number) => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
@@ -128,6 +150,37 @@ export function InterviewScreen({
   const [listeningTo, setListeningTo] = React.useState<number | null>(null);
   /** Whether it is being read out right now — see the speaker on the question. */
   const [speaking, setSpeaking] = React.useState(false);
+  /**
+   * Which turn the microphone is open for, or null for a closed one.
+   *
+   * A number rather than a flag, because it is also the listener's key: a new
+   * turn has to mount a *new* recorder, and mounting is what opens the
+   * microphone. The same shape the assistant uses — see `Listener`.
+   */
+  const [ear, setEar] = React.useState<number | null>(null);
+  /**
+   * When the entry is owed by, where it is a kind that can owe anything.
+   *
+   * A run of a template files a task or an idea like any other, and those
+   * carry a deadline everywhere else in the app — the composer, the edit
+   * sheet, both of the assistant's loops. This was the one way in that could
+   * not, so a task spoken into a template landed undated and had to be found
+   * and dated again afterwards. Asked here, beside the filing, because the two
+   * are the same question: where does this go, and when is it owed.
+   */
+  const [owed, setOwed] = React.useState<Dated>({});
+  /**
+   * What it files as, which starts as the template's kind and need not stay.
+   *
+   * A template is written as one kind and run by somebody who has just thought
+   * of something else: three sentences into an idea it turns out to be a thing
+   * you have to do on Thursday. Held as state rather than read off the
+   * template, so the row of tools under the microphone can move it — see
+   * `ConversationEntryTools` — and so the deadline that only a task can carry appears the
+   * moment it is a task.
+   */
+  const [kind, setKind] = React.useState<EntryType>(template.type);
+  const [asking, setAsking] = React.useState(false);
 
   /** The tidied entry, once there is one to file. */
   const [title, setTitle] = React.useState('');
@@ -149,8 +202,17 @@ export function InterviewScreen({
    */
   const [note, setNote] = React.useState('');
   const [tagIds, setTagIds] = React.useState<string[]>(filed ?? []);
+  /** A location is staged with the interview and written only with its entry. */
+  const [place, setPlace] = React.useState<EntryPlace | null>(null);
+  const [locating, setLocating] = React.useState(false);
 
   const scroller = React.useRef<ScrollView>(null);
+
+  // A completed exchange is a question plus its answer. The final filing form
+  // needs the maximum available sheet height rather than a conversation slot.
+  React.useEffect(() => {
+    onConversationDepthChange?.(phase === 'filing' ? 6 : turns.length * 2);
+  }, [onConversationDepthChange, phase, turns.length]);
 
   /**
    * Nothing is left talking behind a screen that has gone.
@@ -222,7 +284,7 @@ export function InterviewScreen({
       }
 
       setPhase('composing');
-      const out = await composeEntry({ subject: template.type, turns: answered });
+      const out = await composeEntry({ subject: kind, turns: answered });
       setTitle(out?.title ?? '');
       // Every question, with the answer it got, rather than the model's one
       // paragraph made out of them.
@@ -238,7 +300,7 @@ export function InterviewScreen({
       setText(asAsked(answered));
       setPhase('filing');
     },
-    [onDone, template.type],
+    [kind, onDone],
   );
 
   /**
@@ -323,6 +385,26 @@ export function InterviewScreen({
     void advance(sofar, asked);
   };
 
+  const locate = async () => {
+    if (locating) return;
+    setLocating(true);
+    try {
+      const at = await captureEntryLocation();
+      if (!at) {
+        toast('No location fix. Allow location, then try again outdoors.');
+        return;
+      }
+      const known = placeAt(state.places, at);
+      setPlace(
+        known
+          ? { id: known.id, label: known.name }
+          : { pending: at, label: at.address ?? 'Current location' },
+      );
+    } finally {
+      setLocating(false);
+    }
+  };
+
   const save = () => {
     const body = text.trim();
     if (!body) {
@@ -343,36 +425,90 @@ export function InterviewScreen({
     // entry is the record of what was said; a line typed afterwards is an
     // annotation on that record, and a reader coming back in a month should be
     // able to tell which half they said out loud.
-    fileEntry(template.type, named, {
+    const entryId = fileEntry(kind, named, {
       tagIds: tagIds.length > 0 ? tagIds : undefined,
       aside: note.trim() || undefined,
+      // Dropped by the kinds that cannot owe anything — see `fileEntry`.
+      owed,
+      // Stamped on the day it is owed where there is one, which is what every
+      // other way into the journal does with a deadline.
+      on: owed.due !== undefined ? splitDue(owed.due).date : undefined,
+      // An interview is answered out loud — see `EntrySource`. The typed note
+      // beside it rides as `aside` and is already marked as the annotation it
+      // is, so the record itself is honestly all transcript.
+      source: 'voice',
     });
-    toast(`Filed as ${TYPE_LABEL[template.type].toLowerCase()}.`);
+    const savedPlaceId =
+      place && 'id' in place
+        ? place.id
+        : place
+          ? saveEntryLocation(state.places, place.pending, title.trim() || named).id
+          : undefined;
+    if (savedPlaceId) {
+      actions.setEntryPlace(objectTimelineKindFor(kind), entryId, savedPlaceId);
+    }
+    toast(`Filed as ${TYPE_LABEL[kind].toLowerCase()}.`);
     onDone();
   };
 
+  /** Every question already answered, and the one being asked, as lines. */
+  const spoken = (
+    <>
+      {turns.map((turn, i) => (
+        <React.Fragment key={`turn:${i}`}>
+          <TalkLine who="them" text={turn.q} />
+          {!!turn.a && <TalkLine who="you" text={turn.a} />}
+        </React.Fragment>
+      ))}
+    </>
+  );
+
   return (
-    <View style={styles.root}>
-      <ScreenHeader title={template.label} onBack={onDone} compact />
+    <View style={talk.root}>
+      <ScreenHeader
+        title={template.label}
+        onBack={onDone}
+        compact
+        /* How far through. The one thing a voice cannot say about itself, and
+           the thing the old card left out entirely — see `logKind` on the
+           assistant, which says the same for an entry being taken down. */
+        right={
+          phase === 'filing' ? (
+            <Text style={styles.count}>Filing it</Text>
+          ) : (
+            <Text style={styles.count}>
+              {`${Math.min(turns.length + 1, template.questions.length)} of ${
+                template.questions.length
+              }`}
+            </Text>
+          )
+        }
+      />
 
       <ScrollView
         ref={scroller}
-        style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+        testID="interview-said"
+        style={talk.body}
+        contentContainerStyle={[
+          styles.content,
+          /* While there is a conversation, it sits on the footer and grows
+             upward — see `rising`. The filing card is not a conversation: it
+             is a form, and a form that starts halfway down the page and
+             climbs as you fill it in is a page you cannot read. */
+          phase !== 'filing' && styles.rising,
+          { paddingBottom: insets.bottom + 24 },
+        ]}
         keyboardShouldPersistTaps="handled"
         onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}
         showsVerticalScrollIndicator={false}
       >
-        {/* What has been said, so the next answer can be given in the light of
-            it. Quiet, because it is context rather than the thing in hand. */}
-        {turns.map((turn, i) => (
-          <View key={`turn:${i}`} style={styles.turn}>
-            <Text style={styles.said} numberOfLines={3}>
-              {turn.q}
-            </Text>
-            <Text style={styles.heard}>{turn.a}</Text>
-          </View>
-        ))}
+        {/* Everything said so far, in the shape the assistant says it: the
+            template's questions on the left, your answers on the right. It was
+            a stack of grey pairs above a bordered card, so the question in hand
+            looked like a different kind of object from the four before it —
+            and the interview is the same act as the conversation, read off a
+            script. See `Talk`. */}
+        {spoken}
 
         {phase === 'filing' ? (
           <View style={styles.filingCard}>
@@ -415,7 +551,9 @@ export function InterviewScreen({
               tags={offeredTags(tagsIn(state.tags, 'question'))}
               categoryId={chosenCategory(state, tagIds)}
               tagIds={tagIds}
+              onCreateTag={(label) => makeLabel(label, chosenCategory(state, tagIds))}
               locked={false}
+              alwaysOpen
               onCategory={(categoryId) => setTagIds(withCategory(state, tagIds, categoryId))}
               onToggleTag={(tagId) =>
                 setTagIds((on) =>
@@ -424,145 +562,76 @@ export function InterviewScreen({
               }
             />
 
+            {/* And when it is owed, for the kinds that can owe anything. The
+                same sheet the composer opens, so a deadline set at the end of
+                a spoken run is the same object as one set by thumb. */}
+            {OWEABLE.has(kind) && (
+              <>
+                <Text style={styles.eyebrow}>WHEN IT IS OWED</Text>
+                <Pressable
+                  onPress={() => setAsking(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    owed.due !== undefined
+                      ? `Due ${owedLabel(owed)} — change it`
+                      : 'Set when it is owed'
+                  }
+                  style={({ pressed }) => [styles.owed, pressed && styles.pressed]}
+                >
+                  <Text style={[styles.owedText, owed.due === undefined && styles.owedNone]}>
+                    {owed.due !== undefined ? `Due ${owedLabel(owed)}` : 'No deadline'}
+                  </Text>
+                  {(!!owed.early || !!owed.repeat || !!owed.priority) && (
+                    <Text style={styles.owedNote}>
+                      {[
+                        owed.early ? earlyLabel(owed.early) : '',
+                        owed.repeat ? repeatLabel(owed.repeat) : '',
+                        owed.priority ? `${PRIORITY_LABEL[owed.priority]} priority` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                  )}
+                </Pressable>
+              </>
+            )}
+
             <Pressable
               onPress={save}
               accessibilityRole="button"
-              accessibilityLabel={`Save as ${TYPE_LABEL[template.type]}`}
+              accessibilityLabel={`Save as ${TYPE_LABEL[kind]}`}
               style={styles.save}
             >
-              <Text style={styles.saveText}>Save as {TYPE_LABEL[template.type]}</Text>
+              <Text style={styles.saveText}>Save as {TYPE_LABEL[kind]}</Text>
             </Pressable>
           </View>
-        ) : (
-          <View style={styles.askCard}>
-            {phase === 'composing' ? (
-              <View style={styles.thinking}>
-                <ActivityIndicator color={color.primary} />
-                <Text style={styles.thinkingText}>Writing it up…</Text>
-              </View>
-            ) : (
-              <>
-                <View style={styles.questionHead}>
-                  {/* The speaker is the control, not a badge. Hearing a
-                      question again is the commonest thing to want of a
-                      spoken interview — the phone was in a pocket, someone
-                      talked over it — and it is also the way to find out
-                      whether the voice works at all. */}
-                  <Pressable
-                    onPress={() => void speakOut(question)}
-                    disabled={speaking || !question}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel={speaking ? 'Reading it out' : 'Read this question out'}
-                    style={({ pressed }) => [pressed && styles.pressed]}
-                  >
-                    <Text style={styles.voiceMark}>
-                      {speaking ? '🔉' : said === 'spoke' ? '🔊' : '🔇'}
-                    </Text>
-                  </Pressable>
-                  <Text style={styles.question}>{question || '…'}</Text>
-                </View>
-
-                {/* Why it is quiet, where it is quiet. Both of these are
-                    configuration rather than failure, and neither is anything
-                    the reader can do from in here — so it is said once, small,
-                    and the interview carries on unspoken. */}
-                {said !== 'spoke' && !speaking && (
-                  <Text style={styles.mute}>
-                    {said === 'no-server'
-                      ? 'No server set for this build, so nothing can be read out.'
-                      : 'The server has no voice endpoint yet — deploy it and this will speak.'}
-                  </Text>
-                )}
-
-                {phase === 'asking' ? (
-                  <View style={styles.thinking}>
-                    <ActivityIndicator color={color.primary} />
-                    <Text style={styles.thinkingText}>Thinking of the next one…</Text>
-                  </View>
-                ) : handsFree ? (
-                  /* Nothing to press, and nothing to type into. The run was
-                     started by holding a button, which is what somebody does
-                     when their hands are busy — putting a keyboard in front of
-                     them here would be answering a gesture with a form.
-
-                     Keyed on the turn: a new question mounts a new listener,
-                     and mounting is what starts it. See `Listener`. */
-                  <>
-                    {listeningTo !== null ? (
-                      <Listener key={`turn:${listeningTo}`} onHeard={heard} />
-                    ) : (
-                      <View style={styles.thinking}>
-                        <ActivityIndicator color={color.primary} />
-                        <Text style={styles.thinkingText}>Reading it out…</Text>
-                      </View>
-                    )}
-
-                    {/* The only control in a hands-free run, and it is the way
-                        out rather than the way on: leaving by the back arrow
-                        throws the interview away, and an idea three questions
-                        in is worth more than that. */}
-                    <Pressable
-                      onPress={() => void finish([...turns, { q: question, a: '' }])}
-                      accessibilityRole="button"
-                      accessibilityLabel="Stop here and file what has been said"
-                      hitSlop={8}
-                      style={({ pressed }) => [styles.stopRow, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.stop}>Enough</Text>
-                    </Pressable>
-                  </>
-                ) : (
-                  <>
-                    <TextInput
-                      value={draft}
-                      onChangeText={setDraft}
-                      multiline
-                      placeholder="Say it or type it"
-                      placeholderTextColor={color.inkFaint}
-                      style={styles.answerInput}
-                    />
-                    <View style={styles.answerRow}>
-                      {/* The question stops being read the moment the
-                          microphone opens. `say` resolves on the end of the
-                          clip so a recorder can be opened after it, but the
-                          answer is offered while it is still talking — and
-                          somebody who already knows what to say should not
-                          have to wait out the voice, or record it. */}
-                      <MicButton
-                        onText={(said) => setDraft((was) => joinDraft(was, said))}
-                        onOpen={() => {
-                          hush();
-                          setSpeaking(false);
-                        }}
-                      />
-                      {/* A way out that keeps what was said. Leaving by the
-                          back arrow throws the interview away, and an idea
-                          three questions in is worth more than that. */}
-                      <Pressable
-                        onPress={() => void finish([...turns, { q: question, a: draft.trim() }])}
-                        accessibilityRole="button"
-                        accessibilityLabel="Stop here and file what has been said"
-                        hitSlop={8}
-                        style={({ pressed }) => [pressed && styles.pressed]}
-                      >
-                        <Text style={styles.stop}>Enough</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={answer}
-                        disabled={!draft.trim()}
-                        accessibilityRole="button"
-                        accessibilityLabel="Answer, and hear the next question"
-                        style={[styles.next, !draft.trim() && styles.nextOff]}
-                      >
-                        <Text style={styles.nextText}>Next →</Text>
-                      </Pressable>
-                    </View>
-                  </>
-                )}
-              </>
-            )}
+        ) : phase === 'composing' ? (
+          <View style={talk.thinking}>
+            <ActivityIndicator color={color.inkFaint} />
           </View>
+        ) : (
+          <>
+            {/* The question in hand, drawn as one more line rather than as a
+                bordered card. It is the same kind of thing as the four above
+                it — something the app said — and boxing it made it read as a
+                different object entirely. */}
+            <TalkLine
+              who="them"
+              text={question || '…'}
+              // Hearing a question again is the commonest thing to want of a
+              // spoken run — the phone was in a pocket, somebody talked over
+              // it — and it is also the way to find out whether the voice
+              // works at all.
+              onPress={question ? () => void speakOut(question) : undefined}
+              label={speaking ? 'Reading it out' : 'Read this question out'}
+            />
+
+            {phase === 'asking' && (
+              <View style={talk.thinking}>
+                <ActivityIndicator color={color.inkFaint} />
+              </View>
+            )}
+          </>
         )}
 
         {/* Said once, at the foot, rather than as a banner over the question:
@@ -575,6 +644,116 @@ export function InterviewScreen({
           </Text>
         )}
       </ScrollView>
+
+      {/* The footer the assistant has: the microphone as the page's control,
+          the typed row under it for a room you cannot talk in, and one quiet
+          way out. Only while there is a question standing — the filing card
+          above carries its own Save. See `Talk`. */}
+      {phase !== 'filing' && (
+        <View style={[talk.foot, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+          {/* Why the voice is silent, where it is. Configuration rather than
+              failure, and nothing the reader can do from in here — so it is
+              said once, small, and the interview carries on unspoken. */}
+          {said !== 'spoke' && !speaking && (
+            <Text style={talk.aside}>
+              {said === 'no-server'
+                ? 'No voice on this build — it is all on screen, and typing works.'
+                : 'The voice could not be reached. Reading on screen instead.'}
+            </Text>
+          )}
+
+          {/* What this is going to be, answerable at any point rather than
+              only on the card at the end — see `ConversationEntryTools`. Above the
+              microphone, because it is about what is being said into it, and
+              because a row of chips between the microphone and the field
+              would separate the two ways of answering the same question. */}
+          <ConversationEntryTools
+            kind={kind}
+            home={template.type}
+            onKind={setKind}
+            owed={owed}
+            onOwed={setOwed}
+            tagIds={tagIds}
+            onTagIds={setTagIds}
+            place={place}
+            locating={locating}
+            onLocate={locate}
+            onClearPlace={() => setPlace(null)}
+          />
+
+          {/* Hands-free keeps the listener the run opened; tapping opens one
+              of its own. Either way it is the same recorder answering into the
+              same place, and either way the field below stays. Keyed on the
+              turn — a new question mounts a new listener, and mounting is what
+              starts it. */}
+          {handsFree && listeningTo !== null ? (
+            <Listener key={`turn:${listeningTo}`} onHeard={heard} />
+          ) : ear !== null ? (
+            <Listener
+              key={`ear:${ear}`}
+              onHeard={(spoken) => {
+                setEar(null);
+                // Quiet is a pause, not an answer: the field keeps what is in
+                // it and the question stands.
+                if (spoken?.trim()) setDraft((was) => joinDraft(was, spoken));
+              }}
+            />
+          ) : (
+            <TalkMic
+              label={speaking ? 'Stop reading it out and answer' : 'Answer out loud'}
+              hint={speaking ? 'Reading it out…' : phase === 'asking' ? 'Thinking…' : 'Tap to talk'}
+              disabled={phase === 'asking'}
+              onPress={() => {
+                // The question stops being read the moment the microphone
+                // opens: somebody who already knows what to say should not
+                // have to wait out the voice, or record it.
+                hush();
+                setSpeaking(false);
+                setEar((open) => (open ?? 0) + 1);
+              }}
+            />
+          )}
+
+          {/* Always. A run begun by holding a button was begun by somebody
+              whose hands were busy at that moment, which is not a promise that
+              they will stay busy — and a page that is listening at you with
+              nowhere to type is a page you cannot answer in a quiet room, on a
+              bad line, or when the voice cannot be reached at all. Which is
+              exactly the state this screen is in when it says so above. */}
+          <TalkField
+            value={draft}
+            onChange={(next) => {
+              setDraft(next);
+              // Typing is an answer, so the recorder waiting for a spoken one
+              // stands down: a listener that submitted on silence while
+              // somebody was still typing would file half a sentence.
+              if (next && listeningTo !== null) setListeningTo(null);
+            }}
+            onSend={answer}
+            placeholder="Or type it"
+            label="Answer this question"
+            send="Next"
+          />
+
+          {/* A way out that keeps what was said. Leaving by the back arrow
+              throws the interview away, and an idea three questions in is
+              worth more than that. */}
+          <Pressable
+            onPress={() => void finish([...turns, { q: question, a: draft.trim() }])}
+            accessibilityRole="button"
+            accessibilityLabel="Stop here and file what has been said"
+            style={({ pressed }) => [talk.quiet, pressed && styles.pressed]}
+          >
+            <Text style={talk.quietText}>Enough — file what I have said</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {/* The same sheet the composer opens. Staged: what it hands back is
+          written by this screen's own Save, beside the filing. */}
+      {asking && (
+        <DueSheet value={owed} onChange={setOwed} onClose={() => setAsking(false)} />
+      )}
     </View>
   );
 }
@@ -583,11 +762,36 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 12, gap: 10 },
+  /**
+   * The conversation stands on the microphone and rises from it.
+   *
+   * It used to hang off the header: one question at the top of the screen and
+   * four hundred empty pixels between it and the thing you answer it with,
+   * which made a run that had barely started look like a page that had failed
+   * to load. Bottom-aligned, the first question is a short block just above
+   * the microphone — about half the screen with the footer under it — and
+   * every answer pushes the stack up towards the header until it fills and
+   * scrolls. The page gets bigger as the conversation does, which is the
+   * shape every messaging app has and nobody has to be taught.
+   */
+  rising: { flexGrow: 1, justifyContent: 'flex-end' },
 
-  /** One exchange: context for the question being answered now, so it is quiet. */
-  turn: { gap: 2, paddingVertical: 6 },
-  said: { ...type.small, fontSize: 12, color: color.inkSoft, fontFamily: font.semibold },
-  heard: { ...type.body, fontSize: 14, color: color.ink },
+  /** The deadline, as one line under the filing it belongs beside. */
+  owed: {
+    gap: 2,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: radius.lg,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.card,
+  },
+  owedText: { ...type.body, fontFamily: font.semibold, color: color.ink },
+  owedNone: { fontFamily: font.regular, color: color.inkFaint },
+  owedNote: { ...type.small, fontSize: 11, color: color.inkSoft },
+
+  /** How far through, in the header's corner. */
+  count: { ...type.small, fontSize: 11, color: color.inkFaint },
 
   askCard: {
     padding: 16,

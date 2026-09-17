@@ -345,3 +345,243 @@ describe('a meeting and what it left you owing', () => {
     expect(await screen.findByDisplayValue('Rota review')).toBeOnTheScreen();
   });
 });
+
+
+/**
+ * Who a row names, on the row.
+ *
+ * It sat in the third line of a detail people skim past, so scanning a week
+ * for the afternoons involving Mohith meant reading every one of them. Drawn
+ * in the heading's own colour, which is the whole of what "a Social person"
+ * means here — the same name on a Professional entry is a Professional person.
+ */
+describe('the people on a row', () => {
+  /** A meeting written the way a spoken one is, with somebody named. */
+  const met = (who: string, category?: string) => {
+    const filed = category ? [actions.addTag(category, 'box', '#111')!.id] : undefined;
+    actions.saveSpoken(
+      [
+        {
+          type: 'meeting',
+          date: dayKey(),
+          time: '09:30',
+          text: 'Web app changes',
+          note: `With ${who} · Work`,
+        },
+      ],
+      filed,
+    );
+  };
+
+  it('says the name on the row, not only inside the detail', async () => {
+    met('mohith kumar');
+    await open();
+
+    // Bare and lower-case off a transcript, said back as a name.
+    expect(await screen.findByLabelText('Person: Mohith Kumar')).toBeOnTheScreen();
+  });
+
+  it('names them by the heading the row is filed under', async () => {
+    met('mohith kumar', 'Social');
+    await open();
+
+    // Who somebody is to you depends on which part of your life they turn up
+    // in — the same name under Professional reads as a Professional person.
+    expect(await screen.findByLabelText('Social person: Mohith Kumar')).toBeOnTheScreen();
+  });
+
+  it('draws nothing on a row that names nobody', async () => {
+    met('nobody');
+    await open();
+
+    await waitFor(() => expect(screen.getByText('Web app changes')).toBeOnTheScreen());
+    expect(screen.queryByLabelText(/^Person: /)).not.toBeOnTheScreen();
+  });
+});
+
+
+/**
+ * Names, lit up inside the words they were written in.
+ *
+ * A meeting's record is mostly prose about people, and the people in it were
+ * invisible: "the meeting was with the team, which included Juan and Nikhil"
+ * is two people written down with nothing on the page saying so. The chips at
+ * the top of the row say *who*; this says *where*.
+ */
+describe('names inside an entry', () => {
+  it('draws a name the row found as a label, in the words themselves', async () => {
+    actions.saveSpoken([
+      {
+        type: 'meeting',
+        date: dayKey(),
+        time: '09:30',
+        text: 'Caught up with Mohith about the rota',
+        note: 'With mohith kumar · Work',
+      },
+    ]);
+    await open();
+
+    // Hashed, because that is what a label looks like everywhere else in the
+    // app — the chip on the row, the picker, the filter that finds it again.
+    expect(await screen.findByText('#Mohith')).toBeOnTheScreen();
+  });
+
+  it('lights a name once it has been made a tag', async () => {
+    const work = actions.addTag('Professional', 'box', '#111')!;
+    const juan = actions.addTag('Juan', 'tag', '#222', work.id)!;
+    actions.saveSpoken(
+      [
+        {
+          type: 'meeting',
+          date: dayKey(),
+          time: '13:25',
+          text: 'The meeting was with the team, which included Juan and Harsh.',
+        },
+      ],
+      [work.id, juan.id],
+    );
+    await open();
+
+    // Juan is a tag, so Juan lights. Harsh is not, so Harsh stays prose —
+    // the page does not guess at a capitalised word.
+    expect(await screen.findByText('#Juan')).toBeOnTheScreen();
+    expect(screen.queryByText('#Harsh')).not.toBeOnTheScreen();
+  });
+
+  it('leaves an entry that names nobody exactly as it was written', async () => {
+    actions.addIdea('Reduce the file sizes on export');
+    await open();
+
+    expect(await screen.findByText('Reduce the file sizes on export')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * Whether a row is yours.
+ *
+ * Three ways into the journal — typed, spoken, filed by a rule — and once the
+ * words were on screen all three were the same grey row. "Did I write this, or
+ * did the app?" is the question that decides whether an odd-looking entry is a
+ * memory to trust or a rule to go and turn off, and the day could not answer
+ * it. If this stopped holding, an automation's output would read as testimony.
+ */
+describe('who put a row in the journal', () => {
+  it('marks something typed with the hand that wrote it', async () => {
+    actions.addIdea('A journal that asks better questions');
+    await open();
+
+    expect(await screen.findByLabelText('Written by hand')).toBeOnTheScreen();
+  });
+
+  it('marks something spoken as the transcript it is', async () => {
+    actions.saveSpoken([
+      { type: 'idea', date: dayKey(), ts: Date.now(), text: 'Ship the rota before Friday' },
+    ]);
+    await open();
+
+    expect(await screen.findByLabelText('Captured by voice')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Written by hand')).not.toBeOnTheScreen();
+  });
+
+  it('says so in the sheet as well, in words, where there is room for them', async () => {
+    actions.addTask('Book the room');
+    await open();
+
+    await fireEvent.press(await screen.findByLabelText(/^Task at/));
+    await fireEvent.press(await screen.findByLabelText('Edit or delete this task'));
+
+    // The glyph on the row and the sentence in the sheet come off one helper,
+    // so the two can never say different things about one entry.
+    expect(await screen.findByText('Written by hand')).toBeOnTheScreen();
+  });
+
+  it('claims no author on a night, which nobody wrote', async () => {
+    actions.logSleep(7, 2);
+    await open();
+
+    await screen.findByLabelText(/^Sleep at/);
+    expect(screen.queryByLabelText('Written by hand')).not.toBeOnTheScreen();
+  });
+});
+
+/**
+ * Closing a claim from the row it is read on.
+ *
+ * Ticking a task off used to be three taps — press the row, press Edit, press
+ * "Mark as done" — on a sheet whose real job is rewriting the words, and the
+ * sheet closed itself on the way out. Meanwhile every row carried a coloured
+ * dot that did nothing. The dot is the box now, and the three kinds that owe
+ * something are the three that have one. If this stopped holding, the single
+ * most frequent thing anybody does to a task would be buried in an editor
+ * again.
+ */
+describe('finishing something from the timeline', () => {
+  it('ticks a task off where it is read, without opening anything', async () => {
+    actions.addTask('Draft the welcome message');
+    await open();
+
+    await fireEvent.press(await screen.findByLabelText('Mark as done'));
+
+    await waitFor(() => expect(getState().tasks[0].done).toBe(true));
+    // And the box says so on the way back, so the row can be read as finished
+    // rather than only the journal.
+    expect(await screen.findByLabelText('Mark as not done')).toBeOnTheScreen();
+  });
+
+  it('ticks it back on, which puts the words back', async () => {
+    actions.addTask('Draft the welcome message');
+    await open();
+
+    await fireEvent.press(await screen.findByLabelText('Mark as done'));
+    await fireEvent.press(await screen.findByLabelText('Mark as not done'));
+
+    await waitFor(() => expect(getState().tasks[0].done).toBe(false));
+  });
+
+  it('strikes the words through once it is closed, and not before', async () => {
+    const task = actions.addTask('Draft the welcome message');
+    await open();
+
+    const before = await screen.findByText('Draft the welcome message');
+    expect(before).not.toHaveStyle({ textDecorationLine: 'line-through' });
+
+    actions.toggleTask(task.id);
+
+    await waitFor(() =>
+      expect(screen.getByText('Draft the welcome message')).toHaveStyle({
+        textDecorationLine: 'line-through',
+      }),
+    );
+  });
+
+  it('offers the same box on a meeting, which is turned up to', async () => {
+    actions.addMeeting('Retro 14:45');
+    await open();
+
+    await fireEvent.press(await screen.findByLabelText('Mark as attended'));
+
+    await waitFor(() => expect(getState().meetings[0].attended).toBe(true));
+  });
+
+  it('leaves the kinds that owe nothing with the dot they had', async () => {
+    // A meal you ate is not a thing you can finish, and a box beside one is a
+    // question with no answer.
+    actions.addMeal('Grain bowl', 'lunch');
+    await open();
+
+    await screen.findByLabelText(/^Meal at/);
+    expect(screen.queryByRole('checkbox')).not.toBeOnTheScreen();
+  });
+
+  it('no longer buries it in the sheet that rewrites the words', async () => {
+    actions.addTask('Draft the welcome message');
+    await open();
+
+    await fireEvent.press(await screen.findByLabelText(/^Task at/));
+    await fireEvent.press(await screen.findByLabelText('Edit or delete this task'));
+
+    // The sheet is for correcting a record; the box is for finishing one.
+    expect(await screen.findByLabelText('Entry wording')).toBeOnTheScreen();
+    expect(screen.queryByText('Mark as done')).not.toBeOnTheScreen();
+  });
+});

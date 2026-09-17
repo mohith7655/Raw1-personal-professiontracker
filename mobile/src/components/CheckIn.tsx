@@ -37,7 +37,7 @@ import { joinDraft } from '../voice';
 import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
 import { TagRow } from './TagRow';
-import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
+import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
 import { ENERGY_ANSWER_FACES, energyAnswer } from '../lib/energy';
 import { ConnectHealth } from './ConnectHealth';
 import { fileEntry as file } from '../lib/fileEntry';
@@ -976,6 +976,7 @@ function Answer({
         tags={offeredTags(tagsIn(state.tags, 'question'))}
         categoryId={chosenCategory(state, draft.tagIds)}
         tagIds={draft.tagIds}
+        onCreateTag={(label) => makeLabel(label, chosenCategory(state, draft.tagIds))}
         editing={false}
         onCategory={(categoryId) =>
           onChange({ tagIds: withCategory(state, draft.tagIds, categoryId) })

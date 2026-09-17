@@ -157,8 +157,10 @@ describe('what it asks, and what it does not', () => {
     const sorted = reviewed(
       sortedOf([seg({ id: 'x', type: 'task', text: 'Chase the invoice', dueSaid: true })]),
     );
-    expect(owedDeadlines(owedAt(sorted, 'x', undefined))).toEqual([]);
-    expect(owedDeadlines(owedAt(sorted, 'x', at('2026-09-18T18:00:00')))).toEqual([]);
+    expect(owedDeadlines(owedAt(sorted, 'x', {}))).toEqual([]);
+    expect(
+      owedDeadlines(owedAt(sorted, 'x', { due: at('2026-09-18T18:00:00'), timed: false })),
+    ).toEqual([]);
   });
 });
 
@@ -213,22 +215,44 @@ describe('answering the review out loud', () => {
 });
 
 describe('reading a deadline out of a short answer', () => {
+  /** The moment, for the cases that are only about the arithmetic. */
+  const owed = (said: string) => dueSpoken(said, NOW)?.due;
+
   it('measures a stretch of time from now', () => {
     // The number arrives through a transcript, so it is as likely to be a
     // word as a digit — somebody saying "three" transcribes as "three".
-    expect(dueSpoken('in three hours', NOW)).toBe(at('2026-09-16T17:30:00'));
-    expect(dueSpoken('in 20 minutes', NOW)).toBe(at('2026-09-16T14:50:00'));
-    expect(dueSpoken('in forty five minutes', NOW)).toBe(at('2026-09-16T15:15:00'));
-    expect(dueSpoken('in half an hour', NOW)).toBe(at('2026-09-16T15:00:00'));
-    expect(dueSpoken('in an hour', NOW)).toBe(at('2026-09-16T15:30:00'));
+    expect(owed('in three hours')).toBe(at('2026-09-16T17:30:00'));
+    expect(owed('in 20 minutes')).toBe(at('2026-09-16T14:50:00'));
+    expect(owed('in forty five minutes')).toBe(at('2026-09-16T15:15:00'));
+    expect(owed('in half an hour')).toBe(at('2026-09-16T15:00:00'));
+    expect(owed('in an hour')).toBe(at('2026-09-16T15:30:00'));
   });
 
   it('takes the days and hours people give to a direct question', () => {
-    expect(dueSpoken('tomorrow at 9:15', NOW)).toBe(at('2026-09-17T09:15:00'));
-    expect(dueSpoken('tomorrow', NOW)).toBe(at('2026-09-17T18:00:00'));
-    expect(dueSpoken('by 4pm', NOW)).toBe(at('2026-09-16T16:00:00'));
+    expect(owed('tomorrow at 9:15')).toBe(at('2026-09-17T09:15:00'));
+    expect(owed('tomorrow')).toBe(at('2026-09-17T18:00:00'));
+    expect(owed('by 4pm')).toBe(at('2026-09-16T16:00:00'));
     // Six in the morning has gone by half past two, so they meant tomorrow's.
-    expect(dueSpoken('6am', NOW)).toBe(at('2026-09-17T06:00:00'));
+    expect(owed('6am')).toBe(at('2026-09-17T06:00:00'));
+  });
+
+  it('says whether an hour was part of what was said', () => {
+    // "Tomorrow" has to resolve to a moment for anything to be scheduled
+    // against it, and the moment is six in the evening — which nobody said.
+    // Reading it back as "Tomorrow · 18:00" would be the app quoting itself.
+    expect(dueSpoken('tomorrow', NOW)).toEqual({
+      due: at('2026-09-17T18:00:00'),
+      timed: false,
+    });
+    expect(dueSpoken('tomorrow at 9:15', NOW)).toEqual({
+      due: at('2026-09-17T09:15:00'),
+      timed: true,
+    });
+    // A stretch from now names a moment as squarely as a clock time does.
+    expect(dueSpoken('in three hours', NOW)).toEqual({
+      due: at('2026-09-16T17:30:00'),
+      timed: true,
+    });
   });
 
   it('has nothing to give for a refusal, or for a sentence it cannot read', () => {
@@ -307,6 +331,61 @@ describe('writing the whole update to the journal', () => {
     // The whole point: they said "three hours from now" once, and it is on
     // the task rather than being asked for again.
     expect(getState().tasks[0].due).toBe(at('2026-09-16T17:30:00'));
+  });
+
+  it('carries the whole deadline the review settled on, not just the day', () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const app = actions.addTag('App', 'tag', '#111', work.id)!;
+
+    let sorted = reviewed(UPDATE());
+    const task = sorted.items.find((item) => item.type === 'task')!;
+    // What the sheet hands back — the same shape the composer writes. The
+    // review is the one moment somebody is looking straight at a task and
+    // thinking about when it is owed, and until now all it could hold was a
+    // date. See `DueSheet`.
+    sorted = owedAt(sorted, task.id, {
+      due: at('2026-09-18T09:00:00'),
+      timed: true,
+      early: 30,
+      repeat: 'weekdays',
+      priority: 'high',
+    });
+    sorted = withTags(withCategory(sorted, work.id), [app.id]);
+    fileSorted(sorted, NOW);
+
+    expect(getState().tasks[0]).toMatchObject({
+      due: at('2026-09-18T09:00:00'),
+      timed: true,
+      early: 30,
+      repeat: 'weekdays',
+      priority: 'high',
+    });
+  });
+
+  it('files the dated and the undated in the order they were said', () => {
+    // It used to be two writes — everything undated in a batch, then each
+    // dated task on its own at the end — which reordered a paragraph's tasks
+    // against the way it was spoken. One commit now, because `saveSpoken`
+    // carries a deadline like any other field.
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const app = actions.addTag('App', 'tag', '#111', work.id)!;
+
+    let sorted = reviewed(
+      sortedOf([
+        seg({ id: 'a', type: 'task', text: 'Chase the invoice' }),
+        seg({ id: 'b', type: 'task', text: 'Send the deck', due: at('2026-09-18T09:00:00') }),
+        seg({ id: 'c', type: 'task', text: 'Book the room' }),
+      ]),
+    );
+    sorted = withTags(withCategory(sorted, work.id), [app.id]);
+    fileSorted(sorted, NOW);
+
+    // Newest first in the store, so the list reads back reversed.
+    expect(getState().tasks.map((t) => t.text)).toEqual([
+      'Book the room',
+      'Send the deck',
+      'Chase the invoice',
+    ]);
   });
 
   it('names the meeting on everything that came out of it', () => {

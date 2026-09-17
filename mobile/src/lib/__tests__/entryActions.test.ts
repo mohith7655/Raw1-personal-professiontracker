@@ -66,6 +66,61 @@ describe('editing a record', () => {
   });
 });
 
+describe('the properties inside a journal object', () => {
+  it('saves its note, labels, and checkable lines without changing its words', () => {
+    actions.addIdea('Draft the launch plan');
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const launch = actions.addTag('Launch', 'tag', '#222', work.id)!;
+    const row = rowFor('Idea');
+
+    actions.setEntryAside('Idea', row.rowId, 'Start with the audience.');
+    actions.setEntryTagIds('Idea', row.rowId, [work.id, launch.id]);
+    actions.setEntryChecklist('Idea', row.rowId, [
+      { id: 'audience', text: 'Define the audience', checked: true },
+      { id: 'brief', text: 'Write the brief', checked: false },
+    ]);
+
+    const idea = getState().ideas[0];
+    expect(idea.text).toBe('Draft the launch plan');
+    expect(idea.aside).toBe('Start with the audience.');
+    expect(idea.tagIds).toEqual([work.id, launch.id]);
+    expect(idea.checklist).toEqual([
+      { id: 'audience', text: 'Define the audience', checked: true },
+      { id: 'brief', text: 'Write the brief', checked: false },
+    ]);
+    expect(rowFor('Idea').checklist).toHaveLength(2);
+  });
+
+  it('clears empty object fields instead of storing empty placeholders', () => {
+    actions.addTask('Send the deck');
+    const row = rowFor('Task');
+
+    actions.setEntryAside('Task', row.rowId, '   ');
+    actions.setEntryTagIds('Task', row.rowId, []);
+    actions.setEntryChecklist('Task', row.rowId, [{ id: 'blank', text: '   ', checked: false }]);
+
+    expect(getState().tasks[0]).not.toHaveProperty('aside');
+    expect(getState().tasks[0]).not.toHaveProperty('tagIds');
+    expect(getState().tasks[0]).not.toHaveProperty('checklist');
+  });
+
+  it('moves an object through the same date and time the timeline reads', () => {
+    actions.addTask('Send the deck');
+    const row = rowFor('Task');
+
+    actions.setEntryWhen('Task', row.rowId, '2026-10-01', '09:15');
+
+    expect(rowFor('Task')).toEqual(
+      expect.objectContaining({ date: '2026-10-01', time: '09:15' }),
+    );
+
+    actions.setEntryWhen('Task', row.rowId, 'not-a-day', '99:99');
+    expect(rowFor('Task')).toEqual(
+      expect.objectContaining({ date: '2026-10-01', time: '09:15' }),
+    );
+  });
+});
+
 describe('removing a record', () => {
   it('drops the one row and leaves the rest of the day', () => {
     actions.addIdea('first');

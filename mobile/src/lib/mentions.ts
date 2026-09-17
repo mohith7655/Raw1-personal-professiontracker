@@ -99,3 +99,69 @@ function dayOf(ts: number): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
 }
+
+
+// ── names, lit up inside the words they were written in ───────────────
+
+/**
+ * One stretch of an entry: plain words, or somebody's name.
+ *
+ * A record of a meeting is mostly prose about people, and the people in it
+ * were invisible — "the meeting was with the social media team, which included
+ * Juan, Nikhil, Priyanshu and Harsh" is four people written down and nothing on
+ * the page saying so. The row grew chips for them; this is the other half,
+ * which is the names lighting up where they were actually said.
+ */
+export type Run = { text: string; name?: string };
+
+/** Longer names first, so "Mohith Kumar" wins over the "Mohith" inside it. */
+const byLength = (a: string, b: string) => b.length - a.length;
+
+const escaped = (word: string) => word.replace(/[^A-Za-z0-9 ]/g, (mark) => '\\' + mark);
+
+/**
+ * Below this a name is too short to match safely.
+ *
+ * A two-letter tag — "AI", "PR" — turns up inside ordinary words and as an
+ * abbreviation far more often than it turns up as somebody's name, and a page
+ * where half the prose is lit is a page where none of it reads.
+ */
+const MIN_NAME = 3;
+
+/**
+ * An entry split into what to draw plain and what to draw as a name.
+ *
+ * Matched against a list the caller supplies rather than guessed at here: the
+ * names a row already knows about, and the labels of the tags it wears. That
+ * is the whole rule, and it is deliberately not clever — a capitalised word is
+ * not a name, and a page that decided otherwise would light up every product
+ * and weekday in the journal. See `namesIn`, which is where the guessing that
+ * *is* done lives, and which requires a cue word in front of every name.
+ *
+ * Case-insensitive to match, case-preserving to draw: the journal says
+ * "priyanshu is gonna look into AI tools" and the name on the page is the one
+ * the tag was made with.
+ */
+export function runsOf(text: string, names: string[]): Run[] {
+  const usable = [...new Set(names.filter((name) => name.trim().length >= MIN_NAME))].sort(
+    byLength,
+  );
+  if (usable.length === 0) return [{ text }];
+
+  // Bounded on both sides so "Juan" does not light inside "Juanita", and
+  // captured so the split keeps what it split on.
+  const pattern = new RegExp(`\\b(${usable.map(escaped).join('|')})\\b`, 'gi');
+
+  const out: Run[] = [];
+  let last = 0;
+  for (const hit of text.matchAll(pattern)) {
+    const at = hit.index ?? 0;
+    if (at > last) out.push({ text: text.slice(last, at) });
+    // The name as the tag spells it, not as the sentence happened to.
+    const named = usable.find((name) => name.toLowerCase() === hit[0].toLowerCase()) ?? hit[0];
+    out.push({ text: named, name: named });
+    last = at + hit[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}

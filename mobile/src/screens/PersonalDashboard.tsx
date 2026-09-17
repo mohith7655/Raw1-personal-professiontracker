@@ -4,6 +4,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { DestinationRows, type Destination } from '../components/Destinations';
 import { Triggers } from '../components/Triggers';
 import { Card } from '../components/ui';
+import { useFloatingChromeScroll } from '../components/FloatingChrome';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
 import { mentioned } from '../lib/mentions';
@@ -43,6 +44,7 @@ type Props = {
  * without it is nobody having looked.
  */
 export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
+  const { onScroll } = useFloatingChromeScroll();
   const state = useStore();
 
   const night = todayNight(state);
@@ -110,6 +112,8 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
       style={styles.scroll}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
     >
       {/* Only once the watch has actually handed something over. */}
       {sync.enabled && sync.lastAt !== null && (

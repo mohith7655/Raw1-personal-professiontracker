@@ -21,6 +21,7 @@ type Phase = 'idle' | 'recording' | 'transcribing';
 export function MicButton({
   onText,
   onOpen,
+  onLive,
   disabled,
   label = 'Speak',
 }: {
@@ -34,6 +35,16 @@ export function MicButton({
    * making the reader wait for the voice to finish before they may answer.
    */
   onOpen?: () => void;
+  /**
+   * Whether the microphone is open, for a host with something to do about it.
+   *
+   * The composer puts the filing on screen while somebody is talking: you say
+   * a paragraph and you know what it is about *as you say it*, and a category
+   * hidden behind a round button is one you go looking for a minute later when
+   * you no longer remember. Nothing here depends on it — a host that does not
+   * pass one records exactly as before.
+   */
+  onLive?: (live: boolean) => void;
   disabled?: boolean;
   /** Suppressed while recording, where the elapsed count matters more. */
   label?: string;
@@ -58,6 +69,21 @@ export function MicButton({
   // Same reason as the sink: the screen re-renders under this callback.
   const hushFirst = React.useRef(onOpen);
   hushFirst.current = onOpen;
+
+  const told = React.useRef(onLive);
+  told.current = onLive;
+
+  /**
+   * Said once per crossing, from an effect rather than from the two places
+   * that move the phase.
+   *
+   * There are three ways out of `recording` — Stop, the ceiling running out,
+   * and a throw on the way to the transcript — and a host told by only two of
+   * them is a host left showing a recording that ended.
+   */
+  React.useEffect(() => {
+    told.current?.(phase === 'recording');
+  }, [phase]);
 
   const start = React.useCallback(async () => {
     hushFirst.current?.();

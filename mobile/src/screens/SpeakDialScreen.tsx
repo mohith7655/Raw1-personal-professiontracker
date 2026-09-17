@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Checkbox } from '../components/Checkbox';
 import { Card } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
@@ -891,7 +892,9 @@ export function SpeakDialScreen({
                         pressed && styles.pressed,
                       ]}
                     >
-                      <View style={[styles.box, on && styles.boxOn]} />
+                      {/* The personal accent, because the dial is what the
+                          phone offers you rather than work you owe. */}
+                      <Checkbox on={on} tint={color.primary} size={18} />
                       <Text style={styles.pickText} numberOfLines={2}>
                         {choice.question}
                       </Text>
@@ -981,14 +984,6 @@ const styles = StyleSheet.create({
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   pickText: { ...type.body, fontSize: 14, flex: 1 },
   pickNote: { ...type.small, fontSize: 11 },
-  box: {
-    width: 18,
-    height: 18,
-    borderRadius: radius.sm,
-    borderWidth: 1.6,
-    borderColor: color.line,
-  },
-  boxOn: { backgroundColor: color.primary, borderColor: color.primary },
 
   seats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   seat: {

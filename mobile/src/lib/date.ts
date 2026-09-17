@@ -33,6 +33,17 @@ export function epochAt(date: string, hhmm: string): number {
   return new Date(y, m - 1, d, h, min, 0, 0).getTime();
 }
 
+/** Whether a string is one real local calendar day in the journal's format. */
+export function isDayKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const at = new Date(year, month - 1, day);
+  return at.getFullYear() === year && at.getMonth() === month - 1 && at.getDate() === day;
+}
+
+/** Whether a string is a 24-hour clock time that the journal can store. */
+export const isClockTime = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
 /** "2026-07-27" -> "27 JUL" */
 export function shortDate(key: string): string {
   const [, m, d] = key.split('-').map(Number);
@@ -78,6 +89,28 @@ export function agoLabel(date: string): string {
 export function minutesOfDay(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
+}
+
+/**
+ * A stored HH:MM, said the way a clock face says it: "9:00 PM".
+ *
+ * Display only. Everything is stored and compared as 24-hour `HH:MM` — that is
+ * what sorts, what the notification scheduler takes and what a day key is
+ * built from — and this is the last step before a time reaches a screen.
+ *
+ * Used on the deadline surfaces, where the picker behind them is the platform
+ * clock dial with an AM/PM switch on it: a 12-hour dial over 24-hour text is
+ * the same moment written two ways in one glance. The rest of the app still
+ * prints 24-hour, and its pickers are still 24-hour dials, so each surface is
+ * at least consistent with itself — see `TimePicker`.
+ */
+export function clockLabel(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+  const half = h < 12 ? 'AM' : 'PM';
+  // Midnight and noon are both 12 on a dial, not 0.
+  const hour = h % 12 === 0 ? 12 : h % 12;
+  return `${hour}:${pad(m)} ${half}`;
 }
 
 export function fromMinutes(total: number): string {

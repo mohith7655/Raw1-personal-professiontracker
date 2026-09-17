@@ -1,12 +1,14 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { Checkbox } from '../components/Checkbox';
 import { Card } from '../components/ui';
+import { useFloatingChromeScroll } from '../components/FloatingChrome';
 import { clockNow } from '../lib/date';
 import { actions, meetingsByTime, tsDay, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
-import { byUrgency, dueLabel, dueTone } from '../lib/deadline';
-import { cancelDeadline } from '../notify';
+import { byUrgency, dueTone, owedLabel } from '../lib/deadline';
+import { settleTask } from '../notify';
 import { PRIORITY_LABEL, PRIORITY_MARK } from '../types';
 import { dayKey } from '../lib/date';
 
@@ -21,6 +23,7 @@ import { dayKey } from '../lib/date';
  * because it is the only part you read rather than act on.
  */
 export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => void }) {
+  const { onScroll } = useFloatingChromeScroll();
   const state = useStore();
   const [draft, setDraft] = React.useState('');
 
@@ -60,6 +63,8 @@ export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => 
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
     >
       <Card style={styles.panel}>
         <Text style={type.eyebrow}>Quick capture</Text>
@@ -95,34 +100,17 @@ export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => 
           [...tasks].sort(byUrgency).map((task, i) => (
             <Pressable
               key={task.id}
-              onPress={() => {
-                // Ticking it off retires the nudge that was going to announce
-                // its deadline: a reminder for something already done is the
-                // one reminder nobody forgives.
-                if (!task.done) void cancelDeadline(task.remindId);
-                actions.toggleTask(task.id);
-              }}
+              // Ticked off, its nudges taken back, and the next one armed
+              // where it repeats — all three in one place. See `settleTask`.
+              onPress={() => void settleTask(task.id)}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: task.done }}
               accessibilityLabel={`${task.text}${
-                task.due !== undefined ? `, due ${dueLabel(task.due)}` : ''
+                task.due !== undefined ? `, due ${owedLabel(task)}` : ''
               }${task.priority ? `, ${PRIORITY_LABEL[task.priority]} priority` : ''}`}
               style={[styles.taskRow, i > 0 && styles.divided]}
             >
-              <View style={[styles.box, task.done && styles.boxOn]}>
-                {task.done && (
-                  <Svg width={12} height={12} viewBox="0 0 24 24">
-                    <Path
-                      d="M5 12.5l4.5 4.5L19 7.5"
-                      stroke={color.onAccent}
-                      strokeWidth={3}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      fill="none"
-                    />
-                  </Svg>
-                )}
-              </View>
+              <Checkbox on={task.done} />
 
               <View style={styles.taskBody}>
                 <Text style={[styles.taskText, task.done && styles.taskDone]}>{task.text}</Text>
@@ -148,13 +136,18 @@ export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => 
                     )}
                     {task.due !== undefined && (
                       <Text style={[styles.due, styles[`due_${dueTone(task.due)}`]]}>
-                        {dueLabel(task.due)}
+                        {owedLabel(task)}
                       </Text>
                     )}
                     {/* A bell means the phone will say so at the hour. Without
                         it a deadline is a note to yourself, which is a
                         different promise. */}
                     {task.remindId && <Text style={styles.bell}>🔔</Text>}
+                    {/* And that it comes back round. A repeating task ticked
+                        off does not un-tick itself — a new one lands on the
+                        next date — so this is the row saying that is going to
+                        happen, before it does. */}
+                    {task.repeat && <Text style={styles.bell}>↻</Text>}
                   </View>
                 )}
               </View>
@@ -295,16 +288,6 @@ const styles = StyleSheet.create({
 
   taskRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
-  box: {
-    width: 21,
-    height: 21,
-    borderRadius: radius.sm,
-    borderWidth: 1.6,
-    borderColor: color.line,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  boxOn: { backgroundColor: color.secondary, borderColor: color.secondary },
   taskBody: { flex: 1, minWidth: 0, gap: 3 },
   /** The row's second line: when, how much, and whether it will be announced. */
   marks: { flexDirection: 'row', alignItems: 'center', gap: 8 },

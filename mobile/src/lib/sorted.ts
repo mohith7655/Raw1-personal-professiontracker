@@ -4,8 +4,9 @@ import { clockNow, dayKey, epochAt } from './date';
 import { dueAt } from './deadline';
 import type { SpokenEntry } from './extract';
 import { matchCategory, matchTags, saidNothing } from './intake';
+import { namesIn, namesSaid } from './people';
 import { SEGMENT_LABEL, type Segment } from './segment';
-import type { Tag } from '../types';
+import type { Dated, Tag } from '../types';
 
 /**
  * A spoken update, reviewed and filed as the several things it was.
@@ -252,8 +253,13 @@ export function nudge(ask: Asking): string {
  * undated and a misheard answer asks again. Narrow on purpose: this is the
  * fallback for the one case the sorter could not pin down, so the answers it
  * has to read are the short ones people give to a direct question.
+ *
+ * The moment, and whether an hour was part of what was said. "Tomorrow"
+ * resolves to six in the evening because something has to be scheduled
+ * against it, and saying that back as "Tomorrow · 18:00" would be the app
+ * quoting an hour nobody gave it. See `hasHour`.
  */
-export function dueSpoken(said: string, now: Date = new Date()): number | undefined {
+export function dueSpoken(said: string, now: Date = new Date()): Dated | undefined {
   const words = said.trim().toLowerCase().replace(/[‘’]/g, "'");
   if (!words || saidNothing(words)) return undefined;
 
@@ -276,14 +282,15 @@ export function dueSpoken(said: string, now: Date = new Date()): number | undefi
     const unit = ahead[2];
     if (n !== undefined) {
       const mins = /^d/.test(unit) ? n * 1440 : /^h/.test(unit) ? n * 60 : n;
-      if (mins > 0) return now.getTime() + Math.round(mins) * 60_000;
+      // A stretch measured from now names a moment, hour and all.
+      if (mins > 0) return { due: now.getTime() + Math.round(mins) * 60_000, timed: true };
     }
   }
   if (/\bin\s+(?:half an hour|30 minutes)\b|\bhalf an hour\b/.test(words)) {
-    return now.getTime() + 30 * 60_000;
+    return { due: now.getTime() + 30 * 60_000, timed: true };
   }
   if (/\bin\s+an?\s+(hour|day)\b/.test(words)) {
-    return now.getTime() + (/day/.test(words) ? 1440 : 60) * 60_000;
+    return { due: now.getTime() + (/day/.test(words) ? 1440 : 60) * 60_000, timed: true };
   }
 
   const day = /\btomorrow\b/.test(words)
@@ -295,13 +302,13 @@ export function dueSpoken(said: string, now: Date = new Date()): number | undefi
         : words.match(/\b(\d{4}-\d{2}-\d{2})\b/)?.[1];
 
   const clock = spokenHour(words);
-  if (day && clock) return epochAt(day, clock);
-  if (day) return dueAt(day);
+  if (day && clock) return { due: epochAt(day, clock), timed: true };
+  if (day) return { due: dueAt(day), timed: false };
   if (clock) {
     // An hour with no day is today's, unless today's has gone — which is what
     // anybody saying "by six" at half past seven in the evening means.
     const today = epochAt(dayKey(now), clock);
-    return today > now.getTime() ? today : today + 86_400_000;
+    return { due: today > now.getTime() ? today : today + 86_400_000, timed: true };
   }
   return undefined;
 }
@@ -393,21 +400,75 @@ export const asKind = (sorted: Sorted, id: string, type: Segment['type']): Sorte
         // deadline nobody reconsidered is a reminder about the wrong record.
         type === 'task'
         ? { ...item, type }
-        : { ...item, type, due: undefined, dueSaid: undefined }
+        : {
+            ...item,
+            type,
+            due: undefined,
+            timed: undefined,
+            early: undefined,
+            repeat: undefined,
+            dueSaid: undefined,
+          }
       : item,
   ),
 });
 
-/** A deadline given for one of them, once it has been asked about. */
-export const owedAt = (sorted: Sorted, id: string, due: number | undefined): Sorted => ({
+/**
+ * The deadline settled on for one of them, once it has been asked about.
+ *
+ * The whole of it, not a date — an hour, a head start and a repeat come back
+ * from the same sheet the composer opens, and a row that could only take a
+ * number would drop four of the five things somebody just chose. See
+ * `DueSheet`.
+ *
+ * Rebuilt rather than merged, so an empty `Dated` is a deadline *taken off*
+ * rather than a no-op: "no deadline" is one of the answers the question has.
+ */
+export const owedAt = (sorted: Sorted, id: string, owed: Dated): Sorted => ({
   ...sorted,
-  items: sorted.items.map((item) =>
+  items: sorted.items.map((item) => {
+    if (item.id !== id) return item;
+    const { due, timed, priority, early, repeat, remindId, earlyId, ...rest } = item;
     // `dueSaid` is cleared either way: the question has now been asked, and a
     // question that comes round again after being answered is the loop this
     // whole module replaced.
-    item.id === id ? { ...item, due, dueSaid: undefined } : item,
-  ),
+    return { ...rest, ...owed, dueSaid: undefined };
+  }),
 });
+
+/**
+ * Everybody the paragraph named, for the filing question to offer.
+ *
+ * "I had a meeting with Mohith about the web app changes" says who was there
+ * as plainly as the intake's own question does, and the batch had nowhere to
+ * put it: the name went into the meeting's words and into its `with` line, and
+ * nothing in the journal could be filtered by it.
+ *
+ * Offered as labels rather than minted into them, on the same rule the words
+ * said at the tags question follow — a name off a transcript is a name that
+ * might be misheard. See `peopleNamed` in `lib/intake`, which does the same
+ * job for the other way in.
+ */
+export function peopleNamed(sorted: Sorted): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  const take = (names: string[]) => {
+    for (const name of names) {
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(name);
+    }
+  };
+
+  for (const item of sorted.items) {
+    // A meeting's `with` is the answer to "who", bare; its words are prose.
+    if (item.with) take(namesSaid(item.with));
+    take(namesIn(item.text));
+  }
+  return out;
+}
 
 export function withCategory(sorted: Sorted, categoryId: string | undefined): Sorted {
   if (categoryId === sorted.categoryId) return sorted;
@@ -429,7 +490,7 @@ export function withTags(sorted: Sorted, tagIds: string[]): Sorted {
 }
 
 /** What a spoken "no deadline" amounts to at the one question that asks. */
-export const undated = (sorted: Sorted, id: string): Sorted => owedAt(sorted, id, undefined);
+export const undated = (sorted: Sorted, id: string): Sorted => owedAt(sorted, id, {});
 
 export { saidNothing };
 
@@ -496,7 +557,9 @@ function entryOf(
         return { type: 'meeting', date, time, text: item.text, ...(note ? { note } : {}) };
       }
       case 'task':
-        return { type: 'task', date, ts: stamp, text: item.text };
+        // Carrying whatever the review settled on it: the hour, the head
+        // start, the repeat and how much it matters. See `owedAt`.
+        return { type: 'task', date, ts: stamp, text: item.text, ...datedOf(item) };
       case 'person':
         return { type: 'person', date, time, text: item.text };
       case 'meal':
@@ -513,19 +576,35 @@ function entryOf(
 }
 
 /**
+ * The deadline fields off one row, and nothing else.
+ *
+ * `Segment` is a `Dated` with a kind and some words bolted on, so this is what
+ * separates the two halves again on the way to the store. Picked out by name
+ * rather than by deleting the others, because a field added to `Segment` for
+ * the sheet's benefit should not silently become a column of the journal.
+ */
+const datedOf = (item: Segment): Dated => ({
+  ...(item.due !== undefined ? { due: item.due } : {}),
+  ...(item.timed !== undefined ? { timed: item.timed } : {}),
+  ...(item.priority ? { priority: item.priority } : {}),
+  ...(item.early ? { early: item.early } : {}),
+  ...(item.repeat ? { repeat: item.repeat } : {}),
+});
+
+/**
  * Writes them all, and says what was written. Null when it is not fileable yet.
  *
- * Two writes, and the split is about deadlines rather than tidiness.
- * `saveSpoken` takes a batch in one commit — one disk write, one re-render —
- * and it files *what was said*, which has no room for what a thing is owed by.
- * A task carrying a deadline needs `addTask`, which does, and needs its id back
- * so the nudge can be scheduled against the row that exists rather than against
- * one found afterwards by matching its words.
+ * One commit. It used to be two, and the split was about deadlines: the batch
+ * write filed *what was said* and had no room for what a thing was owed by, so
+ * every dated task went in separately through `addTask` — which was the only
+ * way to get an id back and hang a notification off it.
  *
- * So: everything undated goes in one commit, and each dated task goes in on its
- * own. The store's actions read the live state each call, so the two are
- * consistent; what the batch buys is the single render, and a handful of tasks
- * with deadlines is not where that matters.
+ * `saveSpoken` now carries a deadline like any other field and hands back the
+ * records that need arming, so there is nothing left for the second pass to do.
+ * Which matters beyond tidiness: the old split wrote each dated task at the
+ * *end*, after the batch, so a meeting's tasks were committed in a different
+ * order from the one they were said in, and a paragraph with three deadlines
+ * in it was four writes to disk and four re-renders.
  */
 export function fileSorted(
   sorted: Sorted,
@@ -536,40 +615,22 @@ export function fileSorted(
 
   const at = stampsFor(sorted, now);
   const worn = [...(sorted.categoryId ? [sorted.categoryId] : []), ...sorted.tagIds];
-  const owes = (item: Segment) => item.type === 'task' && item.due !== undefined;
   const parent = parentOf(sorted);
-  const under = (item: Segment) =>
-    parent && parent !== item.id ? { fromId: parent } : {};
 
-  const plain = sorted.items
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => !owes(item));
+  const { met, owed } = actions.saveSpoken(
+    sorted.items.map((item, index) => ({
+      ...entryOf(item, at, index),
+      // The meeting keeps the id the list already gave it, so the tasks
+      // written beside it can name it in the same commit.
+      id: item.id,
+      ...(parent && parent !== item.id ? { fromId: parent } : {}),
+    })),
+    worn,
+  );
 
-  if (plain.length > 0) {
-    const met = actions.saveSpoken(
-      plain.map(({ item, index }) => ({
-        ...entryOf(item, at, index),
-        // The meeting keeps the id the list already gave it, so the tasks
-        // written beside it can name it in the same commit.
-        id: item.id,
-        ...under(item),
-      })),
-      worn,
-    );
-    // A name filed without the nudge that brings it back is a contact list.
-    for (const person of met) void armFollowUp(person);
-  }
+  // A name filed without the nudge that brings it back is a contact list.
+  for (const person of met) void armFollowUp(person);
+  for (const record of owed) void armDeadline(record);
 
-  let dated = 0;
-  for (const item of sorted.items) {
-    if (!owes(item)) continue;
-    const task = actions.addTask(item.text, at.date, worn, undefined, undefined, {
-      due: item.due,
-      ...under(item),
-    });
-    void armDeadline(task);
-    dated += 1;
-  }
-
-  return { receipt: countLine(sorted.items), dated };
+  return { receipt: countLine(sorted.items), dated: owed.length };
 }

@@ -1,12 +1,14 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Checkbox } from '../components/Checkbox';
 import { Gauge } from '../components/Gauge';
 import { MeetingRow } from '../components/MeetingRow';
 import { Card, DayHeading, EmptyState, SectionLabel } from '../components/primitives';
 import { CalendarButton, ScreenHeader } from '../components/ScreenHeader';
 import { clockNow } from '../lib/date';
 import { groupByDay } from '../lib/group';
+import { settleTask } from '../notify';
 import {
   actions,
   meetingsByTime,
@@ -134,12 +136,10 @@ export function ProfessionalHorizon({
                 {day.items.map((task, i) => (
                   <Pressable
                     key={task.id}
-                    onPress={() => actions.toggleTask(task.id)}
+                    onPress={() => void settleTask(task.id)}
                     style={[styles.taskRow, i > 0 && styles.divider]}
                   >
-                    <View style={[styles.checkbox, task.done && styles.checkboxOn]}>
-                      {task.done && <Text style={styles.checkmark}>✓</Text>}
-                    </View>
+                    <Checkbox on={task.done} size={22} />
                     <Text style={[type.body, styles.taskText, task.done && styles.taskDone]}>
                       {task.text}
                     </Text>
@@ -251,16 +251,6 @@ const styles = StyleSheet.create({
   hint: { ...type.eyebrow, color: color.inkSoft, marginTop: 4 },
 
   taskRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxOn: { backgroundColor: color.secondary, borderColor: color.secondary },
-  checkmark: { color: color.onAccent, fontSize: 14, lineHeight: 16 },
   taskText: { flex: 1 },
   taskDone: { color: color.inkSoft, textDecorationLine: 'line-through' },
   rowTime: { ...type.small, color: color.inkSoft },

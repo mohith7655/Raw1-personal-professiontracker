@@ -168,3 +168,88 @@ export function namesIn(text: string): string[] {
   }
   return out;
 }
+
+
+// ── names given as the answer to a question about people ──────────────
+
+/**
+ * Nobody, said several ways.
+ *
+ * "Who was it with?" is a question with a real empty answer, and the empty
+ * answer is not a person called Nobody. Matched against the whole reply rather
+ * than a word inside it, so "nobody from design, just Priya" is still Priya.
+ */
+const NOBODY =
+  /^(no|none|nobody|no one|no-one|noone|nothing|just me|myself|me|alone|on my own|n\/a)[.!]*$/;
+
+/** Words that join two names, and the punctuation that does the same job. */
+const AND = /\s*(?:,|&|\band\b|\bplus\b|\bwith\b)\s*/i;
+
+/** Titles that belong to the name they precede rather than being one. */
+const TITLE = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'prof', 'sir']);
+
+/**
+ * The people in a direct answer about people.
+ *
+ * `namesIn` reads names out of prose and needs a cue word in front of each one
+ * — "call **Priya**", "a meeting with **Ravi**" — because a capitalised word in
+ * a sentence is as likely to be a product as a person. None of that applies
+ * here: the question was "who was it with", so the answer *is* the names, and
+ * requiring a cue inside it would find nobody at all.
+ *
+ * It does not require capitals either, for the same reason and one more: this
+ * arrives through a transcript, and a transcript of somebody saying a name is
+ * as likely to be "mohith kumar" as "Mohith Kumar". The case is put back on
+ * the way out, because what gets written down is a name.
+ *
+ * ── What it refuses ─────────────────────────────────────────────────────
+ * The nil answers, because "nobody" is not somebody; anything too long to be a
+ * name, because that is a sentence about the meeting rather than a person in
+ * it; and more than a handful, because a list that long was a description.
+ */
+export function namesSaid(said: string, limit = 6): string[] {
+  const answer = said.trim().replace(/[‘’]/g, "'");
+  if (!answer || NOBODY.test(answer.toLowerCase().replace(/[.!]+$/, ''))) return [];
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  for (const part of answer.split(AND)) {
+    const name = titled(part);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+    if (out.length === limit) break;
+  }
+  return out;
+}
+
+/**
+ * One fragment of that answer, as a name — or nothing, where it is not one.
+ *
+ * Three words is the ceiling: "Dr Aziz" and "Mohith Kumar" are names, and
+ * "the whole design team" is not. Anything with a word that is never a name in
+ * it — "had", "the", "everyone" — is a description of who was there rather
+ * than a person who was.
+ */
+function titled(part: string): string | null {
+  const words = part
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.replace(/[^A-Za-z'’-]/g, ''))
+    .filter(Boolean);
+
+  if (words.length === 0 || words.length > 3) return null;
+  for (const word of words) {
+    const lower = word.toLowerCase();
+    if (word.length < 2 && !TITLE.has(lower)) return null;
+    if (NOT_A_NAME.has(lower) || NOT_A_PERSON.has(lower)) return null;
+  }
+  return words.map(capitalised).join(' ');
+}
+
+/** "mohith" -> "Mohith". Left alone where it is already capitalised. */
+const capitalised = (word: string) =>
+  /^[A-Z]/.test(word) ? word : word[0].toUpperCase() + word.slice(1);

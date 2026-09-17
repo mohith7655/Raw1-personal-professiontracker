@@ -1,7 +1,9 @@
-import { armFollowUp } from '../notify';
+import { armDeadline, armFollowUp } from '../notify';
 import { actions } from '../store';
-import { MOOD_WORDS, type Tag } from '../types';
+import { MOOD_WORDS, type Dated, type Tag } from '../types';
 import { clockNow, dayKey, epochAt } from './date';
+import { namesIn, namesSaid } from './people';
+import { dueAt } from './deadline';
 import { uuid } from './uuid';
 import type { SpokenEntry } from './extract';
 
@@ -225,6 +227,11 @@ const SLOTS: Record<IntakeKind, Slot[]> = {
       nudge: 'I need the idea itself first.',
     },
     { id: 'about', ask: 'What is it for?', take: 'words' },
+    // An idea with a deadline is an ordinary thing to want — the composer has
+    // allowed one since it was built — and an intake that would not ask made
+    // "actually I need this by Friday" a decision you had to get right by
+    // calling it a task before you started talking.
+    { id: 'when', ask: 'Anything owed on it?', take: 'choice', options: WHEN },
     { id: 'tasks', ask: 'Anything to do about it yet?', take: 'tasks' },
     ...FILING,
   ],
@@ -301,6 +308,18 @@ export const slotsFor = (kind: IntakeKind): Slot[] => SLOTS[kind];
  */
 export type Answers = {
   said: Record<string, string>;
+  /**
+   * The deadline, once it has been settled properly.
+   *
+   * `said.when` holds one of the four words the question offers, which is all
+   * a spoken answer can be. This is what the sheet behind that question hands
+   * back — an hour, a head start, a repeat, a priority — and it wins where it
+   * exists, because somebody who opened the sheet has said more than "next
+   * week" and the four chips have no room for the rest of it. See `DueSheet`.
+   *
+   * Absent on every intake nobody opened it from, which is most of them.
+   */
+  owed?: Dated;
   /** The things to do that came out of it. Absent is unasked; empty is none. */
   tasks?: string[];
   /** The heading. Kept apart from the labels, exactly as the picker takes them. */
@@ -682,6 +701,29 @@ export function withCategory(intake: Intake, categoryId: string | undefined): In
   return { ...intake, answers: { ...intake.answers, categoryId, tagIds: [] } };
 }
 
+/**
+ * The deadline, settled properly rather than chosen from four words.
+ *
+ * Answers the `when` question and moves past it, because the sheet it came
+ * from asked everything that question was going to ask and then some. The word
+ * it writes into `said` is blank on purpose: the question has now been
+ * answered, and `owed` beside it is the answer — a word like "tomorrow" copied
+ * in there as well would be a second version of the same fact, free to
+ * disagree with the first. See `entriesOf`.
+ *
+ * An empty `Dated` is "no deadline", which is one of the answers.
+ */
+export function owedIn(intake: Intake, owed: Dated): Intake {
+  return settle({
+    ...intake,
+    answers: {
+      ...intake.answers,
+      owed: owed.due === undefined ? undefined : owed,
+      said: { ...intake.answers.said, when: '' },
+    },
+  });
+}
+
 /** One label on, or off again. */
 export function toggleTag(intake: Intake, tagId: string): Intake {
   const on = intake.answers.tagIds.includes(tagId);
@@ -743,6 +785,69 @@ const joined = (parts: string[], join = ' · '): string =>
   parts.filter((part) => part.trim()).join(join);
 
 /**
+ * Everybody this intake has named, for the filing question to offer.
+ *
+ * A meeting is asked who it was with, and the answer is a list of people — so
+ * by the time the filing comes round the app has been *told* who was there and
+ * still had nothing to show for it beyond a line of prose in the meeting's
+ * note. "Which category?" then asked about the meeting and never about them,
+ * and a month later the only way to find everything involving Mohith was to
+ * read every meeting in the month.
+ *
+ * So they are offered as labels. Offered, not made: a name off a transcript is
+ * a name that might be misheard, and a misheard word minted into the
+ * vocabulary is a tag nobody chose and nobody can find — the same rule the
+ * words said at the tags question already follow. One tap each.
+ *
+ * Two readings, because there are two ways a name arrives. The `with` answer
+ * *is* the names, bare and often lower-case off a transcript — see `namesSaid`.
+ * Everything else is prose, where a name needs a cue word in front of it to be
+ * told apart from a product — see `namesIn`.
+ */
+export function peopleNamed(intake: Intake): string[] {
+  const { said } = intake.answers;
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  const take = (names: string[]) => {
+    for (const name of names) {
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(name);
+    }
+  };
+
+  take(namesSaid(said.with ?? ''));
+  // The rest of what was said, read the way prose is read. A person named in
+  // the agenda — "pricing, with Ravi sitting in" — is as much a person as one
+  // named at the question that asked.
+  for (const [id, words] of Object.entries(said)) {
+    if (id === 'with' || !words) continue;
+    take(namesIn(words));
+  }
+  for (const todo of intake.answers.tasks ?? []) take(namesIn(todo));
+
+  return out;
+}
+
+/**
+ * What the intake settled on for a deadline, whichever way it was answered.
+ *
+ * The sheet's answer first, then the word — and an empty object when neither,
+ * which spreads into an entry as nothing at all. One reading, because the two
+ * kinds that can be owed something both need it and two copies of "the sheet
+ * wins" would be two places for that to stop being true.
+ */
+function owedOf(intake: Intake, now: Date): Dated {
+  const { owed, said } = intake.answers;
+  if (owed?.due !== undefined) return owed;
+  const day = dayOfWhen(said.when ?? '', now);
+  // A day and no hour: the word named one and nothing more. See `hasHour`.
+  return day ? { due: dueAt(day), timed: false } : {};
+}
+
+/**
  * The entry, and the things to do that came with it, as the store takes them.
  *
  * Built and returned rather than written, so what an intake becomes can be read
@@ -777,18 +882,32 @@ export function entriesOf(intake: Intake, now: Date = new Date()): SpokenEntry[]
       break;
     }
 
-    case 'idea':
+    case 'idea': {
+      const owed = owedOf(intake, now);
       out.push({
         type: 'idea',
-        date,
+        date: owed.due !== undefined ? dayKey(new Date(owed.due)) : date,
         ts,
         text: said.about?.trim() ? `${subject} — ${said.about.trim()}` : subject,
+        ...owed,
       });
       break;
+    }
 
-    case 'task':
-      out.push({ type: 'task', date: dayOfWhen(said.when ?? '', now) ?? date, ts, text: subject });
+    case 'task': {
+      // What the sheet settled on, where somebody opened it; otherwise the day
+      // one of the four words amounts to. The sheet's answer wins because it
+      // is strictly more than the word could have said.
+      const owed = owedOf(intake, now);
+      out.push({
+        type: 'task',
+        date: owed.due !== undefined ? dayKey(new Date(owed.due)) : date,
+        ts,
+        text: subject,
+        ...owed,
+      });
       break;
+    }
 
     case 'workout': {
       // The same shape a workout confirmed at the gym files under — see
@@ -858,9 +977,15 @@ export function fileIntake(intake: Intake, now: Date = new Date()): string | nul
   if (entries.length === 0) return null;
 
   const { categoryId, tagIds } = intake.answers;
-  const met = actions.saveSpoken(entries, [...(categoryId ? [categoryId] : []), ...tagIds]);
+  const { met, owed } = actions.saveSpoken(
+    entries,
+    [...(categoryId ? [categoryId] : []), ...tagIds],
+  );
   // A name filed without the nudge that brings it back is a contact list.
   for (const person of met) void armFollowUp(person);
+  // And a deadline with nothing scheduled against it is a note to yourself,
+  // which is a different promise from the one the sheet made.
+  for (const record of owed) void armDeadline(record);
 
   const extra = entries.length - 1;
   const subject = intake.answers.said.subject?.trim();

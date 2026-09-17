@@ -634,3 +634,172 @@ describe('what it does with what it is told', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalled());
   });
 });
+
+
+/**
+ * Pointing at the thing, rather than saying its name.
+ *
+ * Talking is the way in and it is not the only one anybody has. The kinds were
+ * reachable by saying "log a meeting", or by typing `/meeting` into a menu you
+ * have to already know exists — which made the one decision the assistant
+ * never has to guess at the one thing you could not simply point at.
+ */
+describe('choosing what to log by tapping', () => {
+  it('offers the kinds with nothing in progress', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+
+    expect(await screen.findByLabelText('Log a meeting')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Log a task')).toBeOnTheScreen();
+    // "an idea" and "an entry", by a vowel test rather than a special case —
+    // a list of exceptions is one somebody adds a kind without updating.
+    expect(screen.getByLabelText('Log an idea')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Log an entry')).toBeOnTheScreen();
+  });
+
+  it('starts the run, and asks its first question', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+
+    await fireEvent.press(await screen.findByLabelText('Log a meeting'));
+
+    // Exactly what saying "log a meeting" does — see `startIntake`.
+    expect(await screen.findByText('What was the meeting about?')).toBeOnTheScreen();
+    expect(screen.getByText(/Meeting · 1 of/)).toBeOnTheScreen();
+  });
+
+  it('takes them away once something is being taken down', async () => {
+    await render(<AssistantScreen onDone={() => {}} />);
+    await fireEvent.press(await screen.findByLabelText('Log a meeting'));
+
+    // Starting a meal halfway through a meeting throws the meeting away —
+    // the same rule the slash menu follows.
+    await waitFor(() => expect(screen.queryByLabelText('Log a meal')).not.toBeOnTheScreen());
+  });
+});
+
+/**
+ * The people a run named, offered as labels.
+ *
+ * "Who was it with?" is a question with a list of people for an answer, and
+ * all the app ever did with them was write them into a line of prose — so
+ * nothing in the journal could be filtered by a name.
+ */
+describe('tagging the people it was told about', () => {
+  /** A meeting taken down as far as the filing, with somebody named. */
+  const meetingWith = async (who: string) => {
+    actions.addTag('Professional', 'box', '#111');
+    await render(<AssistantScreen onDone={() => {}} />);
+    await fireEvent.press(await screen.findByLabelText('Log a meeting'));
+    await type('Web app changes');
+    await type(who);
+    await type('work');
+    await type('no');
+  };
+
+  it('offers the name at the filing question', async () => {
+    await meetingWith('mohith kumar');
+
+    // Bare and lower-case off a transcript, said back as a name.
+    expect(await screen.findByLabelText('Tag it with Mohith Kumar')).toBeOnTheScreen();
+  });
+
+  it('makes it a label under the heading, and puts it on', async () => {
+    await meetingWith('mohith kumar');
+
+    await fireEvent.press(await screen.findByLabelText('Category Professional'));
+    await fireEvent.press(await screen.findByLabelText('Tag it with Mohith Kumar'));
+
+    const made = getState().tags.find((tag) => tag.label === 'Mohith Kumar');
+    const professional = getState().tags.find((tag) => tag.label === 'Professional')!;
+    // Under the heading, not loose: a label only means anything inside its own
+    // category, and one made under Professional is one the next meeting filed
+    // there will be offered.
+    expect(made?.parentId).toBe(professional.id);
+    expect(made?.kind).toBe('tag');
+  });
+
+  it('stops offering one that is already on', async () => {
+    await meetingWith('mohith kumar');
+    await fireEvent.press(await screen.findByLabelText('Category Professional'));
+    await fireEvent.press(await screen.findByLabelText('Tag it with Mohith Kumar'));
+
+    // Putting an existing tag on is what the picker above is for; a second
+    // control doing it would be the same word in two places.
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Tag it with Mohith Kumar')).not.toBeOnTheScreen(),
+    );
+  });
+
+  it('offers nobody where nobody was named', async () => {
+    await meetingWith('nobody');
+
+    expect(screen.queryByLabelText(/^Tag it with/)).not.toBeOnTheScreen();
+  });
+});
+
+
+/**
+ * The flows somebody already wrote, where the talking happens.
+ *
+ * A template is a short interview — a fixed list of questions, read out in
+ * order, whose answers become one entry — which is this screen with the
+ * improvisation taken out. It lived on a settings page two taps off the
+ * dashboard, so the flows a person had actually built were the hardest way in
+ * to the thing they were built for.
+ */
+describe('running a saved flow from the assistant', () => {
+  /** A template with its questions already written into it. */
+  const template = (label: string, questions: string[]) => {
+    const made = actions.addTemplate(label, 'idea', 'nova')!;
+    for (const question of questions) actions.addTemplateQuestion(made.id, question);
+    return made;
+  };
+
+  it('offers the ones that can be run', async () => {
+    template('Meeting', ['What was it about?', 'Who was there?']);
+    await render(<AssistantScreen onDone={() => {}} onRunTemplate={() => {}} />);
+
+    expect(await screen.findByLabelText('Run Meeting, 2 questions')).toBeOnTheScreen();
+  });
+
+  it('leaves out one with nothing to ask', async () => {
+    // The Templates screen greys its Run out for the same reason. A shortcut
+    // rail is the wrong place for a button that does nothing.
+    template('Half-written', []);
+    await render(<AssistantScreen onDone={() => {}} onRunTemplate={() => {}} />);
+
+    await waitFor(() => expect(screen.getByLabelText('Log a meeting')).toBeOnTheScreen());
+    expect(screen.queryByLabelText(/^Run Half-written/)).not.toBeOnTheScreen();
+  });
+
+  it('hands the whole template up, filing and all', async () => {
+    const made = template('Meeting', ['What was it about?']);
+    const onRunTemplate = jest.fn();
+    await render(<AssistantScreen onDone={() => {}} onRunTemplate={onRunTemplate} />);
+
+    await fireEvent.press(await screen.findByLabelText('Run Meeting, 1 question'));
+
+    // Run here rather than by this screen: the interview holds the microphone
+    // and the speaker, and two voices asking questions of one room is not
+    // something this screen can sort out from the inside.
+    expect(onRunTemplate).toHaveBeenCalledWith(expect.objectContaining({ id: made.id }));
+  });
+
+  it('offers nothing where the host has nowhere to run one', async () => {
+    template('Meeting', ['What was it about?']);
+    await render(<AssistantScreen onDone={() => {}} />);
+
+    await waitFor(() => expect(screen.getByLabelText('Log a meeting')).toBeOnTheScreen());
+    expect(screen.queryByLabelText(/^Run Meeting/)).not.toBeOnTheScreen();
+  });
+
+  it('puts them away once something is being taken down', async () => {
+    template('Meeting', ['What was it about?']);
+    await render(<AssistantScreen onDone={() => {}} onRunTemplate={() => {}} />);
+
+    await fireEvent.press(await screen.findByLabelText('Log a task'));
+
+    await waitFor(() =>
+      expect(screen.queryByLabelText(/^Run Meeting/)).not.toBeOnTheScreen(),
+    );
+  });
+});

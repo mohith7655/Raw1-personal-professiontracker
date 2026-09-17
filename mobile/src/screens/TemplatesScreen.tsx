@@ -8,7 +8,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
 import { toast } from '../components/Toast';
 import { isApiConfigured } from '../ai';
-import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
+import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
 import { hush, say, type Said } from '../speech';
 import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
@@ -394,6 +394,7 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
             tags={offeredTags(tagsIn(state.tags, 'question'))}
             categoryId={filedUnder}
             tagIds={filed}
+            onCreateTag={(label) => makeLabel(label, filedUnder)}
             // Live from the moment the row is open. Everything else in here is
             // — the questions, the kind, the voice — and a lock on this one
             // alone would read as the filing being the dangerous edit, when it

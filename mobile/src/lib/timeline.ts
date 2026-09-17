@@ -1,5 +1,6 @@
-import { ENERGY_FACES, MOOD_FACES, type DayMetrics, type Domain, type Night, type State } from '../types';
+import { ENERGY_FACES, MOOD_FACES, SOURCE_MARK, sourceOf, type ChecklistItem, type DayMetrics, type Domain, type EntrySource, type Night, type State } from '../types';
 import { clockNow, hoursLabel } from './date';
+import { namesIn, namesSaid } from './people';
 import { withEnergyFaces } from './energy';
 
 export type TimelineKind = 'Sleep' | 'Emotion' | 'Meal' | 'Person' | 'Meeting' | 'Task' | 'Idea';
@@ -27,6 +28,10 @@ export type TimelineEvent = {
   closed?: boolean;
   /** Ids from `state.tags`, carried through so a row can wear its labels. */
   tagIds?: string[];
+  /** Checkable lines inside this entry, when this kind has a record of its own. */
+  checklist?: ChecklistItem[];
+  /** The saved place attached to this entry, when location was captured. */
+  placeId?: string;
   /**
    * The record this one came out of — see `Task.fromId`.
    *
@@ -51,6 +56,34 @@ export type TimelineEvent = {
    * be matched to it. Rows with none are everything captured outside a routine.
    */
   routineId?: string;
+  /**
+   * Who this row names — see `peopleOn`.
+   *
+   * A name was the one thing a row could hold and not show. "Web app changes"
+   * with "With mohith kumar · Work" underneath said who was there in the third
+   * line of a detail people skim past, and scanning a week for the afternoons
+   * involving Mohith meant reading every one of them.
+   *
+   * Derived on every read rather than stored, the same way `mentioned` does
+   * it: a name pulled out of a sentence is a guess about that sentence, so
+   * rewriting the sentence should change it and deleting the record should
+   * take it away. Both happen for free when nothing was written down.
+   */
+  people?: string[];
+  /**
+   * Who put the record there — see `EntrySource`.
+   *
+   * Copied off the record rather than worked out here, because the record is
+   * the only thing that knows: by the time a row exists, a sentence typed at
+   * the composer and one the extractor pulled out of a paragraph are the same
+   * string, and nothing about the words tells them apart.
+   *
+   * Sleep and mood have none. Neither is a record somebody wrote — a night is
+   * hours off a watch or off the sleep sheet, and a day's moods are a set of
+   * labels — so there is no authorship to claim, and a row that claimed one
+   * would be the app inventing a fact about itself.
+   */
+  source?: EntrySource;
 };
 
 /**
@@ -134,6 +167,35 @@ export const KIND_DOMAIN: Record<TimelineKind, Domain> = {
 };
 
 /**
+ * The two kinds nobody authors.
+ *
+ * A night is hours — off a watch, or off the sleep sheet — and a day's moods
+ * are a set of labels tapped on a grid. Neither is a sentence somebody wrote,
+ * so neither has a hand to claim, and a row claiming one would be the app
+ * making up a fact about its own data. A night *does* know whether it was
+ * typed or imported — see `Night.source` — but that is a claim about a
+ * measurement rather than about authorship, and it is not this mark.
+ */
+const UNAUTHORED = new Set<TimelineKind>(['Sleep', 'Emotion']);
+
+/**
+ * Who wrote this row, as the glyph and the sentence that say so.
+ *
+ * Here rather than in either screen that draws it, because the row has space
+ * for the glyph and the sheet has space for the words, and the two must not
+ * disagree about which is which. `null` is a row with no author — see
+ * `UNAUTHORED` — and is the only case either caller has to handle.
+ *
+ * A record with no `source` at all predates the field and reads as written by
+ * hand, which is what `sourceOf` settles. See `EntrySource` for why that is
+ * the right guess rather than an admission of not knowing.
+ */
+export function sourceMark(event: TimelineEvent): { glyph: string; label: string } | null {
+  if (UNAUTHORED.has(event.kind)) return null;
+  return SOURCE_MARK[sourceOf(event.source)];
+}
+
+/**
  * The answers that mean nothing happened.
  *
  * `CheckIn` offers three of them as a one-tap button — Nothing, Nobody, None —
@@ -162,6 +224,68 @@ export function isNilAnswer(text: string | undefined): boolean {
     .toLowerCase()
     .replace(/[.!]+$/, '');
   return word === '' || NIL_ANSWERS.has(word);
+}
+
+/**
+ * The opening a meeting's note is written with — see `entriesOf`.
+ *
+ * "With Priya, Ravi · Work". The app writes this line itself, so reading it
+ * back is reading its own format rather than guessing at prose, which is why
+ * the names in it need neither a cue word in front of them nor a capital.
+ */
+const WITH = /^with\s+/i;
+const AUTO_MEETING_CONTEXT = /^with\s+.+?\s+·\s+[^.\n]+$/i;
+
+/**
+ * The part of a meeting note that belongs under its title.
+ *
+ * Spoken capture writes its attendee/category context as the first line.
+ * Those values now have structured pills on the row, so drawing that generated
+ * line again repeats the same name and tag. Hand-written notes and anything
+ * after the context line are kept intact.
+ */
+export function meetingDetail(note: string | undefined, attended: boolean): string | undefined {
+  if (!note) return attended ? 'Attended' : undefined;
+  const [first, ...rest] = note.split(/\r?\n/);
+  if (!AUTO_MEETING_CONTEXT.test(first.trim())) return note;
+  const body = rest.join('\n').trim();
+  return body || (attended ? 'Attended' : undefined);
+}
+
+/**
+ * Who a row names.
+ *
+ * Two readers, because there are two ways a name got into the record. The
+ * "With …" line at the head of a meeting's note is the answer to a question
+ * that asked who — bare, and as likely to be "mohith kumar" as "Mohith Kumar",
+ * because it came off a transcript. Everything else is prose, where a name
+ * needs a cue word in front of it to be told apart from a product name.
+ *
+ * Undefined rather than an empty list where nobody is named, so a row that
+ * mentions no one is shaped exactly like every row was before this.
+ */
+export function peopleOn(title: string, note?: string): string[] | undefined {
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  const take = (names: string[]) => {
+    for (const name of names) {
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(name);
+    }
+  };
+
+  if (note && WITH.test(note.trim())) {
+    // Only the part before the first separator: the rest of the line is what
+    // kind of meeting it was, not who was in it.
+    take(namesSaid(note.trim().replace(WITH, '').split('·')[0]));
+  }
+  take(namesIn(title));
+  if (note) take(namesIn(note));
+
+  return out.length ? out : undefined;
 }
 
 /**
@@ -219,8 +343,11 @@ export function buildTimeline(state: State): TimelineEvent[] {
       kind: 'Meal',
       title: meal.text,
       tagIds: meal.tagIds,
+      checklist: meal.checklist,
+      placeId: meal.placeId,
       routineId: meal.routineId,
       aside: meal.aside,
+      source: meal.source,
     });
   }
 
@@ -239,8 +366,11 @@ export function buildTimeline(state: State): TimelineEvent[] {
       detail: person.note,
       closed: person.followedUp,
       tagIds: person.tagIds,
+      checklist: person.checklist,
+      placeId: person.placeId,
       routineId: person.routineId,
       aside: person.aside,
+      source: person.source,
     });
   }
 
@@ -257,11 +387,15 @@ export function buildTimeline(state: State): TimelineEvent[] {
       // What was said outranks the one word saying you turned up: `attended`
       // is already drawn by `closed`, and a summary is the reason the row is
       // worth reading at all.
-      detail: meeting.note || (meeting.attended ? 'Attended' : undefined),
+      detail: meetingDetail(meeting.note, meeting.attended),
       closed: meeting.attended,
       tagIds: meeting.tagIds,
+      checklist: meeting.checklist,
+      placeId: meeting.placeId,
       routineId: meeting.routineId,
       aside: meeting.aside,
+      source: meeting.source,
+      people: peopleOn(meeting.title, meeting.note),
     });
   }
 
@@ -280,8 +414,12 @@ export function buildTimeline(state: State): TimelineEvent[] {
       detail: task.done ? 'Done' : undefined,
       closed: task.done,
       tagIds: task.tagIds,
+      checklist: task.checklist,
+      placeId: task.placeId,
       routineId: task.routineId,
       aside: task.aside,
+      source: task.source,
+      people: peopleOn(task.text),
     });
   }
 
@@ -297,8 +435,12 @@ export function buildTimeline(state: State): TimelineEvent[] {
       kind: 'Idea',
       title: idea.text,
       tagIds: idea.tagIds,
+      checklist: idea.checklist,
+      placeId: idea.placeId,
       routineId: idea.routineId,
       aside: idea.aside,
+      source: idea.source,
+      people: peopleOn(idea.text),
       ...(idea.fromId ? { fromId: idea.fromId } : {}),
     });
   }

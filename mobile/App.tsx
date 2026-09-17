@@ -26,6 +26,8 @@ import { AppHeader } from './src/components/AppHeader';
 import { BottomNav, type Tab } from './src/components/BottomNav';
 import { CheckIn } from './src/components/CheckIn';
 import { CheckInNudge } from './src/components/CheckInNudge';
+import { ConversationSheet } from './src/components/ConversationSheet';
+import { FloatingChrome, FloatingChromeProvider } from './src/components/FloatingChrome';
 import { WorkoutNudge } from './src/components/WorkoutNudge';
 import { AssistantScreen } from './src/screens/AssistantScreen';
 import { EntryComposer } from './src/components/EntryComposer';
@@ -190,6 +192,8 @@ export default function App() {
    * after unlocking was a set of numbers with no day around them.
    */
   const [tab, setTab] = React.useState<Tab>('timeline');
+  /** Fixed controls step out of the way while the current tab is being read. */
+  const [floatingChromeVisible, setFloatingChromeVisible] = React.useState(true);
   // The hamburger's sheet: everything the four tabs do not hold.
   const [menuOpen, setMenuOpen] = React.useState(false);
   /**
@@ -226,6 +230,9 @@ export default function App() {
    * the start. See `AssistantScreen`.
    */
   const [assistant, setAssistant] = React.useState(false);
+  /** How much room each live conversation has earned by what was said. */
+  const [assistantDepth, setAssistantDepth] = React.useState(0);
+  const [interviewDepth, setInterviewDepth] = React.useState(0);
   /**
    * The composer, and what the door that opened it already knew.
    *
@@ -845,6 +852,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
+      <FloatingChromeProvider onVisibilityChange={setFloatingChromeVisible}>
       <View style={[styles.root, VIEWPORT]}>
         {/* Header and screen stack normally; the nav does not.
 
@@ -909,33 +917,53 @@ export default function App() {
             the same things, and only one of the two bars is ever up — the
             workout one wins, because it is about the hour you are standing in
             rather than the day's questions. */}
-        {hydrated && (
-          <WorkoutNudge
-            hidden={
-              !!checkIn ||
-              !!intent ||
-              !!speaking ||
-              assistant ||
-              dialOpen ||
-              menuOpen ||
-              noticesOpen ||
-              showOverlay
-            }
-          />
-        )}
+        <FloatingChrome visible={floatingChromeVisible}>
+          {hydrated && (
+            <WorkoutNudge
+              hidden={
+                !!checkIn ||
+                !!intent ||
+                !!speaking ||
+                assistant ||
+                dialOpen ||
+                menuOpen ||
+                noticesOpen ||
+                showOverlay
+              }
+            />
+          )}
 
-        {/* What the app would once have opened by itself, offered instead. */}
-        {hydrated && (
-          <CheckInNudge
-            onAnswer={() => openCheckIn(true)}
-            /* Not over a sheet, a capture, or a screen pushed on top: it
-               belongs to the four tabs, which is where you are when you are
-               deciding what to do next. */
-            hidden={!!checkIn || !!intent || !!speaking || assistant || dialOpen || menuOpen || noticesOpen || showOverlay}
-          />
-        )}
+          {/* What the app would once have opened by itself, offered instead. */}
+          {hydrated && (
+            <CheckInNudge
+              onAnswer={() => openCheckIn(true)}
+              /* Not over a sheet, a capture, or a screen pushed on top: it
+                 belongs to the four tabs, which is where you are when you are
+                 deciding what to do next. */
+              hidden={
+                !!checkIn ||
+                !!intent ||
+                !!speaking ||
+                assistant ||
+                dialOpen ||
+                menuOpen ||
+                noticesOpen ||
+                showOverlay
+              }
+            />
+          )}
+        </FloatingChrome>
 
-        <BottomNav active={tab} onChange={setTab} style={[styles.nav, NAV_PIN]} />
+        <FloatingChrome visible={floatingChromeVisible}>
+          <BottomNav
+            active={tab}
+            onChange={(next) => {
+              setTab(next);
+              setFloatingChromeVisible(true);
+            }}
+            style={[styles.nav, NAV_PIN]}
+          />
+        </FloatingChrome>
 
         {menuOpen && (
           <MoreMenu onClose={() => setMenuOpen(false)} onSelect={openDestination} />
@@ -954,11 +982,13 @@ export default function App() {
             The button is still a microphone because speaking is still the
             fastest way in — the sheet it opens simply has a keyboard in it
             too, which the recorder it used to open did not. */}
-        <VoiceFab
-          accent={tab === 'professional' ? 'secondary' : 'primary'}
-          onPress={() => setComposing({ kind: 'idea' })}
-          onLongPress={() => setDialOpen(true)}
-        />
+        <FloatingChrome visible={floatingChromeVisible}>
+          <VoiceFab
+            accent={tab === 'professional' ? 'secondary' : 'primary'}
+            onPress={() => setComposing({ kind: 'idea' })}
+            onLongPress={() => setDialOpen(true)}
+          />
+        </FloatingChrome>
 
         <CaptureDial
           open={dialOpen}
@@ -1181,20 +1211,44 @@ export default function App() {
             a screen nobody is looking at. Above the interview because it can
             start one and never the other way round. */}
         {assistant && (
-          <View style={styles.interview}>
-            <AssistantScreen onDone={() => setAssistant(false)} />
-          </View>
+          <ConversationSheet depth={assistantDepth}>
+            <AssistantScreen
+              onConversationDepthChange={setAssistantDepth}
+              onDone={() => {
+                setAssistant(false);
+                setAssistantDepth(0);
+              }}
+              /* The flows somebody already wrote, offered where the talking
+                 happens. Run with the template's own filing, exactly as the
+                 Templates screen runs it — see `Template.tagIds`.
+
+                 This closes on the way: the interview holds the microphone and
+                 the speaker for as long as it lasts, and the assistant sits
+                 above it, so leaving it open would put a screen nobody can see
+                 over a voice asking questions. */
+              onRunTemplate={(template) => {
+                setAssistant(false);
+                setAssistantDepth(0);
+                setInterviewDepth(0);
+                setInterview({ template, tagIds: template.tagIds });
+              }}
+            />
+          </ConversationSheet>
         )}
 
         {interview && (
-          <View style={styles.interview}>
+          <ConversationSheet depth={interviewDepth}>
             <InterviewScreen
               template={interview.template}
               tagIds={interview.tagIds}
               handsFree={interview.handsFree}
-              onDone={() => setInterview(null)}
+              onConversationDepthChange={setInterviewDepth}
+              onDone={() => {
+                setInterview(null);
+                setInterviewDepth(0);
+              }}
             />
-          </View>
+          </ConversationSheet>
         )}
 
         {/* Above the horizons, below the capture sheet: a question can send you
@@ -1255,6 +1309,7 @@ export default function App() {
         {/* Every screen is dark text on white now, the status bar included. */}
         <StatusBar style="dark" />
       </View>
+      </FloatingChromeProvider>
     </SafeAreaProvider>
   );
 }
@@ -1274,21 +1329,5 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: color.surface,
-  },
-  /**
-   * The interview, over the whole app including the tab bar.
-   *
-   * A tab reachable mid-question would leave the voice asking the rest of the
-   * interview from behind a screen nobody is on — an ordinary overlay stops at
-   * the nav, and this one must not.
-   */
-  interview: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: color.surface,
-    zIndex: 30,
   },
 });

@@ -17,6 +17,44 @@ export const TYPE_LABEL: Record<EntryType, string> = {
 };
 
 /**
+ * Who put a record in the journal.
+ *
+ * The journal has three ways in and they are not the same claim. A sentence
+ * somebody typed is testimony. A sentence pulled out of a paragraph said aloud
+ * is a transcription plus a machine's guess at which kind of record it was —
+ * right most of the time, and wrong in a way that looks exactly like being
+ * right. A line an automation wrote is nobody's sentence at all: the rule
+ * decided it weeks ago and the app filed it while the phone was in a pocket.
+ *
+ * Read back a month later all three were the same grey row, so "did I write
+ * this, or did the app?" had no answer. It does now.
+ *
+ * Absent means it predates the field, and counts as `manual` — see
+ * `Night.source`, which settled the same question the same way. Nearly
+ * everything already in a journal was typed, so guessing manual is right far
+ * more often than it is wrong, and the alternative is marking years of
+ * hand-written entries as being of unknown origin.
+ */
+export type EntrySource = 'manual' | 'voice' | 'rule';
+
+/**
+ * The mark a source wears, in one place because two screens draw it.
+ *
+ * The row has space for the glyph and the sheet has space for the sentence, so
+ * both are here rather than the row inventing a short form of the sheet's
+ * words. `manual` is the one somebody asked for by name: a hand, because the
+ * question being answered is "is this mine".
+ */
+export const SOURCE_MARK: Record<EntrySource, { glyph: string; label: string }> = {
+  manual: { glyph: '✍', label: 'Written by hand' },
+  voice: { glyph: '🎙', label: 'Captured by voice' },
+  rule: { glyph: '⚙', label: 'Filed by a rule' },
+};
+
+/** What a record says it is, with the absent case resolved — see `EntrySource`. */
+export const sourceOf = (source?: EntrySource): EntrySource => source ?? 'manual';
+
+/**
  * How a day felt, on two scales of five.
  *
  * Replaces the eight mood words. Picking from JOY / CALM / FOCUS / GRATEFUL /
@@ -227,12 +265,25 @@ export const MEAL_LABEL: Record<MealKind, string> = {
   dinner: 'Dinner',
 };
 
+/** A checkable line that belongs inside a journal record. */
+export type ChecklistItem = {
+  id: string;
+  text: string;
+  checked: boolean;
+};
+
+/** A saved place attached to a journal object, rather than a copied address. */
+export type Located = {
+  /** Points to `state.places`; absent means no location was deliberately saved. */
+  placeId?: string;
+};
+
 /**
  * `kind` is set when the meal came from the check-in, which knows what it
  * asked. Universal Capture files a meal without one — "grabbed a samosa" at
  * 16:40 is a real record, and guessing a sitting for it would invent data.
  */
-export type Meal = {
+export type Meal = Located & {
   id: string;
   date: string;
   time: string;
@@ -242,6 +293,7 @@ export type Meal = {
   aside?: string;
   /** Ids from `state.tags`. Absent on everything filed before tags existed. */
   tagIds?: string[];
+  checklist?: ChecklistItem[];
   /**
    * The routine that raised the question this answers — see `Routine`.
    *
@@ -251,13 +303,20 @@ export type Meal = {
    * time. Absent on anything captured outside a routine, which is most of it.
    */
   routineId?: string;
+  /**
+   * Who put this here — see `EntrySource`.
+   *
+   * Absent on everything filed before the field existed, which counts as
+   * `manual`.
+   */
+  source?: EntrySource;
 };
 
 /**
  * Someone you met. The only record in the journal that expects to be revisited:
  * `followUpAt` is when the app should ask whether you followed up.
  */
-export type Person = {
+export type Person = Located & {
   id: string;
   date: string; // yyyy-mm-dd met
   time: string; // HH:MM
@@ -273,6 +332,7 @@ export type Person = {
   aside?: string;
   /** Ids from `state.tags` — a person is labelled like anything else. */
   tagIds?: string[];
+  checklist?: ChecklistItem[];
   /**
    * The routine that raised the question this answers — see `Routine`.
    *
@@ -282,9 +342,16 @@ export type Person = {
    * time. Absent on anything captured outside a routine, which is most of it.
    */
   routineId?: string;
+  /**
+   * Who put this here — see `EntrySource`.
+   *
+   * Absent on everything filed before the field existed, which counts as
+   * `manual`.
+   */
+  source?: EntrySource;
 };
 
-export type Idea = Dated & {
+export type Idea = Dated & Located & {
   id: string;
   ts: number;
   text: string;
@@ -307,6 +374,7 @@ export type Idea = Dated & {
    */
   aside?: string;
   tagIds?: string[];
+  checklist?: ChecklistItem[];
   /**
    * The record this one came out of.
    *
@@ -339,6 +407,13 @@ export type Idea = Dated & {
    * time. Absent on anything captured outside a routine, which is most of it.
    */
   routineId?: string;
+  /**
+   * Who put this here — see `EntrySource`.
+   *
+   * Absent on everything filed before the field existed, which counts as
+   * `manual`.
+   */
+  source?: EntrySource;
 };
 /**
  * How much something matters, when somebody has said.
@@ -369,6 +444,74 @@ export const PRIORITY_MARK: Record<Priority, string> = {
 };
 
 /**
+ * How often a deadline comes back round.
+ *
+ * Five, and they are the five somebody actually says out loud. `weekdays` is
+ * the one that is not a plain multiple of a unit and is also the one most
+ * often meant — "every day" said about work means Monday to Friday, and an
+ * app that files a standup for Sunday morning is an app whose repeats get
+ * switched off.
+ *
+ * Absent is a one-off, which is nearly everything. See `nextDue`.
+ */
+export type Repeat = NamedRepeat | EveryRepeat;
+
+/**
+ * The five somebody says out loud.
+ *
+ * `weekdays` is the one that is not a plain multiple of a unit and is also the
+ * one most often meant — "every day" said about work means Monday to Friday,
+ * and an app that files a standup for Sunday morning is an app whose repeats
+ * get switched off.
+ */
+export type NamedRepeat = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
+
+export const REPEATS: NamedRepeat[] = ['daily', 'weekdays', 'weekly', 'monthly', 'yearly'];
+
+/**
+ * An interval nobody has a word for: every 2 weeks, every 3 months.
+ *
+ * The five above cover what people say and not what people do — a fortnightly
+ * one-to-one and a quarterly review are perfectly ordinary and neither has a
+ * name on that list. The alternative was setting a weekly repeat and dismissing
+ * half of them, which is a reminder that trains you to dismiss reminders.
+ *
+ * An object rather than a sixth word, so the number is a number: "every 2
+ * weeks" and "fortnightly" would otherwise both need parsing back into the
+ * arithmetic that moves the date. Stored as it reads — see `nextDue`.
+ */
+export type EveryRepeat = { every: number; unit: RepeatUnit };
+
+export type RepeatUnit = 'day' | 'week' | 'month' | 'year';
+
+export const REPEAT_UNITS: RepeatUnit[] = ['day', 'week', 'month', 'year'];
+
+/** Past this it is a mistyped number rather than an interval. */
+export const MAX_EVERY = 30;
+
+const NAMED_LABEL: Record<NamedRepeat, string> = {
+  daily: 'Every day',
+  weekdays: 'Every weekday',
+  weekly: 'Every week',
+  monthly: 'Every month',
+  yearly: 'Every year',
+};
+
+/**
+ * How often it comes back, in words.
+ *
+ * A function rather than the lookup table it was, because an interval has a
+ * number in it and a table cannot hold one. "Every 1 week" is written out as
+ * "Every week": a stepper can land on one and nobody says the first.
+ */
+export function repeatLabel(repeat: Repeat | undefined): string {
+  if (!repeat) return 'Does not repeat';
+  if (typeof repeat === 'string') return NAMED_LABEL[repeat];
+  const { every, unit } = repeat;
+  return every === 1 ? `Every ${unit}` : `Every ${every} ${unit}s`;
+}
+
+/**
  * What a capture carries besides its words.
  *
  * One shape for tasks and ideas alike, because the sheet that writes them is
@@ -376,6 +519,12 @@ export const PRIORITY_MARK: Record<Priority, string> = {
  * ordinary thing to want, and having to first decide it was "really a task"
  * in order to give it one is the app asking you to file before you have
  * finished thinking.
+ *
+ * One shape for *every* way in, too. A task typed at the sheet, a task the
+ * assistant sorted out of a paragraph and a task taken down question by
+ * question all end up here, so a deadline set by speaking carries the same
+ * early alert and the same repeat as one set by thumb. See `DueSheet`, which
+ * is the single control all three of them open.
  */
 export type Dated = {
   /**
@@ -387,7 +536,33 @@ export type Dated = {
    * `dueAt`.
    */
   due?: number;
+  /**
+   * Whether an hour was actually chosen, or the day's default hour stands in.
+   *
+   * `due` is a moment either way, because a notification needs one — so "by
+   * Friday" and "Friday at six" are the same number and only this tells them
+   * apart. Without it the app has to read the hour back and guess: the old
+   * rule was that a deadline landing exactly on `END_OF_DAY` had never been
+   * given one, which quietly made six in the evening the one hour you could
+   * not deliberately set.
+   *
+   * Absent on everything filed before this, where that old rule is still the
+   * best available answer — see `hasHour`.
+   */
+  timed?: boolean;
   priority?: Priority;
+  /**
+   * Minutes before `due` to say something, or absent for nothing early.
+   *
+   * The deadline's own nudge arrives at the hour, which is the honest time to
+   * announce it and the useless one for anything you have to travel to or
+   * prepare for. This is the head start, and it is asked for rather than
+   * assumed: "half an hour before" invented by the app is a nudge at an hour
+   * nobody chose, and those are what train somebody to swipe the rest away.
+   */
+  early?: number;
+  /** How often it comes back, or absent for a one-off — see `Repeat`. */
+  repeat?: Repeat;
   /**
    * The scheduled notification that will announce the deadline.
    *
@@ -398,9 +573,11 @@ export type Dated = {
    * is a no-op.
    */
   remindId?: string;
+  /** The same, for the early alert — two notifications, two ids to take back. */
+  earlyId?: string;
 };
 
-export type Task = Dated & {
+export type Task = Dated & Located & {
   id: string;
   ts: number;
   text: string;
@@ -408,6 +585,7 @@ export type Task = Dated & {
   /** A line added by hand after the fact — see `Idea.aside`. */
   aside?: string;
   tagIds?: string[];
+  checklist?: ChecklistItem[];
   /**
    * The record this one came out of.
    *
@@ -441,8 +619,15 @@ export type Task = Dated & {
    * time. Absent on anything captured outside a routine, which is most of it.
    */
   routineId?: string;
+  /**
+   * Who put this here — see `EntrySource`.
+   *
+   * Absent on everything filed before the field existed, which counts as
+   * `manual`.
+   */
+  source?: EntrySource;
 };
-export type Meeting = {
+export type Meeting = Located & {
   id: string;
   date: string;
   time: string;
@@ -460,6 +645,7 @@ export type Meeting = {
   aside?: string;
   /** Ids from `state.tags`. */
   tagIds?: string[];
+  checklist?: ChecklistItem[];
   /**
    * The routine that raised the question this answers — see `Routine`.
    *
@@ -469,6 +655,13 @@ export type Meeting = {
    * time. Absent on anything captured outside a routine, which is most of it.
    */
   routineId?: string;
+  /**
+   * Who put this here — see `EntrySource`.
+   *
+   * Absent on everything filed before the field existed, which counts as
+   * `manual`.
+   */
+  source?: EntrySource;
 };
 export type Project = { id: string; name: string; progress: number };
 

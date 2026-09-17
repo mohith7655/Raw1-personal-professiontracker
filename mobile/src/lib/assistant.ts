@@ -1,3 +1,4 @@
+import { settleTask } from '../notify';
 import { clockNow, dayKey, fromMinutes, hoursLabel } from './date';
 import { INTAKE_KINDS, INTAKE_OPENER, type IntakeKind } from './intake';
 import { pendingPrompts, type Prompt } from './prompts';
@@ -425,7 +426,7 @@ export function applyAct(act: Act): Applied {
               : `I could not tell which one. You have ${saidList(open.map((t) => t.text))}.`,
         };
       }
-      actions.toggleTask(found.id);
+      void settleTask(found.id);
       return { receipt: `Done · ${found.text}` };
     }
 

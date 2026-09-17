@@ -5,15 +5,16 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { DueSheet } from '../components/DueSheet';
 import { FilingPicker } from '../components/FilingPicker';
 import { Listener } from '../components/Listener';
 import { MicGlyph } from '../components/MicGlyph';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SlashMenu } from '../components/SlashMenu';
+import { TalkField } from '../components/Talk';
 import { assistantTurn, isApiConfigured, segmentSaid } from '../ai';
 import {
   applyAct,
@@ -25,10 +26,11 @@ import {
 } from '../lib/assistant';
 import { matchCommands, slashOf, type Command, type Where } from '../lib/commands';
 import { dayKey } from '../lib/date';
-import { dueAt, dueLabel } from '../lib/deadline';
+import { dueAt, owedLabel } from '../lib/deadline';
 import { fileEntry } from '../lib/fileEntry';
-import { offeredTags } from '../lib/filing';
+import { makeLabel, offeredTags } from '../lib/filing';
 import {
+  INTAKE_KINDS,
   INTAKE_LABEL,
   advanced,
   blocking,
@@ -39,6 +41,8 @@ import {
   matchTags,
   saidNothing,
   skip,
+  owedIn,
+  peopleNamed as peopleInIntake,
   slotOf,
   slotsFor,
   startIntake,
@@ -51,31 +55,32 @@ import {
 import type { Prompt } from '../lib/prompts';
 import { SEGMENT_KINDS, SEGMENT_LABEL, sortLocally, type Segment } from '../lib/segment';
 import {
+  asKind,
   asking as askingOf,
+  blocking as sortedBlocking,
   dueSpoken,
   fileSorted,
   filingSaid,
   nudge,
+  owedAt,
+  peopleNamed as peopleInSorted,
   question,
-  withFilingSaid,
-  worthSorting,
-  blocking as sortedBlocking,
   refused,
   reviewed,
   sortedOf,
-  asKind,
-  owedAt,
   toggleTag as toggleSortedTag,
-  withCategory as withCategoryOn,
-  withTags as withTagsOn,
-  without,
   type Asking,
   type Sorted,
+  withCategory as withCategoryOn,
+  withFilingSaid,
+  without,
+  withTags as withTagsOn,
+  worthSorting,
 } from '../lib/sorted';
 import { hush, say, type Said } from '../speech';
 import { actions, getState, useStore } from '../store';
 import { color, font, hairline, lift, radius, type } from '../theme';
-import { DEFAULT_VOICE, TAG_COLORS, categoriesOf, hashed, tagsIn } from '../types';
+import { DEFAULT_VOICE, TAG_COLORS, categoriesOf, hashed, tagsIn, type Dated, type Template } from '../types';
 import { toast } from '../components/Toast';
 
 /**
@@ -161,7 +166,33 @@ const MAX_TURNS = 24;
 
 const OPENING = 'What do you need?';
 
-export function AssistantScreen({ onDone }: { onDone: () => void }) {
+export function AssistantScreen({
+  onDone,
+  onRunTemplate,
+  onConversationDepthChange,
+}: {
+  onDone: () => void;
+  /**
+   * Hands over to a template's own run — see `InterviewScreen`.
+   *
+   * A template is a short interview: a fixed list of questions, read out in
+   * order, whose answers become one entry. That is the same act this screen is
+   * for, written down in advance — and it lived on a settings page two taps
+   * off the dashboard, which made the flows somebody had actually built the
+   * hardest way in to the thing they were built for.
+   *
+   * Handed up rather than run here, because the interview holds the microphone
+   * and the speaker for as long as it lasts, and two voices asking questions
+   * of one room is not a thing this screen can sort out from the inside. The
+   * host closes this and opens that.
+   *
+   * Optional, so a host with nowhere to put an interview simply does not offer
+   * the row.
+   */
+  onRunTemplate?: (template: Template) => void;
+  /** Lets the shared host grow as this conversation gains exchanges. */
+  onConversationDepthChange?: (depth: number) => void;
+}) {
   const insets = useSafeAreaInsets();
   const state = useStore();
 
@@ -203,6 +234,19 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
    */
   const [unmade, setUnmade] = React.useState<string[]>([]);
   /**
+   * Which row the deadline sheet is open on, if any.
+   *
+   * A `Segment` id while a sorted batch is being reviewed, and the string
+   * `'intake'` while one thing is being taken down question by question — the
+   * intake has exactly one deadline, so it needs no id of its own. Null is
+   * closed, which is nearly always.
+   *
+   * One piece of state for both, because the sheet is one sheet: what a task
+   * is owed by should not be asked two different ways depending on whether it
+   * arrived in a paragraph or a conversation. See `DueSheet`.
+   */
+  const [dueOn, setDueOn] = React.useState<string | null>(null);
+  /**
    * Whether the last thing said out loud was actually said out loud.
    *
    * A mute assistant and a broken one look identical from the sofa, and the
@@ -215,6 +259,12 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
   const [said0, setSaid0] = React.useState<Said>('spoke');
 
   const scroller = React.useRef<ScrollView>(null);
+
+  // A filing flow needs nearly a full sheet for its controls. Ordinary talk
+  // grows by a question and an answer per completed turn.
+  React.useEffect(() => {
+    onConversationDepthChange?.(sorted || intake ? 6 : turns.length * 2);
+  }, [intake, onConversationDepthChange, sorted, turns.length]);
 
   /** Nothing is left talking behind a screen that has gone. */
   React.useEffect(() => () => hush(), []);
@@ -315,6 +365,11 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
           tagIds: prompt.tagIds,
           routineId: prompt.routineId,
           mealKind: prompt.mealKind,
+          // Said to the assistant, not typed into the sheet — see
+          // `EntrySource`. The same question answered on the check-in files
+          // the identical words by hand, and the row should not pretend the
+          // two arrived the same way.
+          source: 'voice',
         });
         // Marked here and not only filed: a question answered out loud must
         // stop being asked, on the rail and in the sheet both.
@@ -526,7 +581,9 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
           await askSorted(current, true);
           return;
         }
-        await askSorted(owedAt(current, ask.item.id, when));
+        // Undefined here is "no deadline", which `saidNothing` has already
+        // vouched for — an empty `Dated` is how that is written down.
+        await askSorted(owedAt(current, ask.item.id, when ?? {}));
         return;
       }
 
@@ -846,18 +903,65 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
     void askSorted(step === 'review' ? reviewed(sorted) : sorted);
   };
 
-  /** A label made on the spot for whichever loop asked for one. */
+  /**
+   * The templates that can actually be run.
+   *
+   * A template with no questions in it is a draft, and the Templates screen
+   * greys its Run out for exactly that reason. A shortcut rail is the wrong
+   * place to put a button that does nothing, so those are left off entirely
+   * rather than drawn dead.
+   */
+  const flows = React.useMemo(
+    () => (onRunTemplate ? state.templates.filter((t) => t.questions.length > 0) : []),
+    [onRunTemplate, state.templates],
+  );
+
+  /** The heading whichever loop is filing against, for a label made under it. */
+  const filedUnder = sorted ? sorted.categoryId : intake?.answers.categoryId;
+
+  /**
+   * Everybody this run has named, minus the ones that are already labels.
+   *
+   * The app is *told* who was there — "Who was it with?" is a question with a
+   * list of people for an answer, and a spoken paragraph says it just as
+   * plainly — and until now the only thing it did with them was write them
+   * into a line of prose. Nothing in the journal could be filtered by a name,
+   * so finding everything involving Mohith meant reading a month of meetings.
+   *
+   * Offered beside the filing, one tap each, exactly like the words said at
+   * the tags question. Offered rather than minted, for the same reason: a name
+   * off a transcript is a name that might be misheard, and a misheard word in
+   * the vocabulary is a tag nobody chose and nobody can find.
+   *
+   * Ones that are already labels are left out — putting an existing tag on is
+   * what the picker above is for, and a second control that did it would be
+   * the same word in two places doing two different things.
+   */
+  const named = React.useMemo(() => {
+    const names = sorted ? peopleInSorted(sorted) : intake ? peopleInIntake(intake) : [];
+    const on = new Set(
+      (sorted ? sorted.tagIds : (intake?.answers.tagIds ?? [])).map((id) =>
+        vocabulary.find((tag) => tag.id === id)?.label.toLowerCase(),
+      ),
+    );
+    return names.filter((name) => !on.has(name.toLowerCase()));
+  }, [intake, sorted, vocabulary]);
+
+  /**
+   * A label made on the spot for whichever loop asked for one.
+   *
+   * The rule about what a new label looks like — the heading's colour, the
+   * heading as its parent, and the word that already exists where one does —
+   * is `makeLabel`, which the filing picker on every other screen now makes
+   * labels through as well. This was that rule's second copy.
+   */
   const makeTag = (label: string) => {
-    const categoryId = sorted ? sorted.categoryId : intake?.answers.categoryId;
-    const parent = categories.find((c) => c.id === categoryId);
-    const made = actions.addTag(label, 'tag', parent?.color ?? TAG_COLORS[0], parent?.id, 'tag');
-    // Null is a name already taken, which is not a failure here: the label the
-    // person asked for exists, and putting that one on is what they meant.
-    const tag = made ?? vocabulary.find((t) => t.label.toLowerCase() === label.toLowerCase());
-    if (!tag) return;
+    const tag = makeLabel(label, filedUnder);
+    if (!tag) return null;
     if (sorted) setSorted((on) => (on ? withTagsOn(on, [tag.id]) : on));
     else setIntake((on) => (on ? withTags(on, [tag.id]) : on));
     setUnmade((rest) => rest.filter((word) => word !== label));
+    return tag;
   };
 
   /**
@@ -952,6 +1056,11 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
                 item={item}
                 asking={ask?.of === 'due' && ask.item.id === item.id}
                 onKind={(type) => setSorted((on) => (on ? asKind(on, item.id, type) : on))}
+                onDue={() => {
+                  hush();
+                  setEar(null);
+                  setDueOn(item.id);
+                }}
                 onDrop={() => {
                   // Taking the last one out ends the batch rather than
                   // leaving an empty panel with a dead File it button on it:
@@ -969,10 +1078,11 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
             ))}
           </ScrollView>
 
-          {/* The one deadline the sorter could not pin down. Its own chips,
-              because "by the end of the week" is the answer somebody gives
-              when they have not decided — so the four they might decide on
-              are right there. */}
+          {/* The one deadline the sorter could not pin down. Three chips for
+              the answers people give when they have not decided, and a way
+              into the sheet for the one who has — "by the end of the week" is
+              what somebody says instead of choosing, and the whole point of
+              asking is to get them to choose. */}
           {ask?.of === 'due' && (
             <View style={styles.chips}>
               {[
@@ -992,7 +1102,8 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
                       owedAt(
                         sorted,
                         ask.item.id,
-                        (days as number) < 0 ? undefined : dueAt(dayKey(at)),
+                        // A day and no hour: the chip named one and no more.
+                        (days as number) < 0 ? {} : { due: dueAt(dayKey(at)), timed: false },
                       ),
                     );
                   }}
@@ -1003,6 +1114,18 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
                   <Text style={styles.chipText}>{label as string}</Text>
                 </Pressable>
               ))}
+              <Pressable
+                onPress={() => {
+                  hush();
+                  setEar(null);
+                  setDueOn(ask.item.id);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Set an hour, an alert and a repeat"
+                style={({ pressed }) => [styles.chip, styles.chipMake, pressed && styles.pressed]}
+              >
+                <Text style={styles.chipMakeText}>Set it properly…</Text>
+              </Pressable>
             </View>
           )}
 
@@ -1012,6 +1135,11 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
               tags={labels}
               categoryId={sorted.categoryId}
               tagIds={sorted.tagIds}
+              // Made, not attached: the picker puts it on through
+              // `onToggleTag` like any other label, and `makeTag` beside this
+              // would attach it as well — which the picker's own toggle would
+              // then take straight back off.
+              onCreateTag={(label) => makeLabel(label, sorted.categoryId)}
               locked={false}
               requireCategoryForTags
               onCategory={(categoryId) =>
@@ -1019,6 +1147,27 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
               }
               onToggleTag={(tagId) => setSorted((on) => (on ? toggleSortedTag(on, tagId) : on))}
             />
+          )}
+
+          {/* Who this run named, as labels to put on with one tap.
+              The app was told these — at the question that asks, or in the
+              paragraph itself — and could do nothing with them but write them
+              into a line of prose. See `named`. */}
+          {onFiling && named.length > 0 && (
+            <View style={styles.chips}>
+              <Text style={styles.chipsLead}>Named here</Text>
+              {named.map((name) => (
+                <Pressable
+                  key={name}
+                  onPress={() => makeTag(name)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Tag it with ${name}`}
+                  style={({ pressed }) => [styles.chip, styles.chipWho, pressed && styles.pressed]}
+                >
+                  <Text style={styles.chipWhoText}>＋ {name}</Text>
+                </Pressable>
+              ))}
+            </View>
           )}
 
           {onFiling && unmade.length > 0 && (
@@ -1113,6 +1262,28 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
                   <Text style={styles.chipText}>{option.label}</Text>
                 </Pressable>
               ))}
+
+              {/* The deadline question, and only that one, opens onto the whole
+                  sheet. "Today / Tomorrow / Next week / No deadline" are the
+                  four answers somebody says out loud, and they were also the
+                  only four the app could hold — so an entry taken down by
+                  conversation could never be given an hour, an early alert or
+                  a repeat. It can now, by the same control the composer uses.
+                  See `owedIn`. */}
+              {slot.id === 'when' && (
+                <Pressable
+                  onPress={() => {
+                    hush();
+                    setEar(null);
+                    setDueOn('intake');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Set an hour, an alert and a repeat"
+                  style={({ pressed }) => [styles.chip, styles.chipMake, pressed && styles.pressed]}
+                >
+                  <Text style={styles.chipMakeText}>Set it properly…</Text>
+                </Pressable>
+              )}
             </View>
           )}
 
@@ -1125,6 +1296,7 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
               tags={labels}
               categoryId={intake.answers.categoryId}
               tagIds={intake.answers.tagIds}
+              onCreateTag={(label) => makeLabel(label, intake.answers.categoryId)}
               locked={false}
               requireCategoryForTags
               onCategory={(categoryId) =>
@@ -1132,6 +1304,27 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
               }
               onToggleTag={(tagId) => setIntake((on) => (on ? toggleTag(on, tagId) : on))}
             />
+          )}
+
+          {/* Who this run named, as labels to put on with one tap.
+              The app was told these — at the question that asks, or in the
+              paragraph itself — and could do nothing with them but write them
+              into a line of prose. See `named`. */}
+          {filing && named.length > 0 && (
+            <View style={styles.chips}>
+              <Text style={styles.chipsLead}>Named here</Text>
+              {named.map((name) => (
+                <Pressable
+                  key={name}
+                  onPress={() => makeTag(name)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Tag it with ${name}`}
+                  style={({ pressed }) => [styles.chip, styles.chipWho, pressed && styles.pressed]}
+                >
+                  <Text style={styles.chipWhoText}>＋ {name}</Text>
+                </Pressable>
+              ))}
+            </View>
           )}
 
           {/* Words that were said at the labels question and are not labels
@@ -1209,6 +1402,98 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
       )}
 
       <View style={[styles.foot, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+        {/* What there is to log, as a row of taps.
+            Talking is the way in and it is not the only one anybody has. The
+            kinds were reachable by saying "log a meeting", or by typing
+            `/meeting` into a menu you have to know exists — which made the
+            one decision the assistant never has to guess at the one you could
+            not simply point at. Every chip here does exactly what the word
+            does: `startIntake`, and the first question follows.
+
+            Only with nothing in progress. Starting a meeting halfway through a
+            meal throws the meal away, which is the same rule the slash menu
+            follows — see `Where` in `lib/commands`. */}
+        {/* The flows somebody has already written, above the kinds.
+            A template is a short interview — a fixed list of questions, read
+            out in order, whose answers become one entry — which is this screen
+            with the improvisation taken out. It lived on a settings page two
+            taps off the dashboard, so the flows a person had actually built
+            were the hardest way in to the thing they were built for.
+
+            Above rather than among the kinds, and led by a word, because they
+            are a different offer: a kind starts a conversation the assistant
+            drives, and a flow runs a script you wrote. Reading them as one rail
+            would make "Meeting" mean two things on one line. */}
+        {!intake && !sorted && flows.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.kinds}
+          >
+            <Text style={styles.railLead}>Flows</Text>
+            {flows.map((template) => (
+              <Pressable
+                key={template.id}
+                onPress={() => {
+                  // The interview takes the microphone and the speaker from
+                  // here, so this stops talking before it hands over.
+                  hush();
+                  setEar(null);
+                  onRunTemplate?.(template);
+                }}
+                disabled={waiting}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: waiting }}
+                accessibilityLabel={`Run ${template.label}, ${template.questions.length} ${
+                  template.questions.length === 1 ? 'question' : 'questions'
+                }`}
+                style={({ pressed }) => [
+                  styles.kind,
+                  styles.flow,
+                  waiting && styles.kindOff,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.flowMark}>🎙</Text>
+                <Text style={styles.kindText} numberOfLines={1}>{template.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
+
+        {!intake && !sorted && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.kinds}
+          >
+            {flows.length > 0 && <Text style={styles.railLead}>Log</Text>}
+            {INTAKE_KINDS.map((kind) => (
+              <Pressable
+                key={kind}
+                onPress={() => {
+                  hush();
+                  setEar(null);
+                  void askIntake(startIntake(kind));
+                }}
+                disabled={waiting}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: waiting }}
+                accessibilityLabel={`Log ${article(INTAKE_LABEL[kind])}`}
+                style={({ pressed }) => [
+                  styles.kind,
+                  waiting && styles.kindOff,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.kindText}>{INTAKE_LABEL[kind]}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
+
         {/* The microphone, mounted fresh for each turn — see `Listener`. It is
             the whole interaction: the screen is for reading back what was
             said, not for driving it. */}
@@ -1264,26 +1549,17 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
             back; see `send` and `run`, which both hush it. */}
         {query !== null && <SlashMenu commands={offered} onPick={run} />}
 
-        <View style={styles.typed}>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            placeholder={ear !== null ? 'Or type it — / for commands' : 'Or type it'}
-            placeholderTextColor={color.inkFaint}
-            onSubmitEditing={send}
-            returnKeyType="send"
-            accessibilityLabel="Say something to the assistant"
-            style={styles.input}
-          />
-          <Pressable
-            onPress={send}
-            accessibilityRole="button"
-            accessibilityLabel="Send"
-            style={({ pressed }) => [styles.send, pressed && styles.pressed]}
-          >
-            <Text style={styles.sendText}>Send</Text>
-          </Pressable>
-        </View>
+        {/* The same field the interview has — one control, so a quiet room is
+            answered the same way whichever conversation you are in. Never
+            withheld: the microphone being open is not a reason to take away
+            the way to answer without it. See `TalkField`. */}
+        <TalkField
+          value={draft}
+          onChange={setDraft}
+          onSend={send}
+          placeholder={ear !== null ? 'Or type it — / for commands' : 'Or type it'}
+          label="Say something to the assistant"
+        />
 
         <Pressable
           onPress={leave}
@@ -1294,9 +1570,41 @@ export function AssistantScreen({ onDone }: { onDone: () => void }) {
           <Text style={styles.doneText}>Done</Text>
         </Pressable>
       </View>
+
+      {/* The same deadline sheet the composer opens, over whichever of the two
+          loops asked for it. Everything the app knows how to promise about an
+          hour is set in one place, whether the entry was typed, spoken in a
+          paragraph or taken down a question at a time. See `DueSheet`. */}
+      {dueOn !== null && (
+        <DueSheet
+          value={
+            dueOn === 'intake'
+              ? (intake?.answers.owed ?? {})
+              : (sorted?.items.find((item) => item.id === dueOn) ?? {})
+          }
+          onChange={(next: Dated) => {
+            if (dueOn === 'intake') {
+              setIntake((on) => (on ? owedIn(on, next) : on));
+              return;
+            }
+            setSorted((on) => (on ? owedAt(on, dueOn, next) : on));
+          }}
+          onClose={() => setDueOn(null)}
+        />
+      )}
     </View>
   );
 }
+
+/**
+ * "Idea" -> "an idea", "Meeting" -> "a meeting".
+ *
+ * A vowel test rather than a list of exceptions: `Idea` and `Entry` are both
+ * kinds and both take "an", so a special case for one of them is a special
+ * case somebody adds a third kind without noticing.
+ */
+const article = (label: string) =>
+  `${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label.toLowerCase()}`;
 
 /**
  * One thing the sorter found, as a row you can correct.
@@ -1310,15 +1618,25 @@ function SortedRow({
   item,
   asking,
   onKind,
+  onDue,
   onDrop,
 }: {
   item: Segment;
   /** Whether this is the row the deadline question is about. */
   asking: boolean;
   onKind: (type: Segment['type']) => void;
+  /**
+   * Opens the deadline sheet on this row.
+   *
+   * The review is the one moment somebody is looking straight at a task and
+   * thinking about when it is owed, and until now all it could offer was four
+   * chips on the one row the sorter had failed to date. Everything the
+   * composer can set is set here too, on any task, said or not. See `DueSheet`.
+   */
+  onDue: () => void;
   onDrop: () => void;
 }) {
-  const owed = item.due !== undefined ? dueLabel(item.due) : item.dueSaid ? 'when?' : null;
+  const owed = item.due !== undefined ? owedLabel(item) : item.dueSaid ? 'when?' : null;
   return (
     <View style={[styles.sortedRow, asking && styles.sortedRowOn]}>
       <View style={styles.sortedHead}>
@@ -1352,10 +1670,30 @@ function SortedRow({
             </Pressable>
           );
         })}
-        {/* What it already knows about when it is owed. A deadline the sorter
-            read out of the sentence is the thing most worth seeing back, and
-            "when?" is what it looks like when one was meant and not given. */}
-        {owed && <Text style={styles.sortedDue}>{owed}</Text>}
+        {/* What it already knows about when it is owed, and the way to change
+            it. A deadline the sorter read out of the sentence is the thing most
+            worth seeing back, and "when?" is what it looks like when one was
+            meant and not given.
+
+            On tasks only: an idea can carry a deadline in the journal, but a
+            reference and a meal cannot, and a row that offered one to all six
+            kinds would be offering something four of them would drop on the
+            way to being filed. See `asKind`. */}
+        {item.type === 'task' && (
+          <Pressable
+            onPress={onDue}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={
+              owed ? `${item.text} is due ${owed} — change it` : `Set when ${item.text} is owed`
+            }
+            style={({ pressed }) => [pressed && styles.pressed]}
+          >
+            <Text style={[styles.sortedDue, !owed && styles.sortedDueOff]}>
+              {owed ?? '＋ deadline'}
+            </Text>
+          </Pressable>
+        )}
       </View>
     </View>
   );
@@ -1416,6 +1754,38 @@ const styles = StyleSheet.create({
   },
   logKind: { ...type.eyebrow, color: color.primaryInk },
   logHint: { ...type.small, fontSize: 11, color: color.inkFaint },
+  /**
+   * The kinds, as a row above the microphone.
+   *
+   * Quiet — outlined words rather than filled buttons. They are a shortcut
+   * past a sentence, not the thing the screen is for: the microphone below
+   * them is still the way in, and a row of solid buttons over it would read as
+   * a menu the talking was an alternative to.
+   */
+  kinds: { flexDirection: 'row', gap: 8, paddingBottom: 12, paddingHorizontal: 2 },
+  kind: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.card,
+  },
+  kindOff: { opacity: 0.5 },
+  /** Names the rail beside it, so two rows of chips are two different offers. */
+  railLead: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, alignSelf: 'center' },
+  /**
+   * A saved flow, told apart from a kind by the microphone it wears.
+   *
+   * The same badge the Templates screen puts on every row, so a flow is
+   * recognisably the same object in both places — and the glyph rather than a
+   * second colour, because the colour on this page already means "the thing in
+   * progress".
+   */
+  flow: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 190 },
+  flowMark: { fontSize: 12 },
+  kindText: { ...type.small, fontSize: 12.5, fontFamily: font.medium, color: color.ink },
+
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     paddingHorizontal: 14,
@@ -1429,6 +1799,16 @@ const styles = StyleSheet.create({
   /** A label that does not exist yet: dashed, because it is an offer. */
   chipMake: { borderStyle: 'dashed', borderColor: color.primary, backgroundColor: 'transparent' },
   chipMakeText: { ...type.small, fontSize: 12.5, fontFamily: font.semibold, color: color.primaryInk },
+  /**
+   * A person the run named, offered as a label.
+   *
+   * Solid where a word to be made is dashed, and in the other accent: these
+   * were not guessed at from a stray capital, they were *said* in answer to a
+   * question about people — a stronger claim, and one worth looking different.
+   */
+  chipsLead: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, alignSelf: 'center' },
+  chipWho: { borderColor: color.secondary, backgroundColor: color.secondaryFixed },
+  chipWhoText: { ...type.small, fontSize: 12.5, fontFamily: font.semibold, color: color.secondaryInk },
   /** The rows a sorted paragraph became, before any of them is written. */
   sortedList: { maxHeight: 210 },
   sortedRow: {
@@ -1444,6 +1824,8 @@ const styles = StyleSheet.create({
   sortedKind: { ...type.small, fontSize: 11, color: color.inkFaint },
   sortedKindOn: { fontFamily: font.bold, color: color.primaryInk },
   sortedDue: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primary },
+  /** Nothing set yet: an offer rather than a fact, so it reads as one. */
+  sortedDueOff: { color: color.inkFaint, fontFamily: font.regular },
   logTools: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   spacer: { flex: 1 },
   logQuiet: { paddingHorizontal: 8, paddingVertical: 8 },
@@ -1465,7 +1847,7 @@ const styles = StyleSheet.create({
     borderTopColor: color.line,
     backgroundColor: color.card,
   },
-  typed: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+
   /**
    * The microphone this screen is for.
    *
@@ -1486,23 +1868,6 @@ const styles = StyleSheet.create({
   talkOff: { backgroundColor: color.inkFaint },
   talkHint: { ...type.small, fontSize: 11, color: color.inkFaint, alignSelf: 'center' },
   mute: { ...type.small, fontSize: 11, color: color.inkFaint },
-  input: {
-    flex: 1,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    ...type.body,
-    color: color.ink,
-  },
-  send: {
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: radius.lg,
-    backgroundColor: color.primary,
-  },
-  sendText: { ...type.small, fontFamily: font.semibold, color: color.card },
   done: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
   doneText: { ...type.small, fontFamily: font.semibold, color: color.inkSoft },
   pressed: { opacity: 0.6 },

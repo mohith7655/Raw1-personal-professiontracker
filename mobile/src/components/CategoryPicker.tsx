@@ -51,7 +51,9 @@ export function CategoryPicker({
   const [draft, setDraft] = React.useState('');
 
   const create = () => {
-    if (!draft.trim()) return;
+    // Guarded on `onCreate` as well as on the words: the field is only drawn
+    // where making is offered, but nothing in the types said so.
+    if (!draft.trim() || !onCreate) return;
     const made = onCreate(draft);
     if (!made) return;
     onChange(made.id);

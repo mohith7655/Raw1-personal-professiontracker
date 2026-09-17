@@ -114,7 +114,8 @@ export type Coords = { latitude: number; longitude: number };
  */
 export async function hereNow(): Promise<Coords | null> {
   try {
-    const fore = await Location.getForegroundPermissionsAsync();
+    let fore = await Location.getForegroundPermissionsAsync();
+    if (!fore.granted) fore = await Location.requestForegroundPermissionsAsync();
     if (!fore.granted) return null;
     const at = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.Balanced,

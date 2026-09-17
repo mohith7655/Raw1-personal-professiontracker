@@ -10,6 +10,7 @@ import {
   matchChoice,
   matchTags,
   minutesSaid,
+  owedIn,
   saidNothing,
   skip,
   slotOf,
@@ -23,6 +24,7 @@ import {
   withTags,
   type Intake,
 } from '../intake';
+import { dueAt } from '../deadline';
 import { actions, getState, unloadStore } from '../../store';
 import type { Tag } from '../../types';
 
@@ -314,7 +316,14 @@ describe('what a finished intake becomes', () => {
   });
 
   it('keeps an idea and what it is for in one line', () => {
-    let intake = answerAll('idea', ['A shared deck template', 'so nobody rebuilds it', 'no']);
+    // Four answers now: an idea is asked when it is owed too, because the
+    // journal has always let one carry a deadline. See `SLOTS`.
+    let intake = answerAll('idea', [
+      'A shared deck template',
+      'so nobody rebuilds it',
+      'no',
+      'no',
+    ]);
     intake = withTags(withCategory(intake, 'c1'), ['t1']);
 
     expect(entriesOf(intake, NOW)[0]).toMatchObject({
@@ -374,7 +383,12 @@ describe('writing it to the journal', () => {
     const work = actions.addTag('Work', 'box', '#111')!;
     const pricing = actions.addTag('Pricing', 'tag', '#111', work.id)!;
 
-    let intake = answerAll('idea', ['A shared deck template', 'no', 'draft it, ask Priya']);
+    let intake = answerAll('idea', [
+      'A shared deck template',
+      'no',
+      'no',
+      'draft it, ask Priya',
+    ]);
     intake = withTags(withCategory(intake, work.id), [pricing.id]);
     fileIntake(intake, NOW);
 
@@ -382,6 +396,74 @@ describe('writing it to the journal', () => {
     // it was given, so three in a row would leave only the last standing.
     expect(getState().ideas).toHaveLength(1);
     expect(getState().tasks).toHaveLength(2);
+  });
+
+  it('carries a deadline set properly rather than picked from four words', () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const pricing = actions.addTag('Pricing', 'tag', '#111', work.id)!;
+
+    let intake = answerAll('task', ['Send the deck']);
+    // What the sheet hands back. "Today / Tomorrow / Next week / No deadline"
+    // are the four answers somebody says out loud, and they were also the only
+    // four the app could hold — so an entry taken down by conversation could
+    // never be given an hour, an early alert or a repeat. See `owedIn`.
+    intake = owedIn(intake, {
+      due: dueAt('2026-09-18', '09:00'),
+      timed: true,
+      early: 30,
+      repeat: 'weekdays',
+    });
+    intake = withTags(withCategory(intake, work.id), [pricing.id]);
+    fileIntake(intake, NOW);
+
+    expect(getState().tasks[0]).toMatchObject({
+      text: 'Send the deck',
+      due: dueAt('2026-09-18', '09:00'),
+      timed: true,
+      early: 30,
+      repeat: 'weekdays',
+    });
+  });
+
+  it('files it on the day it is owed, whichever way the day was given', () => {
+    let intake = answerAll('task', ['Send the deck']);
+    intake = owedIn(intake, { due: dueAt('2026-09-18', '09:00'), timed: true });
+
+    expect(entriesOf(intake, NOW)[0]).toMatchObject({ type: 'task', date: '2026-09-18' });
+  });
+
+  it('lets an idea be owed by an hour, the way the composer always has', () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const pricing = actions.addTag('Pricing', 'tag', '#111', work.id)!;
+
+    let intake = answerAll('idea', ['A shared deck template', 'so nobody rebuilds it']);
+    intake = owedIn(intake, { due: dueAt('2026-09-18'), timed: false });
+    intake = take(intake, 'no');
+    intake = withTags(withCategory(intake, work.id), [pricing.id]);
+    fileIntake(intake, NOW);
+
+    expect(getState().ideas[0]).toMatchObject({
+      due: dueAt('2026-09-18'),
+      timed: false,
+    });
+  });
+
+  it('takes "no deadline" as an answer, and moves past the question', () => {
+    let intake = answerAll('task', ['Send the deck']);
+    intake = owedIn(intake, {});
+
+    // Answered, not skipped — the question does not come round again, and
+    // nothing was invented to satisfy it.
+    expect(entriesOf(intake, NOW)[0]).not.toHaveProperty('due');
+    expect(slotOf(intake)?.id).toBe('category');
+  });
+
+  it('marks a day chosen from the four words as a day with no hour', () => {
+    // "Tomorrow" has to resolve to a moment for anything to be scheduled
+    // against it, and the moment is six in the evening — which nobody said.
+    const intake = answerAll('task', ['Call the dentist', 'tomorrow']);
+
+    expect(entriesOf(intake, NOW)[0]).toMatchObject({ timed: false });
   });
 
   it('writes nothing at all when the filing is missing', () => {

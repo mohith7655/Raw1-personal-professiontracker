@@ -36,17 +36,35 @@ import { color, font, hairline, radius, type } from '../theme';
 export function TimePicker({
   title,
   value,
+  hour12 = false,
   onCancel,
   onConfirm,
 }: {
   title: string;
   /** HH:MM */
   value: string;
+  /**
+   * Whether the dial carries an AM/PM switch.
+   *
+   * It follows the text that opened it rather than the device, because the two
+   * have to agree: a 12-hour dial over a row reading 20:00 is the same moment
+   * written two ways in one glance. The deadline sheet prints `clockLabel` and
+   * asks for this; everything else in the app prints 24-hour and does not.
+   *
+   * `value` and `onConfirm` speak 24-hour `HH:MM` either way — this changes
+   * the face, never the number that comes back.
+   */
+  hour12?: boolean;
   onCancel: () => void;
   onConfirm: (time: string) => void;
 }) {
   return Platform.OS === 'android' ? (
-    <AndroidTimePicker value={value} onCancel={onCancel} onConfirm={onConfirm} />
+    <AndroidTimePicker
+      value={value}
+      hour12={hour12}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
   ) : (
     <IosTimePicker title={title} value={value} onCancel={onCancel} onConfirm={onConfirm} />
   );
@@ -77,10 +95,12 @@ const hhmmOf = (at: Date) => fromMinutes(at.getHours() * 60 + at.getMinutes());
  */
 function AndroidTimePicker({
   value,
+  hour12,
   onCancel,
   onConfirm,
 }: {
   value: string;
+  hour12: boolean;
   onCancel: () => void;
   onConfirm: (time: string) => void;
 }) {
@@ -94,12 +114,18 @@ function AndroidTimePicker({
     DateTimePickerAndroid.open({
       value: dateOf(value),
       mode: 'time',
-      // The clock dial face, not the text columns.
-      display: 'clock',
-      // Everything this app draws is 24-hour: 20:00 on the row that opened
-      // this, 20:00 in the notification it schedules. A 12-hour picker over
-      // 24-hour text is the same time written two ways in one glance.
-      is24Hour: true,
+      // The wheel, not the dial face.
+      //
+      // The dial is the prettier of the two and the worse one to use: every
+      // minute that is not a multiple of five is a drag to a spot with nothing
+      // printed on it, and a mis-drag is a different hour rather than a
+      // near-miss. The wheel scrolls, snaps to the minute, and is the control
+      // the platform's own alarm clock uses.
+      display: 'spinner',
+      // Matched to the text that opened it — see `hour12`. A dial and a row
+      // disagreeing about how to say four in the afternoon is the same moment
+      // written two ways in one glance.
+      is24Hour: !hour12,
       onChange: (event, picked) => {
         // 'set' is the only outcome that carries a time; a dismissal and the
         // neutral button both mean the row keeps the value it had.

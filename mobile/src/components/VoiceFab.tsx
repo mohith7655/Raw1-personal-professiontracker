@@ -35,11 +35,15 @@ export function VoiceFab({
       style={({ pressed }) => [
         styles.fab,
         WEB_PIN,
-        { backgroundColor: tone.base, bottom: 20 + Math.max(insets.bottom, 10) + 62 },
+        {
+          backgroundColor: tone.base,
+          bottom: 22 + Math.max(insets.bottom, 10) + 62,
+          borderColor: color.onAccent,
+        },
         pressed && styles.pressed,
       ]}
     >
-      <MicGlyph tint={color.onAccent} />
+      <MicGlyph size={23} tint={color.onAccent} weight={1.8} />
     </Pressable>
   );
 }
@@ -58,15 +62,16 @@ const WEB_PIN: ViewStyle | null =
 const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
-    right: 18,
-    width: 58,
-    height: 58,
+    right: 20,
+    width: 52,
+    height: 52,
     borderRadius: radius.full,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     // Floating over the scroll rather than pinned into it — the same height
     // as the tab bar it shares the corner with.
-    ...lift.float,
+    ...lift.raised,
   },
   pressed: { opacity: 0.85 },
 });

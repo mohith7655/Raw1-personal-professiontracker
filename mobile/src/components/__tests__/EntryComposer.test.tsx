@@ -3,11 +3,41 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 
 /** The notification scheduler is a phone; the deadline it is handed is not. */
 const mockArmDeadline = jest.fn(async (_record: unknown) => {});
+const mockHereNow = jest.fn<Promise<{ latitude: number; longitude: number } | null>, []>(
+  async () => null,
+);
+const mockNameOf = jest.fn<Promise<string | null>, [{ latitude: number; longitude: number }]>(
+  async () => null,
+);
 jest.mock('../../notify', () => ({
   armDeadline: (record: unknown) => mockArmDeadline(record),
   cancelDeadline: async () => {},
   resyncAll: async () => {},
 }));
+
+jest.mock('../../places', () => ({
+  hereNow: () => mockHereNow(),
+  nameOf: (at: { latitude: number; longitude: number }) => mockNameOf(at),
+}));
+
+jest.mock('../Listener', () => {
+  const React = jest.requireActual('react');
+  const { Pressable, Text } = jest.requireActual('react-native');
+  return {
+    Listener: ({ onHeard }: { onHeard: (text: string | null) => void }) =>
+      React.createElement(
+        Pressable,
+        { accessibilityLabel: 'Finish listening', onPress: () => onHeard('A spoken note') },
+        React.createElement(Text, null, 'Listening'),
+      ),
+  };
+});
+
+jest.mock('../ConversationSheet', () => {
+  const React = jest.requireActual('react');
+  const { View } = jest.requireActual('react-native');
+  return { ConversationSheet: ({ children }: { children: React.ReactNode }) => React.createElement(View, null, children) };
+});
 
 import { EntryComposer } from '../EntryComposer';
 import { actions, getState, unloadStore } from '../../store';
@@ -23,11 +53,26 @@ import { dueTone, splitDue } from '../../lib/deadline';
 
 beforeEach(async () => {
   mockArmDeadline.mockClear();
+  mockHereNow.mockResolvedValue(null);
+  mockNameOf.mockResolvedValue(null);
   await unloadStore();
 });
 
 const type = async (label: string, words: string) =>
   fireEvent.changeText(screen.getByLabelText(label), words);
+
+/**
+ * Opens the deadline sheet, does something in it, and confirms.
+ *
+ * Every deadline in the app is set through one sheet now — the composer's own,
+ * each task row's, the assistant's review and the edit sheet all open it — so
+ * every test that sets one goes through the same three steps. See `DueSheet`.
+ */
+const inDueSheet = async (openLabel: string | RegExp, ...taps: (string | RegExp)[]) => {
+  await fireEvent.press(await screen.findByLabelText(openLabel));
+  for (const tap of taps) await fireEvent.press(await screen.findByLabelText(tap));
+  await fireEvent.press(screen.getByLabelText('Set the deadline'));
+};
 
 describe('writing something down', () => {
   it('files an idea with nothing but its words', async () => {
@@ -112,7 +157,7 @@ describe('writing something down', () => {
 });
 
 describe('the two ways in', () => {
-  it('opens on a field to type in, with the microphone beside it', async () => {
+  it('opens on fields to type in, with an assistant-style talk control', async () => {
     await render(<EntryComposer onClose={() => {}} />);
 
     // Picking a kind used to drop straight into a full-screen recorder that
@@ -121,7 +166,7 @@ describe('the two ways in', () => {
     // want.
     expect(screen.getByLabelText('Title')).toBeOnTheScreen();
     expect(screen.getByLabelText('Memo')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Record an entry')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Talk to add to this entry')).toBeOnTheScreen();
   });
 
   it('keeps a door to the recorder that splits a whole spoken day', async () => {
@@ -131,6 +176,34 @@ describe('the two ways in', () => {
     await fireEvent.press(screen.getByLabelText('Say it all out loud instead'));
 
     expect(onSpeakAll).toHaveBeenCalled();
+  });
+
+  it('saves the current location with the entry', async () => {
+    mockHereNow.mockResolvedValue({ latitude: 12.9716, longitude: 77.5946 });
+    mockNameOf.mockResolvedValue('1 MG Road, Bengaluru');
+    await render(<EntryComposer onClose={() => {}} />);
+
+    await type('Title', 'Coffee with Priya');
+    await fireEvent.press(screen.getByLabelText('Save current location'));
+    expect(await screen.findByText('1 MG Road, Bengaluru')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    await waitFor(() => expect(getState().ideas).toHaveLength(1));
+    expect(getState().places[0]).toMatchObject({
+      name: '1 MG Road, Bengaluru',
+      latitude: 12.9716,
+      longitude: 77.5946,
+    });
+    expect(getState().ideas[0].placeId).toBe(getState().places[0].id);
+  });
+
+  it('opens as a compact sheet with a way out', async () => {
+    const onClose = jest.fn();
+    await render(<EntryComposer onClose={onClose} />);
+
+    await fireEvent.press(screen.getByLabelText('Close'));
+
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('writes the kinds that are words, and no others', async () => {
@@ -171,7 +244,6 @@ describe('the tasks it leaves you owing', () => {
     await render(<EntryComposer kind="meeting" onClose={() => {}} />);
 
     await type('Title', 'Rota review');
-    await fireEvent.press(screen.getByLabelText('File it under a label'));
     await fireEvent.press(await screen.findByLabelText('Category Work'));
     await fireEvent.press(await screen.findByLabelText('Tag Rota'));
 
@@ -205,8 +277,7 @@ describe('the tasks it leaves you owing', () => {
 
     await type('Title', 'A shared deck template');
     await owe('Draft it');
-    await fireEvent.press(screen.getByLabelText('Set a day for this task'));
-    await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
+    await inDueSheet('Set a deadline for this task', 'Due Tomorrow');
     await fireEvent.press(screen.getByLabelText('Save it'));
 
     await waitFor(() => expect(getState().tasks[0]?.due).toBeDefined());
@@ -218,16 +289,20 @@ describe('the tasks it leaves you owing', () => {
     );
   });
 
-  it('offers an hour of its own beside the day', async () => {
+  it('opens the same deadline sheet the entry above it does', async () => {
     await render(<EntryComposer kind="meeting" onClose={() => {}} />);
 
     await type('Title', 'Rota review');
     await owe('Call the agency');
+    await fireEvent.press(screen.getByLabelText('Set a deadline for this task'));
+    await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
 
-    // Both halves of a deadline, per row. The picker behind the hour is the
-    // platform's own dialog, so what it writes back is `TimeField`'s test.
-    expect(screen.getByLabelText('Set a day for this task')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Set an hour for this task')).toBeOnTheScreen();
+    // A task a meeting left you owing is as likely to want an hour, a head
+    // start and a repeat as any other, so it gets the whole control rather
+    // than the two chips it used to have. The rows below the day appear with
+    // the day, because there is no hour to be early to without one.
+    expect(await screen.findByLabelText('All day')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Does not repeat')).toBeOnTheScreen();
   });
 
   it('lands undated when no deadline was chosen for it', async () => {
@@ -248,9 +323,8 @@ describe('the tasks it leaves you owing', () => {
 
     await type('Title', 'A shared deck template');
     await owe('Draft it');
-    await fireEvent.press(screen.getByLabelText('Set a day for this task'));
-    await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
-    await fireEvent.press(await screen.findByLabelText("Clear this task's deadline"));
+    await inDueSheet('Set a deadline for this task', 'Due Tomorrow');
+    await inDueSheet(/^Due Tomorrow — change it/, /^Clear the deadline/);
     await fireEvent.press(screen.getByLabelText('Save it'));
 
     await waitFor(() => expect(getState().tasks).toHaveLength(1));
@@ -293,69 +367,41 @@ describe('the tasks it leaves you owing', () => {
   });
 });
 
-describe('the slash menu', () => {
-  it('offers the sheet’s own controls the moment a slash is typed', async () => {
-    await render(<EntryComposer onClose={() => {}} />);
+/**
+ * The toolbox says what it does.
+ *
+ * Under the fields is a row of controls, and the thing that said what they
+ * were was a menu you had to know to summon by typing a slash — a label hidden
+ * behind a keyboard shortcut, which is a label most people never read. The
+ * shortcut is gone and the words are on the buttons.
+ */
+describe('the toolbox', () => {
+  it('names each of its controls on the control', async () => {
+    await render(<EntryComposer kind="meeting" onClose={() => {}} />);
 
-    await type('Title', '/');
-
-    // The four round buttons under the fields are glyphs you have to already
-    // know. This is the list that says what they are.
-    expect(await screen.findByLabelText(/^Day\./)).toBeOnTheScreen();
-    expect(screen.getByLabelText(/^Category\./)).toBeOnTheScreen();
-    expect(screen.getByLabelText(/^Priority\./)).toBeOnTheScreen();
+    expect(screen.getByText('When')).toBeOnTheScreen();
+    expect(screen.queryByText('File')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Save current location')).toBeOnTheScreen();
+    expect(screen.getByText('Tasks')).toBeOnTheScreen();
   });
 
-  it('works in the memo as well as the title', async () => {
-    await render(<EntryComposer onClose={() => {}} />);
-
-    await fireEvent(screen.getByLabelText('Memo'), 'focus');
-    await type('Memo', '/pri');
-
-    expect(await screen.findByLabelText(/^Priority\./)).toBeOnTheScreen();
-    expect(screen.queryByLabelText(/^Day\./)).not.toBeOnTheScreen();
-  });
-
-  it('opens the panel that was picked, and takes the slash back out', async () => {
-    await render(<EntryComposer onClose={() => {}} />);
-
-    await type('Title', '/date');
-    await fireEvent.press(await screen.findByLabelText(/^Day\./));
-
-    expect(await screen.findByLabelText('Due Tomorrow')).toBeOnTheScreen();
-    // The slash was an instruction, not something to file.
-    expect(screen.getByLabelText('Title').props.value).toBe('');
-  });
-
-  it('changes which bucket it files as', async () => {
-    await render(<EntryComposer onClose={() => {}} />);
-
-    await type('Title', '/meeting');
-    await fireEvent.press(await screen.findByLabelText(/^File as Meeting\./));
-    await type('Title', 'Rota review');
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    await waitFor(() => expect(getState().meetings[0]?.title).toBe('Rota review'));
-  });
-
-  it('keeps the task list off a kind that cannot carry one', async () => {
-    await render(<EntryComposer kind="task" onClose={() => {}} />);
-
-    await type('Title', '/');
-    // A task holding tasks is a project, which this sheet is not for.
-    expect(screen.queryByLabelText(/^Tasks it leaves\./)).not.toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByLabelText('File as Meeting'));
-    await type('Title', '/');
-    expect(await screen.findByLabelText(/^Tasks it leaves\./)).toBeOnTheScreen();
-  });
-
-  it('leaves a title that merely starts with a slash alone', async () => {
+  it('leaves a slash in the title alone, because it is just a slash', async () => {
     await render(<EntryComposer onClose={() => {}} />);
 
     await type('Title', '/w reduce the file sizes');
+    await fireEvent.press(screen.getByLabelText('Save it'));
 
-    expect(screen.queryByLabelText(/^Day\./)).not.toBeOnTheScreen();
+    // It used to be swallowed as a command. Whatever somebody types is what
+    // they meant to write down.
+    await waitFor(() =>
+      expect(getState().ideas[0]?.text).toBe('/w reduce the file sizes'),
+    );
+  });
+
+  it('asks for a title rather than advertising a shortcut', async () => {
+    await render(<EntryComposer onClose={() => {}} />);
+
+    expect(screen.getByPlaceholderText('Title')).toBeOnTheScreen();
   });
 });
 
@@ -364,25 +410,52 @@ describe('what it can carry', () => {
     await render(<EntryComposer kind="task" onClose={() => {}} />);
 
     await type('Title', 'File the return');
-    await fireEvent.press(screen.getByLabelText('Set a day'));
-    await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
+    await inDueSheet('When it is owed', 'Due Tomorrow');
     await fireEvent.press(screen.getByLabelText('Save it'));
 
     await waitFor(() => expect(getState().tasks[0]?.due).toBeDefined());
     const due = getState().tasks[0].due!;
     expect(dueTone(due)).toBe('soon');
     // An hour nobody chose is never printed back at them, so it lands at the
-    // end of the day rather than at the minute the sheet happened to open.
+    // end of the day rather than at the minute the sheet happened to open —
+    // and `timed` is what says so out loud, rather than the app reading the
+    // hour back and inferring it. See `hasHour`.
     expect(splitDue(due).time).toBe('18:00');
+    expect(getState().tasks[0].timed).toBe(false);
     expect(mockArmDeadline).toHaveBeenCalledWith(expect.objectContaining({ due }));
+  });
+
+  it('takes an hour, an early alert and a repeat with it', async () => {
+    await render(<EntryComposer kind="task" onClose={() => {}} />);
+
+    await type('Title', 'Standup');
+    await inDueSheet(
+      'When it is owed',
+      'Due Tomorrow',
+      // The hour first: a head start has to have an hour to be early to.
+      // Said the way the dial that sets it says it — see `clockLabel`.
+      'Due at 9:00 AM',
+      'No early alert',
+      '10 mins before',
+      'Does not repeat',
+      'Every weekday',
+    );
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    await waitFor(() => expect(getState().tasks).toHaveLength(1));
+    expect(getState().tasks[0]).toMatchObject({
+      timed: true,
+      early: 10,
+      repeat: 'weekdays',
+    });
+    expect(splitDue(getState().tasks[0].due!).time).toBe('09:00');
   });
 
   it('takes a priority, and only when one was picked', async () => {
     await render(<EntryComposer kind="task" onClose={() => {}} />);
 
     await type('Title', 'Renew the passport');
-    await fireEvent.press(screen.getByLabelText('Set a priority'));
-    await fireEvent.press(await screen.findByLabelText('High priority'));
+    await inDueSheet('When it is owed', 'No priority', 'High priority');
     await fireEvent.press(screen.getByLabelText('Save it'));
 
     await waitFor(() => expect(getState().tasks[0]?.priority).toBe('high'));
@@ -394,7 +467,6 @@ describe('what it can carry', () => {
     await render(<EntryComposer onClose={() => {}} />);
 
     await type('Title', 'The rota');
-    await fireEvent.press(screen.getByLabelText('File it under a label'));
 
     // It was one grid holding the headings and every label in the journal
     // together, all the same shape. A tag means nothing until you know which
@@ -418,39 +490,57 @@ describe('what it can carry', () => {
     await render(<EntryComposer onClose={() => {}} />);
 
     await type('Title', 'The rota');
-    await fireEvent.press(screen.getByLabelText('File it under a label'));
     await fireEvent.press(await screen.findByLabelText('Category Work'));
     await fireEvent.press(await screen.findByLabelText('Tag Rota'));
 
     // A label was only ever offered because of the heading it sits under, so
-    // clearing the heading clears them — the same rule the picker follows.
-    await fireEvent.press(await screen.findByLabelText('Clear the category Work and its tags'));
+    // clearing the heading clears them — the picker's own ✕, because with the
+    // no second summary chip repeats what the always-visible picker says.
+    await fireEvent.press(await screen.findByLabelText('Clear the category Work'));
 
-    expect(screen.queryByLabelText('Remove Rota')).not.toBeOnTheScreen();
+    // The labels go with it. This sheet asks for the heading first, so with
+    // none there are no labels drawn at all — see `requireCategoryForTags`.
+    expect(screen.queryByLabelText('Tag Rota')).not.toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText('Save it'));
     await waitFor(() => expect(getState().ideas[0]?.text).toBe('The rota'));
     expect(getState().ideas[0]).not.toHaveProperty('tagIds');
+  });
+
+  it('keeps filing visible without a duplicate File control', async () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    actions.addTag('Rota', 'tag', '#111', work.id);
+    await render(<EntryComposer onClose={() => {}} />);
+
+    await fireEvent.press(await screen.findByLabelText('Category Work'));
+
+    // Open, the picker is the view: a summary chip saying the same word
+    // directly above it is two ✕s that do the same thing with nothing to say
+    // which is which.
+    expect(screen.queryByLabelText('Clear the category Work and its tags')).not.toBeOnTheScreen();
+
+    expect(screen.queryByLabelText('File it under a label')).not.toBeOnTheScreen();
   });
 
   it('says back only what was actually chosen', async () => {
     await render(<EntryComposer kind="task" onClose={() => {}} />);
 
     // A row of empty chips is a form describing its own schema.
-    expect(screen.queryByLabelText(/^Clear the deadline/)).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText(/priority — change it/)).not.toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByLabelText('Set a priority'));
-    await fireEvent.press(await screen.findByLabelText('Low priority'));
+    await inDueSheet('When it is owed', 'No priority', 'Low priority');
 
-    expect(await screen.findByLabelText('Clear the priority, Low')).toBeOnTheScreen();
+    expect(await screen.findByLabelText('Low priority — change it')).toBeOnTheScreen();
   });
 
   it('lets a choice be taken back', async () => {
     await render(<EntryComposer kind="task" onClose={() => {}} />);
 
     await type('Title', 'Something');
-    await fireEvent.press(screen.getByLabelText('Set a day'));
-    await fireEvent.press(await screen.findByLabelText('Due Today'));
-    await fireEvent.press(await screen.findByLabelText(/^Clear the deadline/));
+    await inDueSheet('When it is owed', 'Due Today');
+    // Clearing lives inside the sheet, beside everything else it clears: a
+    // chip that threw away an hour, a head start and a repeat on one tap is a
+    // mistake nothing on this sheet could undo.
+    await inDueSheet('When it is owed', /^Clear the deadline/);
     await fireEvent.press(screen.getByLabelText('Save it'));
 
     await waitFor(() => expect(getState().tasks).toHaveLength(1));

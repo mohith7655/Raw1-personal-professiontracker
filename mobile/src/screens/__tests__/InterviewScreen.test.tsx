@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { InterviewScreen } from '../InterviewScreen';
 import { actions, getState, unloadStore } from '../../store';
@@ -17,6 +18,7 @@ import type { Template } from '../../types';
 const mockNextQuestion = jest.fn();
 const mockComposeEntry = jest.fn();
 const mockSay = jest.fn();
+const mockCaptureEntryLocation = jest.fn();
 
 jest.mock('../../ai', () => ({
   isApiConfigured: true,
@@ -29,6 +31,14 @@ jest.mock('../../speech', () => ({
   say: (...args: unknown[]) => mockSay(...args),
   hush: jest.fn(),
 }));
+
+jest.mock('../../lib/entryLocation', () => {
+  const actual = jest.requireActual('../../lib/entryLocation');
+  return {
+    ...actual,
+    captureEntryLocation: (...args: unknown[]) => mockCaptureEntryLocation(...args),
+  };
+});
 
 /** The microphone is its own tested thing; here it only has to not explode. */
 jest.mock('../../components/MicButton', () => ({
@@ -64,6 +74,7 @@ beforeEach(() => {
   mockNextQuestion.mockReset();
   mockComposeEntry.mockReset().mockResolvedValue(null);
   mockSay.mockReset().mockResolvedValue('spoke');
+  mockCaptureEntryLocation.mockReset().mockResolvedValue(null);
 });
 
 const IDEA: Template = {
@@ -81,8 +92,8 @@ const open = (template: Template = IDEA, onDone = jest.fn()) => {
 
 /** Types an answer and presses Next. */
 const reply = async (said: string) => {
-  await fireEvent.changeText(screen.getByPlaceholderText('Say it or type it'), said);
-  await fireEvent.press(screen.getByLabelText('Answer, and hear the next question'));
+  await fireEvent.changeText(screen.getByLabelText('Answer this question'), said);
+  await fireEvent.press(screen.getByLabelText('Next'));
 };
 
 describe('running a template', () => {
@@ -165,14 +176,14 @@ describe('when the model cannot be reached', () => {
 
     // A mute question looks exactly like one read out with the volume down,
     // and both look like the feature being broken. Neither is.
-    await waitFor(() => expect(screen.getByText(/no voice endpoint yet/)).toBeOnTheScreen());
+    await waitFor(() => expect(screen.getByText(/voice could not be reached/i)).toBeOnTheScreen());
   });
 
   it('says something different when the build has no server at all', async () => {
     mockSay.mockResolvedValue('no-server');
     open();
 
-    await waitFor(() => expect(screen.getByText(/No server set for this build/)).toBeOnTheScreen());
+    await waitFor(() => expect(screen.getByText(/No voice on this build/)).toBeOnTheScreen());
   });
 
   it('offers the question again, which is also how the voice is tested', async () => {
@@ -216,7 +227,7 @@ describe('ending an interview', () => {
     await waitFor(() => screen.getByText('What is the idea about?'));
 
     await fireEvent.changeText(
-      screen.getByPlaceholderText('Say it or type it'),
+      screen.getByLabelText('Answer this question'),
       'Half an idea',
     );
     await fireEvent.press(screen.getByLabelText('Stop here and file what has been said'));
@@ -277,10 +288,10 @@ describe('a model that will not stop', () => {
     // Answer everything it puts up, and count how many times it puts one up.
     let answered = 0;
     for (let i = 0; i < 20; i++) {
-      const box = screen.queryByPlaceholderText('Say it or type it');
+      const box = screen.queryByLabelText('Answer this question');
       if (!box) break;
       await fireEvent.changeText(box, `answer ${i}`);
-      await fireEvent.press(screen.getByLabelText('Answer, and hear the next question'));
+      await fireEvent.press(screen.getByLabelText('Next'));
       answered += 1;
       await waitFor(() => expect(screen.queryByText('Thinking of the next one…')).toBeNull());
     }
@@ -314,13 +325,28 @@ describe('a hands-free run', () => {
     await act(async () => turn(spoken));
   };
 
-  it('never offers a keyboard, because there is no free hand to use one', async () => {
+  it('offers the keyboard anyway, because hands do not stay busy', async () => {
     openFree();
     await waitFor(() => screen.getByText('What is the idea about?'));
 
-    expect(screen.queryByPlaceholderText('Say it or type it')).not.toBeOnTheScreen();
-    expect(screen.queryByLabelText('Answer, and hear the next question')).not.toBeOnTheScreen();
+    // It used to withhold it: the run was begun by holding a button, so the
+    // hands were busy at that moment. That is not a promise they stay busy —
+    // and a page listening at you with nowhere to type cannot be answered in a
+    // quiet room, on a bad line, or when the voice cannot be reached at all.
+    expect(screen.getByLabelText('Answer this question')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Next')).toBeOnTheScreen();
     expect(screen.getByText('Listening')).toBeOnTheScreen();
+  });
+
+  it('stands the listener down the moment somebody starts typing', async () => {
+    openFree();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    await fireEvent.changeText(screen.getByLabelText('Answer this question'), 'a shared deck');
+
+    // A listener that submitted on silence while somebody was still typing
+    // would file half a sentence as the whole answer.
+    expect(screen.queryByText('Listening')).not.toBeOnTheScreen();
   });
 
   it('listens only once the question has finished being read', async () => {
@@ -577,5 +603,271 @@ describe('what a run files', () => {
     const { text } = getState().ideas[0];
     expect(text).toContain('What is the idea about?');
     expect(text).not.toContain('What should we call it?');
+  });
+});
+
+
+/**
+ * An interview is a conversation read off a script.
+ *
+ * It was drawn as something else entirely: a single bordered card with the
+ * question inside it and the answers stacked above in grey, under a header
+ * that said nothing about how far through you were. The assistant — the same
+ * act, improvised rather than scripted — was a column of lines under a big
+ * microphone. Learning one taught you nothing about the other. One vocabulary
+ * now, held in `Talk` so the two cannot drift apart again.
+ */
+describe('the shape of a run', () => {
+  it('reads back as a conversation, question and answer alike', async () => {
+    open();
+    await waitFor(() => expect(screen.getByText('What is the idea about?')).toBeOnTheScreen());
+
+    await reply('a shared deck template');
+
+    // The answer stays on the page as a line of its own, rather than as grey
+    // context above a card.
+    expect(await screen.findByText('a shared deck template')).toBeOnTheScreen();
+    expect(screen.getByText('What is the idea about?')).toBeOnTheScreen();
+  });
+
+  it('says how far through it is, which a voice cannot', async () => {
+    open();
+    await waitFor(() => expect(screen.getByText('What is the idea about?')).toBeOnTheScreen());
+
+    expect(screen.getByText('1 of 2')).toBeOnTheScreen();
+    await reply('a shared deck template');
+    expect(await screen.findByText('2 of 2')).toBeOnTheScreen();
+  });
+
+  it('gives the microphone the page, with typing under it', async () => {
+    open();
+    await waitFor(() => expect(screen.getByText('What is the idea about?')).toBeOnTheScreen());
+
+    // The same arrangement the assistant has: talking is what the screen is
+    // for, and the field is the fallback for a room you cannot talk in.
+    expect(screen.getByLabelText('Answer out loud')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Answer this question')).toBeOnTheScreen();
+  });
+
+  it('keeps the way to hear a question again, on the question', async () => {
+    open();
+    await waitFor(() => expect(screen.getByText('What is the idea about?')).toBeOnTheScreen());
+    mockSay.mockClear();
+
+    // The commonest thing to want of a spoken run — the phone was in a pocket,
+    // somebody talked over it — and the way to find out if the voice works.
+    await fireEvent.press(screen.getByLabelText('Read this question out'));
+
+    expect(mockSay).toHaveBeenCalledWith('What is the idea about?', 'alloy');
+  });
+});
+
+
+/**
+ * Where it files, and when it is owed.
+ *
+ * A run of a template files a task or an idea like any other, and those carry
+ * a deadline everywhere else in the app — the composer, the edit sheet, both
+ * of the assistant's loops. This was the one way in that could not, so a task
+ * spoken into a template landed undated and had to be found and dated again.
+ */
+describe('filing what a run produced', () => {
+  const finish = async () => {
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+    await reply('a shared deck template');
+    await reply('so nobody rebuilds it');
+    await waitFor(() => expect(screen.getByText('FILE IT UNDER')).toBeOnTheScreen());
+  };
+
+  it('asks both, beside each other', async () => {
+    await finish();
+
+    // The same question twice over: where does this go, and when is it owed.
+    expect(screen.getByText('FILE IT UNDER')).toBeOnTheScreen();
+    expect(screen.getByText('WHEN IT IS OWED')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Set when it is owed')).toBeOnTheScreen();
+  });
+
+  it('files the deadline it was given, and dates the entry by it', async () => {
+    await finish();
+
+    await fireEvent.press(screen.getByLabelText('Set when it is owed'));
+    await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
+    await fireEvent.press(screen.getByLabelText('Set the deadline'));
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    await waitFor(() => expect(getState().ideas).toHaveLength(1));
+    expect(getState().ideas[0].due).toBeDefined();
+    expect(getState().ideas[0].timed).toBe(false);
+  });
+
+  it('files without one when none was given', async () => {
+    await finish();
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    // Nothing was chosen, so nothing was invented.
+    await waitFor(() => expect(getState().ideas).toHaveLength(1));
+    expect(getState().ideas[0]).not.toHaveProperty('due');
+  });
+});
+
+/**
+ * The four decisions, taken while the words are still being said.
+ *
+ * They were only ever asked at the end, on the card the run files from — and
+ * "this is really a task, and it is due Friday" is a thought that arrives in
+ * the middle of answering, not after the write-up. Held until then it was
+ * usually lost, and the entry had to be found and dated again the next day.
+ */
+describe('what it is going to be, decided mid-run', () => {
+  it('keeps filing and location in the default view from the first question', async () => {
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    expect(screen.getByLabelText('Set when this is owed')).toBeOnTheScreen();
+    expect(screen.getByLabelText('File this as a task')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Save your current location')).toBeOnTheScreen();
+    expect(screen.getByTestId('filing-lane')).toBeOnTheScreen();
+    expect(screen.getByText('Tags')).toBeOnTheScreen();
+  });
+
+  it('files as a task when the run turned out to be one', async () => {
+    mockComposeEntry.mockResolvedValue({ title: 'Rebuild the deck', text: 'By Friday.' });
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    await fireEvent.press(screen.getByLabelText('File this as a task'));
+    await reply('a shared deck template');
+    await reply('so nobody rebuilds it');
+
+    // The card at the end agrees: a template written as an idea, filed as the
+    // thing it turned into.
+    await waitFor(() => expect(screen.getByLabelText('Save as Task')).toBeOnTheScreen());
+    await fireEvent.press(screen.getByLabelText('Save as Task'));
+
+    await waitFor(() => expect(getState().tasks).toHaveLength(1));
+    expect(getState().ideas).toHaveLength(0);
+  });
+
+  it('carries a deadline set mid-answer all the way to the record', async () => {
+    mockComposeEntry.mockResolvedValue(null);
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    await fireEvent.press(screen.getByLabelText('Set when this is owed'));
+    await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
+    await fireEvent.press(screen.getByLabelText('Set the deadline'));
+
+    // Said back on the chip, so the rest of the run knows it was heard.
+    expect(screen.getByLabelText(/^Due .* — change it$/)).toBeOnTheScreen();
+
+    await reply('a shared deck template');
+    await reply('so nobody rebuilds it');
+    await waitFor(() => screen.getByText('FILE IT UNDER'));
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    await waitFor(() => expect(getState().ideas).toHaveLength(1));
+    expect(getState().ideas[0].due).toBeDefined();
+  });
+
+  it('files under a category chosen three questions before the end', async () => {
+    mockComposeEntry.mockResolvedValue(null);
+    const health = actions.addTag('Health', 'box', '#111')!;
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    await fireEvent.press(await screen.findByLabelText('Category Health'));
+
+    await reply('a shared deck template');
+    await reply('so nobody rebuilds it');
+    await waitFor(() => screen.getByText('FILE IT UNDER'));
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    await waitFor(() => expect(getState().ideas).toHaveLength(1));
+    expect(getState().ideas[0].tagIds).toEqual([health.id]);
+  });
+
+  it('keeps selected tags visible and saves the location chosen while talking', async () => {
+    mockNextQuestion.mockResolvedValue(null);
+    const work = actions.addTag('Work', 'box', '#111')!;
+    const plan = actions.addTag('Plan', 'tag', '#2563eb', work.id)!;
+    const focus = actions.addTag('Focus', 'tag', '#2563eb', work.id)!;
+    const office = actions.addPlace('Office', '1 MG Road', 12.9716, 77.5946, 150);
+    mockCaptureEntryLocation.mockResolvedValue({
+      latitude: 12.9716,
+      longitude: 77.5946,
+      address: '1 MG Road',
+    });
+
+    open({ ...IDEA, tagIds: [work.id, plan.id] });
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    // The existing tag and the next available tag are both on screen; filing
+    // is not reduced to a count once one has been selected.
+    expect(screen.getByLabelText('Tag Plan')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Tag Focus')).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Save your current location'));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Location Office saved — clear it')).toBeOnTheScreen(),
+    );
+
+    await reply('a shared deck template');
+    await waitFor(() => screen.getByText('What should we call it?'));
+    await reply('so nobody rebuilds it');
+    await waitFor(() => screen.getByLabelText('Save as Idea'));
+    await fireEvent.press(screen.getByLabelText('Save as Idea'));
+
+    await waitFor(() => expect(getState().ideas).toHaveLength(1));
+    expect(getState().ideas[0].placeId).toBe(office.id);
+  });
+
+  it('does not offer a deadline to a kind that cannot owe one', async () => {
+    open({ ...IDEA, type: 'meal' });
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    // A meal is a thing that happened. A button that collected an hour and
+    // then dropped it on the way out would be worse than no button.
+    expect(screen.queryByLabelText('Set when this is owed')).toBeNull();
+
+    await fireEvent.press(screen.getByLabelText('File this as a task'));
+
+    // And it appears the moment there is something that can owe an hour,
+    // which is also the plainest way to show what that button did.
+    expect(screen.getByLabelText('Set when this is owed')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * A page that grows with the conversation on it.
+ *
+ * One question used to hang off the header with four hundred empty pixels
+ * between it and the thing you answer it with, which made a run that had
+ * barely started look like a page that had failed to load.
+ */
+describe('how the page fills', () => {
+  /** What the transcript's content container actually resolves to. */
+  const shape = () =>
+    StyleSheet.flatten(screen.getByTestId('interview-said').props.contentContainerStyle) ?? {};
+
+  it('stands the conversation on the microphone and rises from it', async () => {
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+
+    expect(shape().justifyContent).toBe('flex-end');
+  });
+
+  it('lets the filing card start at the top, because a form is not a conversation', async () => {
+    mockComposeEntry.mockResolvedValue(null);
+    open();
+    await waitFor(() => screen.getByText('What is the idea about?'));
+    await reply('a shared deck template');
+    await reply('so nobody rebuilds it');
+    await waitFor(() => screen.getByText('FILE IT UNDER'));
+
+    // A form that begins halfway down the page and climbs as it is filled in
+    // is a form you cannot read.
+    expect(shape().justifyContent).toBeUndefined();
   });
 });

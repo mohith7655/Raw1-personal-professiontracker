@@ -1,6 +1,7 @@
 import { clockNow, dayKey, epochAt } from './date';
 import { dueAt } from './deadline';
 import { uuid } from './uuid';
+import type { Dated } from '../types';
 
 /**
  * One spoken paragraph, sorted into the records it holds.
@@ -63,7 +64,23 @@ export const SEGMENT_LABEL: Record<SegmentKind, string> = {
   meal: 'Meal',
 };
 
-export type Segment = {
+/**
+ * `Dated` rather than a `due` of its own, so a task pulled out of a paragraph
+ * can carry everything a task typed at the sheet carries.
+ *
+ * It used to hold a bare `due` number, which was all the model could resolve
+ * and all the four chips in the assistant could ask for. But the review is the
+ * one moment somebody is looking straight at the task and thinking about when
+ * it is owed — the moment to say "half an hour before" and "every weekday" —
+ * and a row that could only hold a date had nowhere to put either. The review
+ * now opens the same `DueSheet` the composer does, which hands back exactly
+ * this shape.
+ *
+ * `remindId` and `earlyId` ride along unused: nothing here has been scheduled
+ * yet, because nothing here has been written yet. They are filled in on the
+ * way out — see `fileSorted`.
+ */
+export type Segment = Dated & {
   /** For the list's key and for aiming an edit at one row. Never stored. */
   id: string;
   type: SegmentKind;
@@ -71,8 +88,6 @@ export type Segment = {
   /** Meeting only, when it was said. */
   with?: string;
   setting?: 'work' | 'personal';
-  /** Task only: when it is owed, as a moment. Resolved here, never by the model. */
-  due?: number;
   /**
    * A deadline was plainly meant and could not be pinned down — "soon", "by
    * the end of the week". The one thing worth asking a follow-up about, because
@@ -142,7 +157,14 @@ export function normaliseSegments(raw: unknown, now: Date = new Date()): Segment
 
     if (type === 'task') {
       const due = momentOf(row, now);
-      if (due !== undefined) segment.due = due;
+      if (due !== undefined) {
+        segment.due = due;
+        // Whether an hour was actually said, which is a different fact from
+        // the hour the deadline landed on: "by Friday" resolves to six in the
+        // evening because something has to be scheduled, and printing that six
+        // back would be the app claiming somebody chose it. See `hasHour`.
+        segment.timed = timeOf(row.dueTime) !== undefined || Number(row.dueInMinutes) > 0;
+      }
       // Only worth asking about when it is actually still missing.
       else if (row.dueSaid === true) segment.dueSaid = true;
     }
@@ -254,7 +276,7 @@ export function sortLocally(said: string, now: Date = new Date()): Segment[] {
       const owed = lastTask(out);
       if (owed) {
         const when = deadlineIn(clause, now);
-        if (when !== undefined) owed.due = when;
+        if (when) Object.assign(owed, when);
         else owed.dueSaid = true;
       }
       continue;
@@ -271,7 +293,7 @@ export function sortLocally(said: string, now: Date = new Date()): Segment[] {
 
     if (type === 'task') {
       const when = deadlineIn(clause, now);
-      if (when !== undefined) item.due = when;
+      if (when) Object.assign(item, when);
       else if (DEADLINE_WORDS.test(clause)) item.dueSaid = true;
     }
     if (type === 'meeting') {
@@ -378,8 +400,15 @@ function tidy(clause: string): string {
   return (text[0].toUpperCase() + text.slice(1)).slice(0, MAX_TEXT);
 }
 
-/** A deadline inside one clause, as a moment. Undefined when there is none. */
-function deadlineIn(clause: string, now: Date): number | undefined {
+/**
+ * A deadline inside one clause. Undefined when there is none.
+ *
+ * The moment, and whether an hour was part of what was said. Both, because a
+ * day with no hour still has to resolve to a moment for anything to be
+ * scheduled against it — and the moment it resolves to is six in the evening,
+ * which nobody said. See `hasHour`.
+ */
+function deadlineIn(clause: string, now: Date): { due: number; timed: boolean } | undefined {
   const words = clause.toLowerCase();
   const day = /\btomorrow\b/.test(words)
     ? shifted(now, 1)
@@ -406,19 +435,23 @@ function deadlineIn(clause: string, now: Date): number | undefined {
     }
   }
 
-  if (day && time) return epochAt(day, time);
-  if (day) return dueAt(day);
+  if (day && time) return { due: epochAt(day, time), timed: true };
+  if (day) return { due: dueAt(day), timed: false };
   if (time) {
     // An hour with no day is today's, unless today's has gone by.
     const today = epochAt(dayKey(now), time);
-    return today > now.getTime() ? today : today + 86_400_000;
+    return { due: today > now.getTime() ? today : today + 86_400_000, timed: true };
   }
 
   const ahead = words.match(/\b(?:in|within)\s+(\d+)\s*(minutes?|mins?|hours?|hrs?|days?)\b/);
   if (ahead) {
     const n = Number(ahead[1]);
     const mins = /^d/.test(ahead[2]) ? n * 1440 : /^h/.test(ahead[2]) ? n * 60 : n;
-    if (mins > 0 && mins <= MAX_AHEAD_MINUTES) return now.getTime() + mins * 60_000;
+    // "In two days" names an hour as much as "at five" does — the moment it
+    // names is this time of day, two days out.
+    if (mins > 0 && mins <= MAX_AHEAD_MINUTES) {
+      return { due: now.getTime() + mins * 60_000, timed: true };
+    }
   }
   return undefined;
 }

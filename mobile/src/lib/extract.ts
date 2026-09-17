@@ -1,4 +1,4 @@
-import { MEAL_KINDS, type EntryType, type MealKind } from '../types';
+import { MEAL_KINDS, type Dated, type EntryType, type MealKind } from '../types';
 import { clockNow, dayAt, dayKey, epochAt, fromMinutes, shortDate } from './date';
 import { normaliseEmotionTags } from './emotion';
 
@@ -33,8 +33,17 @@ type Spoken =
   | { type: 'emotion'; date: string; text: string; tags: string[] }
   | { type: 'meal'; date: string; time: string; text: string; kind?: MealKind }
   | { type: 'person'; date: string; time: string; text: string }
-  | { type: 'idea'; date: string; ts: number; text: string }
-  | { type: 'task'; date: string; ts: number; text: string }
+  /**
+   * The two kinds that can be owed by an hour.
+   *
+   * `Dated` on them rather than a `due` of their own, so a task the assistant
+   * sorted out of a paragraph reaches the journal carrying exactly what a task
+   * typed at the sheet carries — the hour, whether an hour was chosen at all,
+   * the head start, the repeat and how much it matters. Everything else here
+   * is a record of something that already happened and has nothing to owe.
+   */
+  | ({ type: 'idea'; date: string; ts: number; text: string } & Dated)
+  | ({ type: 'task'; date: string; ts: number; text: string } & Dated)
   /** `note` is the summary body, when one was kept — see `lib/summary`. */
   | { type: 'meeting'; date: string; time: string; text: string; note?: string };
 

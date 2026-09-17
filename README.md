@@ -161,21 +161,47 @@ as a *People met* row in the month summary.
 
 ## Reminders
 
-Local notifications only, and deliberately just two kinds:
+Local notifications only:
 
 - **Daily check-in**, morning and night, repeating. They say nothing about your
   data — they only open the door to the question the app was going to ask.
 - **Follow-up**, one-off, per person.
+- **Deadline**, on the hour a task or an idea is owed by, and — where one was
+  asked for — at the head start before it.
 
 Off by default; the switch is under **Account → Reminders**, along with the two
 times and the follow-up delay. Permission is requested at the moment you switch
 them on, not at launch. Scheduling is declarative — ours are cancelled and
 rewritten on every change, so a changed time cannot leave a stale notification
-behind — and `resyncAll` on sign-in re-arms follow-ups that a reinstall or a
-late-granted permission left with nothing scheduled. Tapping a notification
-opens the check-in on the question it was about.
+behind — and `resyncAll` on sign-in re-arms follow-ups and deadlines that a
+reinstall or a late-granted permission left with nothing scheduled. Tapping a
+notification opens the check-in on the question it was about.
 
 Web has no scheduling; the card says so, and the in-app check-in still works.
+
+## Deadlines
+
+A task or an idea can be owed by a day, and everything that hangs off that:
+
+- an **hour**, or explicitly no hour — "by Friday" and "Friday at four" are
+  different promises, and `timed` is what keeps them apart. A deadline with no
+  hour lands at the end of the day so that something can be scheduled against
+  it, and the app never reads that hour back as one you chose;
+- an **early alert**, a chosen number of minutes before the hour. Never
+  invented: a nudge at an hour nobody picked trains you to swipe away the ones
+  at hours you did;
+- a **repeat** — daily, weekdays, weekly, monthly, yearly. Ticking a repeating
+  task off does not un-tick it: the one you did stays done and a new one lands
+  on the next date, which is what leaves a history of a habit rather than one
+  row whose date keeps moving;
+- a **priority**, which is the one part that means something undated.
+
+All of it is set through one control, `DueSheet`, wherever a deadline is set:
+the sheet an entry is typed into, the sheet it is edited in afterwards, each
+task an entry leaves you owing, the assistant's review of a spoken paragraph,
+and the question the spoken intake asks. Whichever way an entry reached the
+journal, what it is owed by is asked for the same way — and can be changed, or
+taken off, at any point afterwards from the row that shows it.
 
 ## Where the AI is
 
@@ -343,6 +369,23 @@ it, and renaming the channel would register a second one beside the first.
   **Inter** stand in at matching optical weights; JetBrains Mono is the real
   thing. Swap the five entries in `useFonts` in `mobile/App.tsx` if you license
   the originals.
+- A timeline row's marker is a checkbox on the three kinds that owe something —
+  a task to be done, a meeting to be turned up to, a person to be rung — and
+  the plain dot on the four that only record what happened. Ticking it strikes
+  the words through and ticking it again puts them back; the entry sheet is for
+  correcting a record, not for finishing one. The box wears the row's own
+  accent, so an overdue task stays red.
+- Every entry says who put it there. A hand (`✍`) is a sentence somebody
+  typed — at the composer, the capture sheet, the check-in or a dashboard. A
+  microphone (`🎙`) is a sentence spoken and sorted into a kind by the
+  extractor: the words are a transcript and the kind is a guess. A cog (`⚙`)
+  is a line an automation filed on its own. The glyph sits at the head of a
+  timeline row and the sheet that opens on that row spells it out, because
+  rewriting your own sentence, correcting a machine that misheard you, and
+  turning off a rule that will file the same line again tomorrow are three
+  different acts behind one text box. A night and a day's moods carry no mark:
+  neither is a sentence anybody wrote. Entries filed before this existed have
+  no mark stored and read as written by hand.
 - State persists to AsyncStorage, namespaced per account. A cold install starts
   empty and stays empty: every number on every screen came from something you
   actually recorded or something the watch actually measured. Where there is no

@@ -120,6 +120,16 @@ function TestDataCard() {
         categories with labels under them, three routines and their blocks, four triggers, three
         places and fifteen questions. Replaces everything currently in this journal.
       </Text>
+      {/* Named separately because these are the part somebody is looking for.
+          The ninety days are texture; each of these is a thing the app can do
+          that stays invisible until a record uses it — so a journal without
+          them reads as an app without them. */}
+      <Text style={styles.note}>
+        Today also carries the hand-written part: deadlines with early alerts and repeats (one
+        every weekday, one every two weeks), an overdue task, an idea owed by a date, people kept
+        as labels, a meeting recorded as a run of questions with the names lit inside it, and two
+        template flows for the assistant.
+      </Text>
       <Pressable
         onPress={() => {
           if (!armed) {

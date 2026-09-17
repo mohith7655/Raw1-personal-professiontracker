@@ -2303,25 +2303,27 @@ describe('the filing row once a heading is chosen', () => {
     expect(screen.getByLabelText('Tag Sleep').props.accessibilityState?.checked).toBe(true);
   });
 
-  it('says what the space beside the heading is for while it is empty', async () => {
+  it('leaves the space beside the heading to the labels themselves', async () => {
     withFiling();
     await open();
     await compose();
     await waitFor(() => expect(screen.getByLabelText('Category Health')).toBeOnTheScreen());
     await fireEvent.press(screen.getByLabelText('Category Health'));
 
-    // A heading is chosen and no label is yet, so the room the labels will
-    // take sat blank — a gap between the pill and the ＋ that reads as
-    // something that failed to draw rather than a place waiting to be filled.
-    expect(screen.getByText('pick a tag below')).toBeOnTheScreen();
+    // It used to read "pick a tag below" — an instruction pointing at the
+    // words on its own line, taking the first inch of a row that is already a
+    // horizontal scroller. The line is named TAGS beside the heading; what
+    // goes in it is the answer, and until there is one there is nothing to
+    // draw.
+    expect(screen.queryByText('pick a tag below')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Tag Sleep')).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByLabelText('Tag Sleep'));
 
-    expect(screen.queryByText('pick a tag below')).not.toBeOnTheScreen();
-    expect(screen.queryByLabelText('Filed under Sleep') ?? screen.getByLabelText('Tag Sleep')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Tag Sleep').props.accessibilityState?.checked).toBe(true);
   });
 
-  it('does not point at a row that is not on the card', async () => {
+  it('says a read-only row has none rather than leaving it blank', async () => {
     const box = actions.addTag('Health', 'box', '#111')!;
     actions.addTag('Sleep', 'tag', '#222', box.id);
     const ask = actions.addAsk('How did you sleep?', '07:00', 'sleep')!;
@@ -2331,9 +2333,8 @@ describe('the filing row once a heading is chosen', () => {
     await fireEvent.press(screen.getByLabelText('Health, 1 question'));
     await fireEvent.press(screen.getByLabelText(/^How did you sleep\?\./));
 
-    // Read-only, the row of labels is behind Edit — so "pick a tag below"
-    // would be directing the reader at a control that is not there.
-    expect(screen.queryByText('pick a tag below')).not.toBeOnTheScreen();
+    // Behind Edit there is nothing to pick from, so an empty line here is a
+    // fact about the question rather than a control waiting to be used.
     expect(screen.getByText('no tags')).toBeOnTheScreen();
   });
 

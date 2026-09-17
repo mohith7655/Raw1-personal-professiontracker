@@ -4,9 +4,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { isApiConfigured, summariseDay } from '../ai';
 import { CategoryPicker } from '../components/CategoryPicker';
+import { Checkbox } from '../components/Checkbox';
+import { toast } from '../components/Toast';
 import { EntryActions } from '../components/EntryActions';
 import { EntryComposer } from '../components/EntryComposer';
+import { useFloatingChromeScroll } from '../components/FloatingChrome';
 import { CheckInTimeline } from '../components/CheckInTimeline';
+import { LocationGlyph } from '../components/LocationGlyph';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
 import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { ResponsesSheet } from '../components/ResponsesSheet';
@@ -16,6 +20,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { TagGlyph } from '../components/TagGlyph';
 import { TravelCard } from '../components/TravelCard';
 import { WeekStrip } from '../components/WeekStrip';
+import { runsOf } from '../lib/mentions';
 import { dayKey, hoursLabel, shortDate } from '../lib/date';
 import { dayIsDone, isStale } from '../lib/daySummary';
 import { dayFeeling } from '../lib/feeling';
@@ -30,11 +35,12 @@ import {
   type CheckQuestion,
   type Slot,
 } from '../lib/prompts';
-import { buildTimeline, nested, newestFirst, type TimelineEvent, type TimelineKind } from '../lib/timeline';
+import { settlementOf } from '../lib/settle';
+import { buildTimeline, nested, newestFirst, sourceMark, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, answeredOn, hydrationFor, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 import {
-  tagsIn, categoriesOf, hashed, isCategory, GLASS_ML, type Routine, type Tag } from '../types';
+  tagsIn, categoriesOf, hashed, isCategory, GLASS_ML, type Place, type Routine, type Tag } from '../types';
 
 type QuickKind = 'sleep' | 'emotion' | 'meal' | 'task' | 'idea' | 'meeting';
 
@@ -122,6 +128,7 @@ export function TimelineScreen({
    */
   onOpenCategory?: (categoryId: string) => void;
 }) {
+  const { onScroll } = useFloatingChromeScroll();
   const insets = useSafeAreaInsets();
   const state = useStore();
   const [selectedDate, setSelectedDate] = React.useState(dayKey());
@@ -629,7 +636,14 @@ export function TimelineScreen({
           itself — three statements of the same word before any content. The
           chevron is the part worth keeping, and it only exists here. */}
       {onBack ? <ScreenHeader title="Timeline" onBack={onBack} /> : null}
-      <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 160 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 160 }]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+      >
         <View {...swipe.panHandlers} style={NO_SELECT}>
           <View style={styles.dateHead}>
             <View style={styles.dateHeadText}>
@@ -762,6 +776,33 @@ export function TimelineScreen({
                   <Text style={[styles.whenChipText, on && styles.whenChipTextOn]}>{label}</Text>
                 </Pressable>
               ))}
+
+              {/* The filter sign, at the end of the row rather than on a line
+                  of its own under it.
+
+                  It replaces the calendar that used to sit here, which was the
+                  one control on this card not answering "which of these
+                  entries" — it changed which *day* was on screen, a question
+                  the week strip and the header already own. Nothing is lost by
+                  its going: the same month sheet opens from the header.
+
+                  It sat bottom-right, which spent a whole row of the card on
+                  one round button in the state it is in nearly always: shut.
+                  Here it is still on the card's right edge and still the last
+                  thing on the line, and the rows it opens still arrive under
+                  it. It carries a dot while anything is actually filtering, so
+                  a list narrower than the day says so with the rows put away. */}
+              <Pressable
+                onPress={() => setFiltersOpen((open) => !open)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: filtersOpen }}
+                accessibilityLabel={filtersOpen ? 'Hide the filters' : 'Show the filters'}
+                hitSlop={10}
+                style={({ pressed }) => [styles.filterSign, pressed && styles.pressed]}
+              >
+                <FilterIcon tint={filtering ? color.primaryInk : color.inkSoft} />
+                {filtering && <View style={styles.filterDot} />}
+              </Pressable>
             </View>
 
             {/* Categories, then the tags that live under them, then what
@@ -904,34 +945,6 @@ export function TimelineScreen({
               </>
             )}
 
-            {/* The filter sign, in the corner of the card that does the
-                filtering.
-
-                It replaces the calendar that used to sit in the row above,
-                which was the one control on this card not answering "which of
-                these entries" — it changed which *day* was on screen, a
-                question the week strip and the header already own. Nothing is
-                lost by its going: the same month sheet opens from the header
-                and from the menu beside it.
-
-                Bottom right because that is where a control that acts on the
-                whole card belongs, and because the rows above are read
-                top-down: the sign is the last thing under them rather than a
-                lid over them. It carries a dot while anything is actually
-                filtering, so a list that is narrower than the day says so even
-                with the rows put away. */}
-            <Pressable
-              onPress={() => setFiltersOpen((open) => !open)}
-              accessibilityRole="button"
-              accessibilityState={{ expanded: filtersOpen }}
-              accessibilityLabel={filtersOpen ? 'Hide the filters' : 'Show the filters'}
-              hitSlop={10}
-              style={({ pressed }) => [styles.filterSign, pressed && styles.pressed]}
-            >
-              <FilterIcon tint={filtering ? color.primaryInk : color.inkSoft} />
-              {filtering && <View style={styles.filterDot} />}
-            </Pressable>
-
           </Card>
 
           {/* Above the entries rather than under them: it is the reading of
@@ -1001,7 +1014,7 @@ export function TimelineScreen({
               </EmptyState>
             </Card>
           ) : (
-            <Card style={styles.feedCard}>{nested(shown).map((event, index, rows) => <EventRow key={event.id} event={event} under={event.under} last={index === rows.length - 1} tags={state.tags} routine={state.routines.find((r) => r.id === event.routineId)} picked={picked === event.id} onPick={() => setPicked((was) => (was === event.id ? null : event.id))} onOpen={() => setActing(event)} />)}</Card>
+            <Card style={styles.feedCard}>{nested(shown).map((event, index, rows) => <EventRow key={event.id} event={event} under={event.under} last={index === rows.length - 1} tags={state.tags} places={state.places} routine={state.routines.find((r) => r.id === event.routineId)} picked={picked === event.id} onPick={() => setPicked((was) => (was === event.id ? null : event.id))} onOpen={() => setActing(event)} />)}</Card>
           )}
         </View>
       </ScrollView>
@@ -1082,10 +1095,60 @@ export function TimelineScreen({
  * A single line is left exactly as it was: an ordinary entry was never an
  * interview, and the name a run was given is not a question either.
  */
-function EntryText({ text, style }: { text: string; style?: StyleProp<TextStyle> }) {
+function EntryText({
+  text,
+  style,
+  names = [],
+  tint,
+}: {
+  text: string;
+  style?: StyleProp<TextStyle>;
+  /**
+   * The people to light up inside the words — see `runsOf`.
+   *
+   * A meeting's record is mostly prose about people, and the people in it were
+   * invisible: four names in one sentence, and nothing on the page saying any
+   * of them was a name. The chips on the row say *who*; this says *where*.
+   */
+  names?: string[];
+  /** The heading's colour, so a name reads as one of its people. */
+  tint?: string;
+}) {
+  /** One line, with the names in it drawn as labels — see `runsOf`. */
+  const lit = (line: string, key: React.Key, lineStyle?: StyleProp<TextStyle>) => {
+    const runs = runsOf(line, names);
+    if (runs.length === 1 && !runs[0].name) {
+      return (
+        <Text key={key} style={lineStyle}>
+          {line}
+        </Text>
+      );
+    }
+    return (
+      <Text key={key} style={lineStyle}>
+        {runs.map((run, i) =>
+          run.name ? (
+            // A hash in front, because that is what a label looks like
+            // everywhere else in this app — the chip on the row, the picker it
+            // was chosen from, the filter that finds it again.
+            //
+            // Not through `hashed`, which lower-cases: that is right for a
+            // label somebody typed and wrong for a name. "Mohith" is a name
+            // and "mohith" is not, and the case is the only thing carrying it.
+            <Text key={i} style={[styles.entryName, tint ? { color: tint } : null]}>
+              #{run.text}
+            </Text>
+          ) : (
+            run.text
+          ),
+        )}
+      </Text>
+    );
+  };
+
   const blocks = text.split(/\n{2,}/);
   if (blocks.length === 1 && !blocks[0].includes('\n')) {
-    return <Text style={style}>{text}</Text>;
+    return lit(text, 'one', style);
   }
 
   return (
@@ -1096,7 +1159,8 @@ function EntryText({ text, style }: { text: string; style?: StyleProp<TextStyle>
         return (
           <Text key={index} style={style}>
             <Text style={asked ? styles.askedLine : undefined}>{first}</Text>
-            {asked ? `\n${rest.join('\n')}` : ''}
+            {asked ? '\n' : ''}
+            {asked ? lit(rest.join('\n'), `${index}:body`) : null}
           </Text>
         );
       })}
@@ -1109,6 +1173,7 @@ function EventRow({
   under,
   last,
   tags,
+  places,
   routine,
   picked,
   onPick,
@@ -1117,6 +1182,7 @@ function EventRow({
   event: TimelineEvent;
   last: boolean;
   tags: Tag[];
+  places: Place[];
   /** The routine that raised it, already resolved — undefined for most rows. */
   routine?: Routine;
   /**
@@ -1147,6 +1213,7 @@ function EventRow({
   const worn = (event.tagIds ?? [])
     .map((id) => tags.find((tag) => tag.id === id))
     .filter((tag): tag is Tag => !!tag);
+  const place = event.placeId ? places.find((item) => item.id === event.placeId) : undefined;
 
   const open = event.kind === 'Task' && !event.closed;
   const accent = open
@@ -1168,24 +1235,125 @@ function EventRow({
    * heading is the reader's own word for what it is about. The reader's is the
    * one they came to the day looking for.
    */
-  const filed = (worn.length > 0 || routine) && (
+  /**
+   * The heading the row is filed under, if any — the reader's own word for
+   * what it is about, and what makes a person on it a *Social* person rather
+   * than just a name.
+   */
+  const heading = worn.find((tag) => isCategory(tags, tag));
+
+  // A person can be both read out of the words and deliberately filed as a
+  // label. It is still one person, so keep the structured label rather than
+  // drawing a second identical person chip beside it.
+  const visiblePeople = (event.people ?? []).filter(
+    (name) => !worn.some((tag) => tag.label.trim().toLowerCase() === name.trim().toLowerCase()),
+  );
+
+  /**
+   * The names worth lighting inside the words.
+   *
+   * Two sources, and they answer two different questions. `event.people` is
+   * what the row read out of its own sentences — see `peopleOn` — and the
+   * labels it wears are what somebody decided was worth filing under, which
+   * includes every person they made a tag for. A name in either is a name.
+   */
+  const lit = React.useMemo(
+    () => [...new Set([...(event.people ?? []), ...worn.map((tag) => tag.label)])],
+    [event.people, worn],
+  );
+
+  /**
+   * Who put this row in the journal — see `EntrySource`.
+   *
+   * The glyph alone here, with the sentence on the screen reader and in the
+   * sheet: this line already carries a routine, a heading, the labels under it
+   * and the names the row found, and "Written by hand" spelled out would be
+   * the longest thing on it and the least often surprising.
+   *
+   * It leads the line rather than trailing it, because it qualifies everything
+   * to its right. "Was this mine" is a question asked *before* reading what a
+   * row claims, not after — a line an automation wrote weeks ago and a line
+   * somebody typed this morning deserve different amounts of trust, and the
+   * mark is what says which one is on screen.
+   */
+  const mark = sourceMark(event);
+
+  /**
+   * The claim this row makes about the future, if it makes one — see
+   * `settlementOf`. Null on the four kinds that only record what happened.
+   */
+  const settle = settlementOf(event);
+
+  const filed = (mark || worn.length > 0 || routine || visiblePeople.length > 0 || place) && (
     <View style={styles.eventTags}>
+      {mark && (
+        <Text
+          style={styles.eventSource}
+          accessible
+          accessibilityLabel={mark.label}
+        >
+          {mark.glyph}
+        </Text>
+      )}
       {routine && (
         <View style={styles.eventRoutine}>
           <Text style={styles.eventRoutineText} numberOfLines={1}>⟳ {routine.label}</Text>
         </View>
       )}
+      {place && (
+        <View
+          accessible
+          accessibilityLabel={`Saved location: ${place.name}`}
+          style={styles.eventLocation}
+        >
+          <LocationGlyph size={13} tint={color.primaryInk} />
+          <Text numberOfLines={1} style={styles.eventLocationText}>{place.name}</Text>
+        </View>
+      )}
       {worn.map((tag) => {
-        const heading = isCategory(tags, tag);
+        const isHead = isCategory(tags, tag);
         return (
           <View key={tag.id} style={styles.eventTag}>
-            {heading && <TagGlyph name={tag.icon} color={tag.color} size={11} />}
+            {isHead && <TagGlyph name={tag.icon} color={tag.color} size={11} />}
             <Text style={[styles.eventTagText, { color: tag.color }]}>
-              {heading ? tag.label : hashed(tag.label)}
+              {isHead ? tag.label : hashed(tag.label)}
             </Text>
           </View>
         );
       })}
+
+      {/* Who the row names, pushed to the far end of the line.
+          A name was the one thing a row could hold and not show — it sat in
+          the third line of a detail people skim past, so scanning a week for
+          the afternoons involving Mohith meant reading every one of them.
+
+          In the heading's own colour, which is the whole of what "a Social
+          person" means here: the same name on a Professional entry is drawn
+          in Professional's colour, because who somebody is to you depends on
+          which part of your life they turn up in. Falls back to plain ink on
+          a row filed under nothing, rather than borrowing a colour that would
+          claim a heading it does not have. */}
+      {visiblePeople.length > 0 && (
+        <View style={styles.eventPeople}>
+          {visiblePeople.map((name) => (
+            <View
+              key={name}
+              // Grouped, so a screen reader says "Social person: Mohith Kumar"
+              // as one thing rather than reading a bare name out of a row.
+              accessible
+              accessibilityLabel={`${heading ? `${heading.label} person` : 'Person'}: ${name}`}
+              style={[styles.eventPerson, heading ? { borderColor: heading.color } : null]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[styles.eventPersonText, heading ? { color: heading.color } : null]}
+              >
+                {name}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
     </View>
   );
 
@@ -1205,9 +1373,48 @@ function EventRow({
       ]}
     >
       <Text style={styles.eventTime}>{event.time || '—'}</Text>
+      {/*
+        The column down the side of the day, and the one place a claim closes.
+
+        Every row had a coloured dot here saying which half of your life it
+        belonged to, which is a thing the heading above the words already says.
+        Three of the seven kinds are not statements about the past at all —
+        a task is owed, a meeting is to be turned up to, a person is to be
+        rung — and closing one of those meant opening the sheet and finding
+        "Mark as done" three taps in, on a page whose real job is rewriting
+        the words.
+
+        So on those three the dot is a box, and ticking it is the whole
+        gesture: the words strike through under your finger and strike back if
+        you tick it again. The other four keep the dot, because a meal you ate
+        is not a thing you can finish.
+
+        The box wears the row's own accent rather than a colour of its own, so
+        an overdue task is still red — the one thing the dot was saying that
+        was worth keeping.
+      */}
       <View style={styles.spine}>
         {!last && <View style={styles.spineLine} />}
-        <View style={[styles.node, { backgroundColor: accent }]} />
+        {settle ? (
+          <Pressable
+            onPress={() => {
+              settle.run();
+              toast(settle.said);
+            }}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: !!event.closed }}
+            accessibilityLabel={settle.label}
+            // The box is 18 across and a finger is not. The slop reaches the
+            // full height of the row's first line and the gap either side of
+            // the spine, without widening the column it sits in.
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={({ pressed }) => [styles.tick, pressed && styles.tickOn]}
+          >
+            <Checkbox on={!!event.closed} tint={accent} size={18} />
+          </Pressable>
+        ) : (
+          <View style={[styles.node, { backgroundColor: accent }]} />
+        )}
       </View>
       <View style={styles.eventBody}>
         {/* Where it is filed, first of the three. Scanning a day is scanning
@@ -1235,6 +1442,12 @@ function EventRow({
         <EntryText
           text={event.title}
           style={[type.body, open && styles.due, event.closed && styles.closed]}
+          // Who to light up: the names the row already found in its own words,
+          // and the labels it is filed under. The second is what makes "when
+          // created those tags" true — a name you turned into a tag lights up
+          // wherever it is written, and one you did not stays prose.
+          names={lit}
+          tint={heading?.color}
         />
         {event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}
         {/* What was written about the record, under what the record says. In
@@ -1304,20 +1517,30 @@ function Half({ label, value, tone }: { label: string; value: number | null; ton
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
-  root: { flex: 1, backgroundColor: color.surface }, scroll: { flex: 1 }, content: { padding: 16, gap: 14 },
+  root: { flex: 1, backgroundColor: color.surface }, scroll: { flex: 1 },
+  /**
+   * The page's whole rhythm, tightened.
+   *
+   * A day is a list you scan, and it was costing most of a screen before the
+   * first entry: 16 of padding, 14 between every card, and each card 14 more
+   * inside it meant the gap between two figures was wider than the figures.
+   * Nothing is smaller here — every word and number is the size it was — only
+   * the air between them.
+   */
+  content: { padding: 12, gap: 10 },
   dateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }, dateHeadText: { flexShrink: 1 }, dateSub: { ...type.small, marginTop: 2 }, headActions: { flexDirection: 'row', alignItems: 'center', gap: 10 }, iconButton: { padding: 4 }, todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 12, paddingVertical: 7 }, todayButtonText: { ...type.small, fontFamily: font.semibold, color: color.primaryInk },
-  topGrid: { flexDirection: 'row', gap: 10 }, scoreCard: { flex: 1, padding: 14, minHeight: 128 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 8 }, scoreValue: { ...type.metric, color: color.primary }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 4 },
+  topGrid: { flexDirection: 'row', gap: 8 }, scoreCard: { flex: 1, padding: 12, minHeight: 112 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 4 }, scoreValue: { ...type.metric, color: color.primary }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 3 },
   due: { color: color.overdue },
   kindDue: { color: color.overdue },
-  half: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
+  half: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
   halfLabel: { ...type.small, fontSize: 10, color: color.inkFaint, width: 56 },
   halfTrack: { flex: 1, height: 4, borderRadius: radius.full, backgroundColor: color.line, overflow: 'hidden' },
   halfFill: { height: 4, borderRadius: radius.full },
   halfValue: { ...type.small, fontSize: 10, fontFamily: font.semibold, width: 20, textAlign: 'right' },
-  metricsCard: { padding: 14, gap: 12 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 12, gap: 3 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: font.semibold, fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: font.semibold, fontSize: 11, color: color.water },
+  metricsCard: { padding: 12, gap: 8 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 8, gap: 1 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: font.semibold, fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: font.semibold, fontSize: 11, color: color.water },
   eventRoutine: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.full, borderWidth: hairline.borderWidth, borderColor: color.line, paddingVertical: 1, paddingHorizontal: 7 },
   eventRoutineText: { ...type.small, fontSize: 11, color: color.inkSoft },
-  captureCard: { padding: 14, gap: 12 }, chips: { gap: 8 }, chip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: font.semibold, fontSize: 12 }, chipTextOn: { color: color.onAccent },
+  captureCard: { padding: 12, gap: 8 }, chips: { gap: 8 }, chip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: font.semibold, fontSize: 12 }, chipTextOn: { color: color.onAccent },
   /* Outlined, never filled — a tag's colour belongs to its word everywhere in
      the app, and a solid chip here would be the one place that breaks. That
      also keeps it visibly a different axis from the filled kind chips above. */
@@ -1343,8 +1566,8 @@ const styles = StyleSheet.create({
   whenChipTextOn: { fontFamily: font.semibold, color: color.primaryInk },
   /** The filter sign in the card's bottom corner, and the dot it wears. */
   filterSign: {
-    alignSelf: 'flex-end',
-    padding: 7,
+    marginLeft: 'auto',
+    padding: 6,
     borderRadius: radius.full,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
@@ -1368,7 +1591,9 @@ const styles = StyleSheet.create({
   },
   seeAllText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.primaryInk },
   historyEmpty: { ...type.small, color: color.inkFaint, paddingVertical: 6 },
-  feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primaryInk }, emptyCard: { padding: 16 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 14 }, /** A row is a control now, so it answers a finger landing on it. */ eventPressed: { opacity: 0.6 }, /** The row being looked at, lifted off the ones around it. */ eventPicked: { backgroundColor: color.sunken }, eventTime: { ...type.small, width: 48, paddingTop: 14, fontSize: 12 }, spine: { width: 16, alignItems: 'center' }, spineLine: { position: 'absolute', top: 18, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 16 }, eventBody: { flex: 1, paddingVertical: 11, paddingLeft: 10, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 3, fontSize: 12 }, /** The way into the sheet, opened out of the row it belongs to. */ eventEdit: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 10, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.full, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }, eventEditOn: { opacity: 0.6 }, eventEditGlyph: { ...type.small, fontSize: 13, color: color.inkSoft }, eventEditText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.ink }, /** A line written by hand about the record, quieter than the record itself. */ eventAside: { ...type.small, marginTop: 3, fontSize: 12, color: color.inkSoft }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
+  feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primaryInk }, emptyCard: { padding: 14 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 12 }, /** A row is a control now, so it answers a finger landing on it. */ eventPressed: { opacity: 0.6 }, /** The row being looked at, lifted off the ones around it. */ eventPicked: { backgroundColor: color.sunken }, /* The time, the node and the line all hang off the body's top padding:
+     move one and the dot stops sitting on the first line of its own row. */
+  eventTime: { ...type.small, width: 44, paddingTop: 11, fontSize: 12 }, spine: { width: 18, alignItems: 'center' }, /** The box that closes a claim, sat where the dot sits on every other row. */ tick: { marginTop: 9 }, tickOn: { opacity: 0.6 }, spineLine: { position: 'absolute', top: 15, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 13 }, eventBody: { flex: 1, paddingVertical: 8, paddingLeft: 9, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 2, fontSize: 12 }, /** The way into the sheet, opened out of the row it belongs to. */ eventEdit: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.full, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }, eventEditOn: { opacity: 0.6 }, eventEditGlyph: { ...type.small, fontSize: 13, color: color.inkSoft }, eventEditText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.ink }, /** A line written by hand about the record, quieter than the record itself. */ eventAside: { ...type.small, marginTop: 2, fontSize: 12, color: color.inkSoft }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
   // Above the words now, so the space belongs under it rather than over it.
   /**
    * A row that came out of the one above it — see `nested`.
@@ -1379,11 +1604,51 @@ const styles = StyleSheet.create({
    */
   eventUnder: { paddingLeft: 30, backgroundColor: color.sunken },
   eventFrom: { ...type.small, fontSize: 10, color: color.inkFaint, marginTop: 2 },
-  eventTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 3, marginBottom: 4 },
+  eventTags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 3 },
+  /**
+   * The authorship glyph, quieter than anything it sits beside.
+   *
+   * In the faintest ink the theme has, because it is on every row that has an
+   * author — which is most of them — and a mark that appears everywhere has to
+   * be readable when it is looked for and invisible when it is not. The two
+   * that stand out do so by being a different glyph, not a louder one.
+   */
+  eventSource: { ...type.small, fontSize: 11, lineHeight: 14, color: color.inkFaint },
+
+  /**
+   * Who the row names, at the far end of the line it shares with the filing.
+   *
+   * `marginLeft: 'auto'` rather than a column of its own: the filing is short
+   * and the names are few, so they fit on one line — and a second line for one
+   * chip is exactly the air this page was asked to give back. It wraps under
+   * when they do not fit, which is what the flex-wrap above it is for.
+   */
+  eventPeople: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginLeft: 'auto' },
+  eventPerson: {
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.full,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    maxWidth: 140,
+  },
+  eventPersonText: { ...type.small, fontSize: 10.5, fontFamily: font.semibold, color: color.inkSoft },
+  eventLocation: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: 150 },
+  eventLocationText: { ...type.small, flexShrink: 1, fontSize: 10.5, color: color.primaryInk },
   eventTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   eventTagText: { ...type.small, fontSize: 11, fontFamily: font.semibold },
   /* A question and its answer read as a pair; the gap is what separates one
      pair from the next, which a blank line inside one <Text> cannot do. */
+  /**
+   * A name, inside the words it was written in.
+   *
+   * Semibold and hashed rather than a chip: it sits in the middle of a
+   * sentence, and a bordered pill in a paragraph breaks the line it is on. The
+   * colour comes from the heading the entry is filed under — see `tint` — so a
+   * person reads as one of that category's people here exactly as they do on
+   * the chip at the top of the row.
+   */
+  entryName: { fontFamily: font.semibold, color: color.primaryInk },
   entryBlocks: { gap: 10 },
   askedLine: { fontFamily: font.semibold, color: color.ink },
   /* The one card on the page that is written rather than recorded, so it is

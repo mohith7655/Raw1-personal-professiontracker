@@ -1,5 +1,15 @@
-import { buildTimeline, isNilAnswer, nested, newestFirst, type TimelineEvent } from '../timeline';
+import {
+  buildTimeline,
+  isNilAnswer,
+  meetingDetail,
+  nested,
+  newestFirst,
+  peopleOn,
+  sourceMark,
+  type TimelineEvent,
+} from '../timeline';
 import { actions, answeredOn, getState, unloadStore } from '../../store';
+import { dayKey } from '../date';
 
 /**
  * What the timeline leaves out.
@@ -74,6 +84,14 @@ describe('buildTimeline', () => {
     actions.logSleep(7.5, 1.5);
 
     expect(titles()).toEqual(['7.5h slept']);
+  });
+
+  it('carries a saved location through to the entry row', () => {
+    const place = actions.addPlace('Office', '1 MG Road', 12.9716, 77.5946, 150);
+    const idea = actions.addIdea('Review the new design');
+    actions.setEntryPlace('Idea', idea.id, place.id);
+
+    expect(buildTimeline(getState()).find((event) => event.rowId === idea.id)?.placeId).toBe(place.id);
   });
 });
 
@@ -302,5 +320,153 @@ describe('what came out of a thing, drawn under the thing', () => {
     const day = buildTimeline(getState()).filter((e) => e.date === '2026-09-16');
     expect(day.find((e) => e.kind === 'Task')?.fromId).toBe(meeting.id);
     expect(nested(day).find((e) => e.kind === 'Task')?.under).toBe(true);
+  });
+});
+
+
+/**
+ * Who a row names.
+ *
+ * A name was the one thing a row could hold and not show: "Web app changes"
+ * with "With mohith kumar · Work" underneath said who was there in the third
+ * line of a detail people skim past, so scanning a week for the afternoons
+ * involving Mohith meant reading every one of them.
+ *
+ * Derived on every read rather than stored, the same way `mentioned` does it —
+ * a name pulled out of a sentence is a guess about that sentence, so rewriting
+ * the sentence changes it and deleting the record takes it away.
+ */
+describe('the people a row names', () => {
+  it('reads the "With …" line the app writes on a meeting', () => {
+    // Its own format, read back — which is why the name needs neither a cue
+    // word in front of it nor a capital. Off a transcript it has neither.
+    expect(peopleOn('Web app changes', 'With mohith kumar · Work')).toEqual(['Mohith Kumar']);
+  });
+
+  it('stops at the separator, because the rest is not who was there', () => {
+    expect(peopleOn('Pricing', 'With Priya, Ravi · Work')).toEqual(['Priya', 'Ravi']);
+  });
+
+  it('reads a name out of the words, where it is cued', () => {
+    expect(peopleOn('Follow up with Mohith')).toEqual(['Mohith']);
+  });
+
+  it('says each person once, however often they are named', () => {
+    expect(peopleOn('Send Priya the deck', 'With Priya · Work')).toEqual(['Priya']);
+  });
+
+  it('names nobody where nobody is named', () => {
+    // Undefined rather than empty, so a row that mentions no one is shaped
+    // exactly like every row was before this.
+    expect(peopleOn('Web app changes')).toBeUndefined();
+    expect(peopleOn('Pricing', 'With nobody · Work')).toBeUndefined();
+    // A product is not a person — the whole reason prose needs a cue word.
+    expect(peopleOn('Send it to Google')).toBeUndefined();
+  });
+
+  it('puts them on the rows a name can live in', () => {
+    // Written the way a spoken meeting is — the note is where the answer to
+    // "who was it with" lands. See `entriesOf`.
+    actions.saveSpoken([
+      {
+        type: 'meeting',
+        date: dayKey(),
+        time: '09:30',
+        text: 'Web app changes',
+        note: 'With mohith kumar · Work',
+      },
+    ]);
+    actions.addTask('Follow up with Mohith');
+
+    const rows = buildTimeline(getState());
+    expect(rows.find((row) => row.kind === 'Meeting')?.people).toEqual(['Mohith Kumar']);
+    expect(rows.find((row) => row.kind === 'Task')?.people).toEqual(['Mohith']);
+  });
+
+  it('leaves the rows that cannot name anybody alone', () => {
+    actions.logSleep(7, 2);
+
+    expect(buildTimeline(getState()).find((row) => row.kind === 'Sleep')).not.toHaveProperty(
+      'people',
+    );
+  });
+});
+
+describe('meeting context on the timeline', () => {
+  it('does not repeat the generated people-and-category line under the row', () => {
+    expect(meetingDetail('With Priya, Ravi · Work', false)).toBeUndefined();
+  });
+
+  it('keeps the note written after generated meeting context', () => {
+    expect(meetingDetail('With Priya · Work\nDecided to ship on Friday.', true)).toBe(
+      'Decided to ship on Friday.',
+    );
+  });
+
+  it('leaves ordinary notes alone', () => {
+    expect(meetingDetail('Reviewed the launch timeline.', false)).toBe(
+      'Reviewed the launch timeline.',
+    );
+  });
+});
+
+/**
+ * Who wrote the row.
+ *
+ * The journal has three ways in and they used to read identically once the
+ * words were on screen: a sentence typed at the composer, a sentence the
+ * extractor pulled out of a spoken paragraph, and a line an automation filed
+ * while the phone was in a pocket. Reading a day back, "did I write this, or
+ * did the app?" had no answer, and it is the question that decides whether an
+ * odd-looking row is a memory or a bug. If this stopped holding, a rule's
+ * output would be indistinguishable from testimony.
+ */
+describe('sourceMark', () => {
+  const rowFor = (kind: string) =>
+    buildTimeline(getState()).find((event) => event.kind === kind)!;
+
+  it('marks what was typed as written by hand', () => {
+    actions.addIdea('A journal that asks better questions');
+
+    expect(sourceMark(rowFor('Idea'))).toEqual({ glyph: '✍', label: 'Written by hand' });
+  });
+
+  it('marks what was said as captured by voice', () => {
+    actions.saveSpoken([
+      { type: 'idea', date: dayKey(), ts: Date.now(), text: 'Ship the rota before Friday' },
+    ]);
+
+    expect(sourceMark(rowFor('Idea'))?.label).toBe('Captured by voice');
+  });
+
+  it('marks what a rule filed as nobody’s sentence', () => {
+    const automation = actions.addAutomation({
+      label: 'Standup',
+      when: { kind: 'metric', measure: 'steps', test: 'recorded' },
+      then: { kind: 'entry', type: 'task', text: 'Write the standup note' },
+    })!;
+    actions.runAutomations(dayKey(), [{ automation, said: 'Write the standup note' }]);
+
+    expect(sourceMark(rowFor('Task'))?.label).toBe('Filed by a rule');
+  });
+
+  it('reads a record filed before the field as written by hand', () => {
+    // Every entry already in a journal has no `source` at all, and nearly all
+    // of them were typed — see `EntrySource`. Guessing manual is right far
+    // more often than marking years of real entries "origin unknown".
+    actions.addTask('Book the room');
+    const row = { ...rowFor('Task'), source: undefined };
+
+    expect(sourceMark(row)?.label).toBe('Written by hand');
+  });
+
+  it('claims no author for the rows nobody wrote', () => {
+    // A night is hours and a day's moods are a grid of taps. Neither is a
+    // sentence with a hand behind it, and a mark on one would be invented.
+    actions.logSleep(7, 2);
+    actions.toggleEmotion('Calm');
+
+    expect(sourceMark(rowFor('Sleep'))).toBeNull();
+    expect(sourceMark(rowFor('Emotion'))).toBeNull();
   });
 });

@@ -15,6 +15,8 @@ import Svg, { Path, Rect } from 'react-native-svg';
 import { extractEntries, summariseMeeting, transcribe } from '../ai';
 import { describe, restamp, spokenAs, type SpokenEntry } from '../lib/extract';
 import { whyUnheard, type Unheard } from '../lib/heard';
+import { dayKey } from '../lib/date';
+import { earlyLabel, owedLabel } from '../lib/deadline';
 import {
   headingOf,
   meetingOf,
@@ -22,11 +24,28 @@ import {
   type MeetingSummary,
   type Version,
 } from '../lib/summary';
-import { armFollowUp } from '../notify';
+import { armDeadline, armFollowUp } from '../notify';
+import { OWEABLE } from '../lib/fileEntry';
+import { makeLabel } from '../lib/filing';
 import { actions, useStore } from '../store';
 import { color, font, hairline, radius, TRANSITION_MS, type } from '../theme';
-import { categoriesOf, tagsIn, TYPE_LABEL, type Domain, type EntryType } from '../types';
+import {
+  categoriesOf,
+  PRIORITY_LABEL,
+  repeatLabel,
+  ENERGY_FACES,
+  ENERGY_WORDS,
+  MOOD_FACES,
+  MOOD_WORDS,
+  tagsIn,
+  TYPE_LABEL,
+  type Dated,
+  type Domain,
+  type EntryType,
+} from '../types';
 import { closeMic, MAX_STORY_SECONDS, openMic, readClip } from '../voice';
+import { DueSheet } from './DueSheet';
+import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
 import { MicGlyph } from './MicGlyph';
 import { toast } from './Toast';
@@ -215,8 +234,11 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
    * one outcome this screen must never have.
    */
   const file = React.useCallback((entries: SpokenEntry[], worn?: string[]) => {
-    const met = actions.saveSpoken(entries, worn?.length ? worn : undefined);
+    const { met, owed } = actions.saveSpoken(entries, worn?.length ? worn : undefined);
     for (const person of met) void armFollowUp(person);
+    // Anything that came in with an hour on it gets its nudge armed, the same
+    // as one written at the composer — see `armDeadline`.
+    for (const record of owed) void armDeadline(record);
 
     if (alive.current) {
       setSaved(entries);
@@ -237,6 +259,51 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
    * With no kind picked there is nothing to file it *as*, so the words go to
    * the typed sheet, which asks — see `onType`.
    */
+  /** The heading and the labels under it, as one list — see `saveSpoken`. */
+  const filing = React.useMemo(
+    () => (categoryId ? [categoryId, ...tagIds] : tagIds),
+    [categoryId, tagIds],
+  );
+
+  /**
+   * A mood, as the two scales rather than as a sentence.
+   *
+   * The journal stopped holding a feeling as words a long time ago: it is a
+   * position on each of two scales of five — see `DayFeel`. This sheet had not
+   * caught up. It asked "How are you feeling?" over a text box, which is a
+   * question you have to compose an answer to, and whatever you wrote could
+   * not be compared with yesterday: three words on Monday and one on Tuesday
+   * says nothing about which was the better day.
+   *
+   * Two scales rather than one because they come apart constantly — a good day
+   * exhausted and a flat day full of energy are both ordinary, and one
+   * question flattens them into the same middling answer.
+   */
+  const feeling = intent?.type === 'emotion';
+  const [mood, setMood] = React.useState<number | undefined>(undefined);
+  const [energy, setEnergy] = React.useState<number | undefined>(undefined);
+
+  /**
+   * When it is owed, for the kinds that can owe anything.
+   *
+   * A task spoken here is a task like any other, and every other way into the
+   * journal lets one be dated on the way in — the composer, the edit sheet,
+   * both of the assistant's loops, a template run. This was the last one that
+   * could not, so a task said out loud landed undated and had to be found and
+   * dated again afterwards.
+   */
+  const [owed, setOwed] = React.useState<Dated>({});
+  const [asking, setAsking] = React.useState(false);
+  const oweable = !!intent && OWEABLE.has(intent.type);
+
+  /** Files the day's feeling, on the day the sheet was opened for. */
+  const saveFeeling = React.useCallback(() => {
+    if (mood === undefined && energy === undefined) return;
+    actions.setFeel(intent?.at?.date ?? dayKey(), { mood, energy });
+    toast('Feeling saved');
+    onClose();
+  }, [energy, intent, mood, onClose]);
+
   const saveTyped = React.useCallback(() => {
     const said = words.trim();
     if (!said) return;
@@ -249,8 +316,11 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
       onType(said);
       return;
     }
-    file([entry], intent.tagIds);
-  }, [file, intent, onType, words]);
+    // The deadline rides along on the entry, which is the shape `saveSpoken`
+    // takes it in — see `SpokenEntry`. Dropped by every kind that cannot owe
+    // anything, because only a task and an idea carry a `Dated`.
+    file([oweable ? { ...entry, ...owed } : entry], filing.length ? filing : intent.tagIds);
+  }, [file, filing, intent, onType, oweable, owed, words]);
 
   // ── stop, transcribe, split, file ─────────────────────────────────────
   const finish = React.useCallback(async () => {
@@ -359,12 +429,6 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   React.useEffect(() => {
     if (phase === 'recording' && seconds >= MAX_STORY_SECONDS) void finish();
   }, [finish, phase, seconds]);
-
-  /** The heading and the labels under it, as one list — see `saveSpoken`. */
-  const filing = React.useMemo(
-    () => (categoryId ? [categoryId, ...tagIds] : tagIds),
-    [categoryId, tagIds],
-  );
 
   /**
    * Whether the review has already been answered, one way or another.
@@ -505,6 +569,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
                   tags={offered}
                   categoryId={categoryId}
                   tagIds={tagIds}
+                  onCreateTag={(label) => makeLabel(label, categoryId)}
                   onCategory={setCategoryId}
                   onToggleTag={(tagId) =>
                     setTagIds((current) =>
@@ -553,7 +618,87 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
                 does neither until it is asked to. Anything dictated lands in
                 the same field, so a sentence half-typed and a sentence spoken
                 end up in one place that can still be corrected. */}
-            {phase === 'idle' && (
+            {/* A feeling is answered on the two scales, never in a box.
+                It used to be a text field under "How are you feeling?" — a
+                question you had to compose an answer to, whose answer could
+                not be compared with yesterday's. Three words on Monday and one
+                on Tuesday says nothing about which was the better day. See
+                `DayFeel`, which the rest of the app has held this way since
+                the eight mood words were dropped. */}
+            {phase === 'idle' && feeling && (
+              <View style={styles.feels}>
+                <FeelScale
+                  label="Mood"
+                  faces={MOOD_FACES}
+                  words={MOOD_WORDS}
+                  value={mood}
+                  onChange={setMood}
+                />
+                <FeelScale
+                  label="Energy"
+                  faces={ENERGY_FACES}
+                  words={ENERGY_WORDS}
+                  value={energy}
+                  onChange={setEnergy}
+                />
+              </View>
+            )}
+
+            {/* Where it files, and when it is owed — on the way in rather
+                than afterwards. Every other door into the journal asks both;
+                this one asked neither, so an entry spoken here landed under
+                whatever the dial happened to carry and undated. */}
+            {phase === 'idle' && !feeling && vocabulary.length > 0 && (
+              <View style={styles.filingBlock}>
+                <Text style={[type.eyebrow, styles.filingLabel]}>File it under · optional</Text>
+                <FilingPicker
+                  categories={categories}
+                  tags={offered}
+                  categoryId={categoryId}
+                  tagIds={tagIds}
+                  onCreateTag={(label) => makeLabel(label, categoryId)}
+                  onCategory={setCategoryId}
+                  onToggleTag={(tagId) =>
+                    setTagIds((current) =>
+                      current.includes(tagId)
+                        ? current.filter((id) => id !== tagId)
+                        : [...current, tagId],
+                    )
+                  }
+                  locked={false}
+                />
+              </View>
+            )}
+
+            {phase === 'idle' && oweable && (
+              <Pressable
+                onPress={() => setAsking(true)}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  owed.due !== undefined
+                    ? `Due ${owedLabel(owed)} — change it`
+                    : 'Set when it is owed'
+                }
+                style={({ pressed }) => [styles.owed, pressed && { opacity: 0.7 }]}
+              >
+                <Text style={[styles.owedText, owed.due === undefined && styles.owedNone]}>
+                  {owed.due !== undefined ? `Due ${owedLabel(owed)}` : 'No deadline'}
+                </Text>
+                {(!!owed.early || !!owed.repeat || !!owed.priority) && (
+                  <Text style={styles.owedNote}>
+                    {[
+                      owed.early ? earlyLabel(owed.early) : '',
+                      owed.repeat ? repeatLabel(owed.repeat) : '',
+                      owed.priority ? `${PRIORITY_LABEL[owed.priority]} priority` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                )}
+              </Pressable>
+            )}
+
+            {phase === 'idle' && !feeling && (
               <View style={styles.compose}>
                 <TextInput
                   value={words}
@@ -596,17 +741,22 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
           </Pressable>
         )}
 
-        {phase === 'idle' && (
-          <Pressable
-            onPress={saveTyped}
-            disabled={!words.trim()}
-            accessibilityRole="button"
-            accessibilityLabel="Save it"
-            style={[styles.stop, !words.trim() && styles.stopDim]}
-          >
-            <Text style={styles.stopText}>Save</Text>
-          </Pressable>
-        )}
+        {phase === 'idle' && (() => {
+          // A feeling is saved from the scales; everything else from the box.
+          const nothing = feeling ? mood === undefined && energy === undefined : !words.trim();
+          return (
+            <Pressable
+              onPress={feeling ? saveFeeling : saveTyped}
+              disabled={nothing}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: nothing }}
+              accessibilityLabel="Save it"
+              style={[styles.stop, nothing && styles.stopDim]}
+            >
+              <Text style={styles.stopText}>Save</Text>
+            </Pressable>
+          );
+        })()}
 
         {working && (
           <View style={styles.waitBar}>
@@ -662,6 +812,12 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
           </Pressable>
         )}
       </View>
+
+      {/* The same sheet the composer opens. Staged: what it hands back is
+          written by this screen's own Save. */}
+      {asking && (
+        <DueSheet value={owed} onChange={setOwed} onClose={() => setAsking(false)} />
+      )}
     </Animated.View>
   );
 }
@@ -840,6 +996,25 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
   },
   /** The waiting state: a field with a microphone sitting beside it. */
+  /** The two scales, spaced so each reads as its own row of faces. */
+  feels: { gap: 14, marginTop: 18 },
+  /** Where it files, on the way in. */
+  filingBlock: { gap: 6, marginTop: 18 },
+  /** And when it is owed, as one line under it. */
+  owed: {
+    gap: 2,
+    marginTop: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: radius.lg,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.card,
+  },
+  owedText: { ...type.body, fontFamily: font.semibold, color: color.ink },
+  owedNone: { fontFamily: font.regular, color: color.inkFaint },
+  owedNote: { ...type.small, fontSize: 11, color: color.inkSoft },
+
   compose: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, marginTop: 18 },
   field: {
     flex: 1,

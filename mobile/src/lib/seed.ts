@@ -4,6 +4,7 @@ import {
   DEFAULT_GOALS,
   DEFAULT_REMINDERS,
   DEFAULT_SLEEP_SYNC,
+  DEFAULT_VOICE,
   TAG_COLORS,
   type Ask,
   type BreakSlot,
@@ -20,6 +21,7 @@ import {
   type Trigger,
 } from '../types';
 import { dayKey, epochAt, fromMinutes } from './date';
+import { END_OF_DAY } from './deadline';
 import { uuid } from './uuid';
 
 /**
@@ -136,12 +138,19 @@ const PEOPLE: [string, string][] = [
   ['Kenji', 'sat next to Kenji at the conference, works on offline-first sync'],
 ];
 
-/** Headings, and the labels filed under each. */
+/**
+ * Headings, and the labels filed under each.
+ *
+ * The people under Work and Social are labels like any other, which is the
+ * whole point of them: a name made into a tag is a name the journal can be
+ * filtered by, and one the timeline lights up wherever it is written. See
+ * `runsOf`, and the "Named here" chips the assistant offers at filing.
+ */
 const VOCABULARY: [string, string, string[]][] = [
   ['Health', 'heart', ['Sleep', 'Movement', 'Food', 'Energy']],
-  ['Work', 'box', ['Deep work', 'Meetings', 'Admin', 'Planning']],
+  ['Work', 'box', ['Deep work', 'Meetings', 'Admin', 'Planning', 'Priya', 'Juan', 'Nikhil']],
   ['Personal', 'star', ['Family', 'Home', 'Money']],
-  ['Social', 'flag', ['Friends', 'Networking']],
+  ['Social', 'flag', ['Friends', 'Networking', 'Marco', 'Sarah']],
   ['Learning', 'book', ['Reading', 'Courses']],
 ];
 
@@ -149,7 +158,7 @@ type Seeded = Pick<
   State,
   | 'nights' | 'metrics' | 'emotions' | 'meals' | 'people' | 'ideas' | 'tasks'
   | 'meetings' | 'projects' | 'hydration' | 'breaks' | 'asks' | 'places'
-  | 'triggers' | 'routines' | 'tags' | 'reminders' | 'goals' | 'dial'
+  | 'triggers' | 'routines' | 'tags' | 'templates' | 'reminders' | 'goals' | 'dial'
   | 'sleepSync' | 'autoCheckIn' | 'feels' | 'visits' | 'trips'
   | 'answered' | 'skipped'
 >;
@@ -516,6 +525,121 @@ export function seedJournal(): Seeded {
     }
   }
 
+  // ── the things this journal is for showing off ──────────────────────
+  //
+  // Everything above is ninety days of ordinary noise, generated. These are
+  // hand-written and land in the last few days, because each one is a feature
+  // that is invisible until something in the journal uses it: a deadline with
+  // a head start on it, a repeat, a name lit up inside a sentence, a meeting
+  // recorded as a run of questions.
+
+  /** A day ahead and an hour on it, as the epoch a deadline is stored as. */
+  const at = (days: number, hhmm: string) => epochAt(dayKey(dayAgo(-days)), hhmm);
+  /** The end of a day ahead, for a deadline given as a day and no hour. */
+  const endOf = (days: number) => epochAt(dayKey(dayAgo(-days)), END_OF_DAY);
+  /**
+   * The filing a record wears: one flat list with the heading among the labels.
+   *
+   * `filed` above answers the shape a *question* takes, which keeps the two
+   * apart — see `lib/filing` for why a record does not.
+   */
+  const under = (...labels: string[]) => labels.map((label) => tagId(label)!).filter(Boolean);
+
+  tasks.push(
+    {
+      // Every weekday at nine, with ten minutes' warning. The one that shows
+      // what a repeat looks like once it has been ticked off a few times.
+      id: uuid(),
+      text: 'Standup with the team',
+      done: false,
+      tagIds: under('Work', 'Meetings'),
+      ts: epochAt(dayKey(dayAgo(1)), '08:40'),
+      due: at(1, '09:00'),
+      timed: true,
+      early: 10,
+      repeat: 'weekdays',
+      priority: 'high',
+    },
+    {
+      // An interval with no name — the case the five named repeats miss.
+      id: uuid(),
+      text: 'One-to-one with Priya',
+      done: false,
+      tagIds: under('Work', 'Priya'),
+      ts: epochAt(dayKey(dayAgo(1)), '11:20'),
+      due: at(3, '15:00'),
+      timed: true,
+      early: 60,
+      repeat: { every: 2, unit: 'week' },
+    },
+    {
+      // A day with no hour, which is how most deadlines are actually given.
+      id: uuid(),
+      text: 'Send the quarterly invoice',
+      done: false,
+      tagIds: under('Work', 'Admin'),
+      ts: epochAt(dayKey(dayAgo(2)), '16:05'),
+      due: endOf(4),
+      timed: false,
+      priority: 'normal',
+    },
+    {
+      // Late, so the overdue tone on a row has something to colour.
+      id: uuid(),
+      text: 'Chase the missing receipt from Marco',
+      done: false,
+      tagIds: under('Work', 'Admin', 'Marco'),
+      ts: epochAt(dayKey(dayAgo(6)), '09:30'),
+      due: epochAt(dayKey(dayAgo(2)), '17:00'),
+      timed: true,
+    },
+    {
+      // Something that came out of the meeting below — see `Task.fromId`.
+      id: uuid(),
+      text: 'Draft the welcome message with Nikhil',
+      done: false,
+      tagIds: under('Work', 'Nikhil'),
+      ts: epochAt(dayKey(dayAgo(0)), '13:40'),
+      fromId: 'seed-social-meeting',
+      due: at(2, '12:00'),
+      timed: true,
+      early: 1440,
+    },
+  );
+
+  ideas.push({
+    // An idea with a deadline on it, which the journal has always allowed and
+    // nothing in the seed ever showed.
+    id: uuid(),
+    text: 'Pitch the affiliate report as a monthly thing',
+    tagIds: under('Work', 'Planning'),
+    ts: epochAt(dayKey(dayAgo(0)), '14:05'),
+    due: endOf(7),
+    timed: false,
+    repeat: 'monthly',
+  });
+
+  meetings.push({
+    // A meeting taken down as a run of questions, the way a template or the
+    // assistant files one — and the reason the names in it light up. The id is
+    // fixed so the task above can name it as where it came from.
+    id: 'seed-social-meeting',
+    date: dayKey(dayAgo(0)),
+    time: '13:25',
+    attended: true,
+    title: [
+      'Meeting with the social media team',
+      '',
+      'Who was the meeting with?\nThe meeting was with the social media team, which included Juan, Nikhil and Priya.',
+      '',
+      'What did you talk about?\nThe affiliate report and why we are pulling it, then the social media strategy for bringing the affiliates across.',
+      '',
+      "What's next?\nThey are going to implement the welcome message. Priya is going to look into the AI tools for organizing the video.",
+    ].join('\n'),
+    note: 'With Juan, Nikhil, Priya · Work',
+    tagIds: under('Work', 'Meetings', 'Juan', 'Nikhil', 'Priya'),
+  });
+
   // ── people, with the recent follow-ups still open ────────────────────
   const people: Person[] = PEOPLE.map(([name, note]) => {
     const ago = Math.round(between(1, DAYS - 2));
@@ -553,6 +677,37 @@ export function seedJournal(): Seeded {
     triggers,
     routines,
     tags,
+    /**
+     * Two flows, so the assistant's rail has something in it.
+     *
+     * A template is a short interview — a fixed list of questions read out in
+     * order, whose answers become one entry — and until there is one written
+     * the row that runs them is empty, which reads as a feature that does not
+     * exist. These are the two anybody writes first.
+     */
+    templates: [
+      {
+        id: uuid(),
+        label: 'Meeting',
+        type: 'meeting',
+        voice: DEFAULT_VOICE,
+        tagIds: [tagId('Work')!, tagId('Meetings')!],
+        questions: [
+          'What was the meeting about?',
+          'Who was it with?',
+          'What did you decide?',
+          'What are you doing next?',
+        ],
+      },
+      {
+        id: uuid(),
+        label: 'Idea',
+        type: 'idea',
+        voice: DEFAULT_VOICE,
+        tagIds: [tagId('Work')!, tagId('Planning')!],
+        questions: ['What is the idea?', 'What is it for?', 'What would you have to do first?'],
+      },
+    ],
     reminders: { ...DEFAULT_REMINDERS, enabled: true },
     goals: DEFAULT_GOALS,
     dial: DEFAULT_DIAL,

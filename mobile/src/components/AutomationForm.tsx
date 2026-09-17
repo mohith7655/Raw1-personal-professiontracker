@@ -5,7 +5,7 @@ import { FilterRail } from './FilterRail';
 import { FilingPicker } from './FilingPicker';
 import { TimeField } from './TimeField';
 import { toast } from './Toast';
-import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
+import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
 import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 import {
@@ -269,6 +269,7 @@ export function AutomationForm({
             tags={offeredTags(tagsIn(state.tags, 'question'))}
             categoryId={categoryId}
             tagIds={tagIds}
+            onCreateTag={(label) => makeLabel(label, categoryId)}
             onCategory={(next) => setTagIds(withCategory(state, tagIds, next))}
             onToggleTag={(tagId) =>
               setTagIds((current) =>

@@ -78,26 +78,18 @@ describe('what the menu offers', () => {
   it('gives every row a key of its own, in each place it is offered', () => {
     // Unique per context rather than across the table: `/tags` means "pick the
     // labels" wherever it appears, and the row that does it differs by screen.
-    for (const where of ['talking', 'intake', 'sorted', 'composer'] as const) {
+    for (const where of ['talking', 'intake', 'sorted'] as const) {
       const here = COMMANDS.filter((c) => c.where.includes(where)).map((c) => c.key);
       expect(new Set(here).size).toBe(here.length);
     }
   });
 
-  it('offers the sheet its own controls by name', () => {
-    // A row of round glyphs is four things you have to already know.
-    const sheet = matchCommands('', 'composer', ['tasks']).map((c) => c.key);
-    expect(sheet).toEqual(
-      expect.arrayContaining(['idea', 'task', 'date', 'time', 'priority', 'category', 'tags', 'todo', 'save']),
-    );
-    // And nothing that belongs to a conversation it is not part of.
-    expect(sheet).not.toContain('skip');
-    expect(sheet).not.toContain('questions');
-  });
-
-  it('keeps the sheet’s task list off the kinds that cannot carry one', () => {
-    expect(matchCommands('', 'composer', ['tasks']).map((c) => c.key)).toContain('todo');
-    expect(matchCommands('', 'composer', []).map((c) => c.key)).not.toContain('todo');
+  it('is not offered on the sheet an entry is typed into', () => {
+    // It was, and its rows were the names of the round buttons under that
+    // sheet's fields — which made a menu you had to know to summon by typing a
+    // slash the only thing saying what those buttons did. The words went onto
+    // the buttons, and a slash typed there is now just a slash.
+    expect(COMMANDS.every((c) => !(c.where as string[]).includes('composer'))).toBe(true);
   });
 });
 

@@ -20,7 +20,7 @@ import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
 import { TimeField } from './TimeField';
 import { toast } from './Toast';
-import { chosenCategory, offeredTags, withCategory } from '../lib/filing';
+import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
 import { actions } from '../store';
 import { blockTone, color, font, hairline, radius, toneOf, type } from '../theme';
 import {
@@ -947,6 +947,7 @@ export function CheckInTimeline({
                 tags={offeredTags(tagsIn(state.tags, 'question'))}
                 categoryId={chosenCategory(state, night.feel?.tagIds ?? [])}
                 tagIds={night.feel?.tagIds ?? []}
+                onCreateTag={(label) => makeLabel(label, chosenCategory(state, night.feel?.tagIds ?? []))}
                 locked={false}
                 onCategory={(categoryId) =>
                   actions.setNightFeel(shownDate, {

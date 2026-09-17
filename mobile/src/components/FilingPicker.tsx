@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { color, font, hairline, radius, type } from '../theme';
 import { hashed, type Tag } from '../types';
 import { FilterRail } from './FilterRail';
@@ -39,13 +39,21 @@ import { ThreeDotsMenu } from './ThreeDotsMenu';
  * asked, so they hold the line alone while they are it, and the labels get a
  * line of their own once they are answerable.
  *
- * Nothing is made or unmade here, and there is no way in to a screen that
- * does: this picker files, and filing is choosing from what exists. Making a
- * heading, renaming a label and deleting one all live on the Tags screen — the
- * one place where that is the thing you came to do. A ⋮ sat on both lines and
- * opened a manager over the answer being written, which put "rename this
- * heading, everywhere, for everything" one slip away from "file this under
- * it", and no way to tell afterwards which had happened.
+ * Nothing is *unmade* here, and there is no way in to a screen that does.
+ * Renaming a label and deleting one live on the Tags screen — the one place
+ * where that is the thing you came to do. A ⋮ sat on both lines and opened a
+ * manager over the answer being written, which put "rename this heading,
+ * everywhere, for everything" one slip away from "file this under it", and no
+ * way to tell afterwards which had happened.
+ *
+ * Making one is different, and it is offered — see `onCreateTag`. A label is
+ * thought of at the moment the entry is written, and a picker that could only
+ * offer what already existed ended in "No other tags here": a sentence with no
+ * next step in it, on a control whose whole purpose is to be answered. The way
+ * out was to abandon the entry, go to the Tags screen, make the word, and come
+ * back to whatever survived. Unlike a rename, making one is additive — nothing
+ * already filed changes meaning because a new word now exists — so the reason
+ * the ⋮ was taken off does not apply to it.
  *
  * On a question already saved both lines are shown but inert until Edit is
  * pressed. Filing is read far more often than it is changed, and a row of live
@@ -60,9 +68,11 @@ export function FilingPicker({
   tagIds,
   onCategory,
   onToggleTag,
+  onCreateTag,
   locked = true,
   editing: heldEditing,
   requireCategoryForTags = false,
+  alwaysOpen = false,
 }: {
   categories: Tag[];
   tags: Tag[];
@@ -70,6 +80,19 @@ export function FilingPicker({
   tagIds: string[];
   onCategory: (categoryId: string | undefined) => void;
   onToggleTag: (tagId: string) => void;
+  /**
+   * Makes a label and hands it back, so it can be put on straight away.
+   *
+   * Optional, and left out the ＋ is what it always was — the way back into
+   * the list of what exists. Given, the ＋ also opens onto a field, and the
+   * list stops being a dead end when there is nothing left in it.
+   *
+   * Null means the name could not be used at all, and the field stays open so
+   * it can be changed. A word that already exists is not that: the label that
+   * has it comes back and goes on, because what was asked for was this entry
+   * filed under that word and the word exists. See `makeLabel`.
+   */
+  onCreateTag?: (label: string) => Tag | null;
   locked?: boolean;
   /**
    * Whether the controls are live, where something outside decides.
@@ -83,6 +106,8 @@ export function FilingPicker({
    */
   editing?: boolean;
   requireCategoryForTags?: boolean;
+  /** Keep the available-tag rail visible after a tag is chosen. */
+  alwaysOpen?: boolean;
 }) {
   const [ownEditing, setOwnEditing] = React.useState(!locked);
   const editing = heldEditing ?? ownEditing;
@@ -151,10 +176,18 @@ export function FilingPicker({
    *
    * A label outliving its heading is an orphan — it was only ever offered
    * because of the heading it sits under — so the ✕ takes the pair.
+   *
+   * The labels only, though, and never the heading itself. Most hosts keep the
+   * heading *among* the labels in one flat list, because that is how every
+   * record in the journal carries its filing — see `lib/filing`. On those,
+   * `onCategory(undefined)` has already taken the heading out, and a toggle of
+   * it here put it straight back: the ✕ cleared the labels and left the
+   * heading exactly where it was. `chosenTags` is read off `tags`, which never
+   * holds headings, so it is the right list to walk either way.
    */
   const clearCategory = () => {
     onCategory(undefined);
-    tagIds.forEach((tid) => onToggleTag(tid));
+    chosenTags.forEach((tag) => onToggleTag(tag.id));
   };
 
 
@@ -200,9 +233,41 @@ export function FilingPicker({
    */
   const [adding, setAdding] = React.useState(false);
 
+  /**
+   * The word being made, while one is.
+   *
+   * Its own state rather than a mode of `adding`, because the field opens
+   * *inside* the open list and the list stays under it: somebody who typed two
+   * letters and then spotted the word they meant should be able to tap it
+   * without first putting the field away.
+   */
+  const [naming, setNaming] = React.useState(false);
+  const [draft, setDraft] = React.useState('');
+
   /** One label taken, and the list closed behind it. */
   const takeTag = (tagId: string) => {
     onToggleTag(tagId);
+    setAdding(false);
+    setNaming(false);
+    setDraft('');
+  };
+
+  /**
+   * Makes the word that was typed, and puts it on.
+   *
+   * Nothing is written by this component: `onCreateTag` does the making and
+   * hands back what it made, and all that happens here is the same
+   * `onToggleTag` any other label goes on through — so a label made on the
+   * spot and one picked off the list are filed by exactly the same path.
+   */
+  const create = () => {
+    const word = draft.trim();
+    if (!word || !onCreateTag) return;
+    const made = onCreateTag(word);
+    if (!made) return;
+    if (!tagIds.includes(made.id)) onToggleTag(made.id);
+    setDraft('');
+    setNaming(false);
     setAdding(false);
   };
 
@@ -212,7 +277,7 @@ export function FilingPicker({
   }, [adding, chosenTags.length]);
 
   /** Open while nothing is filed, and only on request once something is. */
-  const railOpen = chosenTags.length === 0 || adding;
+  const railOpen = alwaysOpen || chosenTags.length === 0 || adding || naming;
 
   /**
    * Whether what is offered has to go on a line of its own.
@@ -233,6 +298,80 @@ export function FilingPicker({
   const railBelow = editing && chosenTags.length > 0 && railOpen;
 
   /**
+   * Whether the ＋ leads anywhere.
+   *
+   * It used to go dead once every label under the heading was on, which is the
+   * moment somebody most wants a new one — "No other tags here" is a sentence
+   * with no next step in it. With making offered there is always somewhere to
+   * go, so it is only ever shut on a picker that cannot make one.
+   */
+  const canMore = unchosen.length > 0 || !!onCreateTag;
+
+  /**
+   * The way to a word that does not exist yet, at the end of the list.
+   *
+   * Last, and quieter than the labels themselves — the same shape the category
+   * picker uses for the same job. It is not one of the things being chosen
+   * between, it is the way to be offered one more, and a "＋ new" drawn like a
+   * label is exactly the confusion the shut list was closed to prevent.
+   */
+  const newChip = onCreateTag ? (
+    <Pressable
+      key="new"
+      onPress={() => setNaming((open) => !open)}
+      accessibilityRole="button"
+      accessibilityLabel="Make a new tag"
+      accessibilityState={{ expanded: naming }}
+      style={({ pressed }) => [styles.word, styles.newWord, pressed && styles.pressed]}
+    >
+      <Text style={styles.newWordText} numberOfLines={1}>
+        {naming ? '− new' : '＋ new'}
+      </Text>
+    </Pressable>
+  ) : null;
+
+  /**
+   * The field the new word is typed in, on a line of its own.
+   *
+   * Under the rail rather than inside it: the rail is a horizontal scroller
+   * and a text field in one is a field you have to hold still to type into.
+   * Drawn once here for whichever of the two lanes asked for it, because the
+   * word it makes lands the same way either way.
+   */
+  const namingRow =
+    onCreateTag && naming && editing ? (
+      <View style={styles.namingRow}>
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          placeholder={
+            chosenCategory ? `A new tag under ${chosenCategory.label}` : 'A new tag'
+          }
+          placeholderTextColor={color.inkFaint}
+          autoFocus
+          returnKeyType="done"
+          onSubmitEditing={create}
+          accessibilityLabel="Name of the new tag"
+          style={styles.namingInput}
+        />
+        <Pressable
+          onPress={create}
+          disabled={!draft.trim()}
+          accessibilityRole="button"
+          accessibilityLabel="Make it and put it on"
+          accessibilityState={{ disabled: !draft.trim() }}
+          style={({ pressed }) => [
+            styles.namingAdd,
+            !draft.trim() && styles.namingAddOff,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.namingAddText}>Add</Text>
+        </Pressable>
+      </View>
+    ) : null;
+
+  /**
    * The labels still to choose from.
    *
    * Held as a value because it is drawn in one of two places — beside the
@@ -244,36 +383,60 @@ export function FilingPicker({
     // the row underneath goes quiet in the meantime.
     <View style={styles.moreRow}>
       <Pressable
-        onPress={() => setAdding(true)}
+        onPress={() => {
+          setAdding(true);
+          // Straight to the field where there is nothing to choose from.
+          // Pressing ＋ and being shown an empty list is the dead end again,
+          // one tap further in.
+          if (unchosen.length === 0 && onCreateTag) setNaming(true);
+        }}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel="Add another tag"
+        accessibilityLabel={
+          unchosen.length === 0 && onCreateTag ? 'Make a new tag' : 'Add another tag'
+        }
         accessibilityState={{ expanded: false }}
-        disabled={unchosen.length === 0}
+        disabled={!canMore}
         style={({ pressed }) => [
           styles.more,
-          unchosen.length === 0 && styles.disabledOpacity,
+          !canMore && styles.disabledOpacity,
           pressed && styles.pressed,
         ]}
       >
         <Text style={styles.moreMark}>＋</Text>
       </Pressable>
       <Text style={styles.note} numberOfLines={1}>
-        {unchosen.length === 0 ? 'No other tags here' : 'Add another'}
+        {unchosen.length > 0
+          ? 'Add another'
+          : onCreateTag
+            ? 'Make one'
+            : 'No other tags here'}
       </Text>
     </View>
   ) : (
     <FilterRail>
-      {tagsNote ? (
+      {tagsNote && !onCreateTag ? (
         <Text style={styles.note} numberOfLines={1}>
           {tagsNote}
         </Text>
       ) : (
         <>
+          {/* Nothing yet, and nothing said about it: the words to pick from
+              are on this same line, so "pick a tag below" was an instruction
+              pointing at itself — and it took the first inch of a row that is
+              already a horizontal scroller. The line names itself with the
+              word TAGS beside the heading; what goes here is the answer, and
+              until there is one there is nothing to draw.
+
+              A journal with no labels in it at all is the exception, because
+              then the rest of the line is empty too and the row has to say
+              why. */}
           {chosenTags.length === 0 ? (
-            <Text style={styles.chosenTagsEmpty} numberOfLines={1}>
-              pick a tag below
-            </Text>
+            tagsNote ? (
+              <Text style={styles.chosenTagsEmpty} numberOfLines={1}>
+                no tags yet —
+              </Text>
+            ) : null
           ) : (
             // The way out of a list opened by mistake. Without it, ＋ is a
             // door that only opens: the row stays live until something is
@@ -302,6 +465,7 @@ export function FilingPicker({
               </Text>
             </Pressable>
           ))}
+          {newChip}
         </>
       )}
     </FilterRail>
@@ -517,6 +681,9 @@ export function FilingPicker({
           as the rest of that row rather than as a second question. */}
       {railBelow && <View style={styles.railBelow}>{offeredRail}</View>}
 
+      {/* And the field, under whichever of them opened it. */}
+      {namingRow}
+
       {/* Second lane for tags is only drawn when NO category is currently selected */}
       {!chosenCategory && !awaitingCategory && editing && (
         <View style={styles.lane}>
@@ -525,7 +692,7 @@ export function FilingPicker({
           </Text>
           <View style={styles.rail}>
             <FilterRail>
-              {tagsNote ? (
+              {tagsNote && !onCreateTag ? (
                 <Text style={styles.note} numberOfLines={1}>
                   {tagsNote}
                 </Text>
@@ -566,6 +733,7 @@ export function FilingPicker({
                   );
                 })
               )}
+              {railOpen && newChip}
             </FilterRail>
           </View>
 
@@ -574,15 +742,20 @@ export function FilingPicker({
               line, so it is pinned beside it like the menu is. */}
           {!railOpen && (
             <Pressable
-              onPress={() => setAdding(true)}
+              onPress={() => {
+                setAdding(true);
+                if (unchosen.length === 0 && onCreateTag) setNaming(true);
+              }}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel="Add another tag"
+              accessibilityLabel={
+                unchosen.length === 0 && onCreateTag ? 'Make a new tag' : 'Add another tag'
+              }
               accessibilityState={{ expanded: false }}
-              disabled={unchosen.length === 0}
+              disabled={!canMore}
               style={({ pressed }) => [
                 styles.more,
-                unchosen.length === 0 && styles.disabledOpacity,
+                !canMore && styles.disabledOpacity,
                 pressed && styles.pressed,
               ]}
             >
@@ -617,6 +790,40 @@ const styles = StyleSheet.create({
   },
   moreMark: { ...type.small, fontSize: 13, fontFamily: font.semibold, color: color.inkSoft },
   moreRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+
+  /**
+   * The ＋ new chip at the end of the list.
+   *
+   * Outlined in the accent rather than filled: it is the way to one more
+   * choice, not a choice — the same weight the category picker gives the same
+   * job, so making a heading and making a label look like one act.
+   */
+  newWord: { borderWidth: hairline.borderWidth, borderColor: color.primary },
+  newWordText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.primaryInk },
+
+  /** The field, on its own line under whichever lane opened it. */
+  namingRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 8 },
+  namingInput: {
+    ...type.body,
+    fontSize: 14,
+    flex: 1,
+    minWidth: 0,
+    color: color.ink,
+    borderRadius: radius.sm,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.card,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  namingAdd: {
+    backgroundColor: color.primary,
+    borderRadius: radius.sm,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  namingAddOff: { backgroundColor: color.inkFaint },
+  namingAddText: { ...type.button, fontSize: 13, color: color.onAccent },
 
   /**
    * One row, two lanes.

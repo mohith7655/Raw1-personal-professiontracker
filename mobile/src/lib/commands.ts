@@ -1,5 +1,4 @@
 import { INTAKE_LABEL, type IntakeKind } from './intake';
-import type { EntryType } from '../types';
 
 /**
  * The slash menu: everything the assistant can do, reachable by typing.
@@ -28,6 +27,13 @@ import type { EntryType } from '../types';
  * command offered where it cannot work is a promise the screen has to break,
  * so each one names where it belongs and the screen only ever shows the ones
  * that apply. See `Where`.
+ *
+ * ── Why the composer no longer has one ──────────────────────────────────
+ * It did, and its rows were the names of the round buttons under its fields —
+ * which meant the only thing saying what those buttons were was a menu you had
+ * to know to summon by typing a slash. A label hidden behind a keyboard
+ * shortcut is a label most people never read. The words went onto the buttons
+ * instead, and a slash typed into that sheet is now just a slash.
  */
 
 /** What is happening when the menu is opened. */
@@ -37,21 +43,12 @@ export type Where =
   /** One thing is being taken down, question by question — see `lib/intake`. */
   | 'intake'
   /** A whole update is sorted and waiting to be filed — see `lib/sorted`. */
-  | 'sorted'
-  /** The sheet an entry is typed into — see `EntryComposer`. */
-  | 'composer';
-
-/** The panels the composer can open. Named here; opened there. */
-export type Drawer = 'day' | 'time' | 'priority' | 'filing' | 'tasks';
+  | 'sorted';
 
 /** What picking a command does. The screen carries it out. */
 export type Doing =
   /** Start taking one of these down. */
   | { do: 'log'; type: IntakeKind }
-  /** Change what the sheet is writing, without losing what is typed. */
-  | { do: 'kind'; type: EntryType }
-  /** Open one of the sheet's panels. */
-  | { do: 'panel'; which: Drawer }
   /** Go straight to one of the questions already in this run. */
   | { do: 'jump'; to: 'category' | 'tags' | 'deadline' }
   /** Past the question being asked. */
@@ -97,15 +94,6 @@ const KINDS: { type: IntakeKind; hint: string; also: string[] }[] = [
   { type: 'meal', hint: 'Something eaten', also: ['food', 'ate'] },
   { type: 'person', hint: 'Somebody met, with a follow-up', also: ['contact', 'met'] },
   { type: 'note', hint: 'Anything else worth writing down', also: ['entry', 'write'] },
-];
-
-/** The buckets the sheet can file, with a line each on what they are for. */
-const COMPOSER_KINDS: [EntryType, string, string][] = [
-  ['idea', 'Idea', 'A thought worth keeping'],
-  ['task', 'Task', 'Something to do'],
-  ['meeting', 'Meeting', 'A conversation that happened'],
-  ['meal', 'Meal', 'Something eaten'],
-  ['person', 'Person', 'Somebody met, with a follow-up'],
 ];
 
 export const COMMANDS: Command[] = [
@@ -190,81 +178,6 @@ export const COMMANDS: Command[] = [
     where: ['talking'],
   },
 
-  // ── the sheet ────────────────────────────────────────────────────────
-  //
-  // The same menu, in the other place an entry gets written. Its commands are
-  // different because its controls are: nothing is being *asked* here, so
-  // there is no question to skip or jump to — there is a row of round buttons,
-  // and these are their names. Which is the point of putting the menu here at
-  // all: a row of glyphs is four things you have to already know, and a list
-  // of words is four things that say what they are.
-  ...COMPOSER_KINDS.map(
-    ([type, label, hint]): Command => ({
-      key: type,
-      label: `File as ${label}`,
-      hint,
-      doing: { do: 'kind', type },
-      where: ['composer'],
-    }),
-  ),
-  {
-    key: 'date',
-    label: 'Day',
-    hint: 'The day it is owed',
-    also: ['day', 'deadline', 'due', 'when'],
-    doing: { do: 'panel', which: 'day' },
-    where: ['composer'],
-  },
-  {
-    key: 'time',
-    label: 'Hour',
-    hint: 'The hour it is owed',
-    also: ['hour', 'clock'],
-    doing: { do: 'panel', which: 'time' },
-    where: ['composer'],
-  },
-  {
-    key: 'priority',
-    label: 'Priority',
-    hint: 'How much it matters',
-    also: ['flag', 'urgent', 'important'],
-    doing: { do: 'panel', which: 'priority' },
-    where: ['composer'],
-  },
-  {
-    key: 'category',
-    label: 'Category',
-    hint: 'The heading it files under',
-    also: ['heading'],
-    doing: { do: 'panel', which: 'filing' },
-    where: ['composer'],
-  },
-  {
-    key: 'tags',
-    label: 'Tags',
-    hint: 'The labels on it',
-    also: ['tag', 'label', 'labels'],
-    doing: { do: 'panel', which: 'filing' },
-    where: ['composer'],
-  },
-  {
-    key: 'todo',
-    label: 'Tasks it leaves',
-    hint: 'Things to do about this, each with its own deadline',
-    also: ['tasks', 'subtask', 'checklist', 'owing'],
-    doing: { do: 'panel', which: 'tasks' },
-    where: ['composer'],
-    // Only on the kinds that carry them. A task holding tasks is a project.
-    needs: 'tasks',
-  },
-  {
-    key: 'save',
-    label: 'Save it',
-    hint: 'Write it to the journal',
-    also: ['file', 'done', 'keep'],
-    doing: { do: 'file' },
-    where: ['composer'],
-  },
 ];
 
 /**

@@ -48,7 +48,7 @@ import {
   relationLabel,
 } from '../lib/asks';
 import { askAt, placeAsking } from '../lib/askText';
-import { offeredTags } from '../lib/filing';
+import { makeLabel, offeredTags } from '../lib/filing';
 import { dayKey, fromMinutes, minutesOfDay } from '../lib/date';
 import { questionCounts } from '../lib/tagUse';
 import { crossingLabel, triggerLive } from '../lib/triggers';
@@ -1533,6 +1533,7 @@ function stripIcon(str: string): string {
                 tags={offered}
                 categoryId={categoryId}
                 tagIds={tagIds}
+                onCreateTag={(label) => makeLabel(label, categoryId)}
                 onCategory={setCategoryId}
                 onToggleTag={toggleTag}
                 locked={false}
@@ -3646,6 +3647,7 @@ function AskRow({
             tags={offeredTags(tagsIn(state.tags, 'question'))}
             categoryId={ask.categoryId}
             tagIds={ask.tagIds ?? []}
+            onCreateTag={(label) => makeLabel(label, ask.categoryId)}
             onCategory={(categoryId) => {
               actions.updateAsk(ask.id, { categoryId });
               onChanged();

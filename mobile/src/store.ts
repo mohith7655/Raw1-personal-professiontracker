@@ -5,13 +5,14 @@ import { askTimes, fenceStrayPlaces } from './lib/asks';
 import type { AutomationDue } from './lib/automations';
 import { seedJournal } from './lib/seed';
 import { isNilAnswer, type TimelineKind } from './lib/timeline';
-import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, minutesOfDay } from './lib/date';
+import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, isClockTime, isDayKey, minutesOfDay } from './lib/date';
+import { nextDueAhead } from './lib/deadline';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
-import { MOOD_WORDS, tagsIn, type Automation, type Dated, type TagScope } from './types';
+import { MOOD_WORDS, tagsIn, type Automation, type Dated, type EntrySource, type TagScope } from './types';
 import { dayParts } from './lib/slots';
-import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, DIAL_BASICS, dialSeats, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSeat, type DialSettings, MAX_DAY_PARTS, MAX_DIAL_BASICS, MAX_DIAL_HOLD_TAGS, type DayPart, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type DaySummary, type Trip, type Template, type Voice, DEFAULT_VOICE } from './types';
+import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, DIAL_BASICS, dialSeats, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSeat, type DialSettings, MAX_DAY_PARTS, MAX_DIAL_BASICS, MAX_DIAL_HOLD_TAGS, type DayPart, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type ChecklistItem, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type DaySummary, type Trip, type Template, type Voice, DEFAULT_VOICE } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -245,11 +246,61 @@ function partsWith(state: State, id: string, patch: Partial<DayPart>): DayPart[]
  * life. Nothing reads them as different — `due === undefined` either way — but
  * one shape is what a record written before any of this existed looks like.
  */
+/**
+ * The deadline fields, dropped where nothing was chosen.
+ *
+ * Absent rather than present-and-empty, so a record written with none of this
+ * is byte-for-byte what one written before any of it existed looks like — the
+ * journal is stored as JSON and a `due: undefined` on every row would be a
+ * schema announcing itself in a file people can read.
+ *
+ * `timed` survives being `false`, and is the one exception: false is an answer
+ * here — "a day, deliberately no hour" — where every other field's false is
+ * just its absence. See `hasHour`.
+ */
 const dated = (extra?: Dated): Dated => ({
   ...(extra?.due !== undefined ? { due: extra.due } : {}),
+  ...(extra?.timed !== undefined ? { timed: extra.timed } : {}),
   ...(extra?.priority ? { priority: extra.priority } : {}),
+  ...(extra?.early ? { early: extra.early } : {}),
+  ...(extra?.repeat ? { repeat: extra.repeat } : {}),
   ...(extra?.remindId ? { remindId: extra.remindId } : {}),
+  ...(extra?.earlyId ? { earlyId: extra.earlyId } : {}),
 });
+
+type ObjectTimelineKind = Exclude<TimelineKind, 'Sleep' | 'Emotion'>;
+type ObjectPatch = Partial<Pick<Meal, 'aside' | 'tagIds' | 'checklist' | 'placeId'>>;
+
+/** Writes shared object fields to whichever collection owns the entry. */
+function patchJournalObject(kind: ObjectTimelineKind, rowId: string, patch: ObjectPatch) {
+  const update = <T extends { id: string }>(item: T): T => {
+    if (item.id !== rowId) return item;
+    const next: Record<string, unknown> = { ...item, ...patch };
+    for (const key of ['aside', 'tagIds', 'checklist', 'placeId'] as const) {
+      if (Object.prototype.hasOwnProperty.call(patch, key) && patch[key] === undefined) {
+        delete next[key];
+      }
+    }
+    return next as T;
+  };
+  switch (kind) {
+    case 'Meal':
+      commit({ ...state, meals: state.meals.map(update) });
+      break;
+    case 'Person':
+      commit({ ...state, people: state.people.map(update) });
+      break;
+    case 'Idea':
+      commit({ ...state, ideas: state.ideas.map(update) });
+      break;
+    case 'Task':
+      commit({ ...state, tasks: state.tasks.map(update) });
+      break;
+    case 'Meeting':
+      commit({ ...state, meetings: state.meetings.map(update) });
+      break;
+  }
+}
 
 export const actions = {
   logSleep(total: number, deep: number, on?: string) {
@@ -419,6 +470,21 @@ export const actions = {
     commit({ ...state, emotions: { ...state.emotions, [date]: next } });
   },
 
+/**
+ * Who a record says put it there, defaulted for every caller that is a person.
+ *
+ * Last and optional on all five `add` actions, and `manual` when it is left
+ * off, because the overwhelming majority of the callers *are* somebody at a
+ * keyboard — the composer, the capture sheet, the check-in, the two
+ * dashboards. The three that are not say so: `saveSpoken` writes `voice`,
+ * `runAutomations` and `reviewWorkout` write `rule`, and `fileEntry` passes
+ * whichever its caller was.
+ *
+ * A default rather than a required argument because getting it wrong is silent
+ * — an unmarked record does not fail a build, it just tells the reader a month
+ * later that they wrote something they did not. Defaulting to the common case
+ * means the only sites that have to remember are the three rare ones.
+ */
   addMeal(
     text: string,
     kind?: MealKind,
@@ -426,6 +492,7 @@ export const actions = {
     tagIds?: string[],
     routineId?: string,
     aside?: string,
+    source: EntrySource = 'manual',
   ): Meal {
     const meal: Meal = {
       id: id(),
@@ -433,6 +500,10 @@ export const actions = {
       time: clockOf(on),
       text,
       kind,
+      // Written out even when it is the default, unlike the optional fields
+      // below: those are absent because nobody chose one, where this is a fact
+      // about the record that was always true and is now finally recorded.
+      source,
       // Omitted rather than stored empty, so an untagged record looks the same
       // as every record filed before tags existed.
       ...(tagIds?.length ? { tagIds } : {}),
@@ -457,11 +528,13 @@ export const actions = {
     routineId?: string,
     aside?: string,
     extra?: Dated & { fromId?: string },
+    source: EntrySource = 'manual',
   ): Idea {
     const idea: Idea = {
       id: id(),
       ts: momentOf(on),
       text,
+      source,
       ...(tagIds?.length ? { tagIds } : {}),
       ...(routineId ? { routineId } : {}),
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
@@ -489,12 +562,14 @@ export const actions = {
     // parameter of its own: every caller that knows where a task came from is
     // already passing this object. See `Task.fromId`.
     extra?: Dated & { fromId?: string },
+    source: EntrySource = 'manual',
   ): Task {
     const task: Task = {
       id: id(),
       ts: momentOf(on),
       text,
       done: false,
+      source,
       ...(tagIds?.length ? { tagIds } : {}),
       ...(routineId ? { routineId } : {}),
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
@@ -514,14 +589,34 @@ export const actions = {
    * and a patch that could only ever set would make it impossible.
    */
   setDue(recordId: string, patch: Dated) {
+    const apply = <T extends Dated & { id: string }>(row: T): T => {
+      if (row.id !== recordId) return row;
+      // Rebuilt from the row without its deadline fields rather than spread
+      // over the old one, so a field the patch leaves out is *taken off*. That
+      // is what the sheet means by clearing a deadline, and a merge would make
+      // an early alert outlive the hour it was measured from.
+      const { due, timed, priority, early, repeat, remindId, earlyId, ...rest } = row;
+      return { ...rest, ...dated(patch) } as T;
+    };
+    commit({
+      ...state,
+      tasks: state.tasks.map(apply),
+      ideas: state.ideas.map(apply),
+    });
+  },
+
+  /**
+   * Notes the notifications that will announce a deadline — see `armDeadline`.
+   *
+   * Two ids, because a deadline with a head start on it is two scheduled
+   * notifications and either can be taken back on its own: moving the hour
+   * cancels both, and taking only the early alert off leaves the deadline's
+   * own nudge exactly where it was.
+   */
+  attachDeadlineReminder(recordId: string, remindId?: string, earlyId?: string) {
     const apply = <T extends Dated & { id: string }>(row: T): T =>
       row.id === recordId
-        ? ({
-            ...row,
-            due: patch.due,
-            priority: patch.priority,
-            remindId: patch.remindId,
-          } as T)
+        ? { ...row, ...(remindId ? { remindId } : {}), ...(earlyId ? { earlyId } : {}) }
         : row;
     commit({
       ...state,
@@ -530,22 +625,43 @@ export const actions = {
     });
   },
 
-  /** Notes the notification that will announce a deadline — see `armDeadline`. */
-  attachDeadlineReminder(recordId: string, remindId: string) {
-    const apply = <T extends Dated & { id: string }>(row: T): T =>
-      row.id === recordId ? { ...row, remindId } : row;
-    commit({
-      ...state,
-      tasks: state.tasks.map(apply),
-      ideas: state.ideas.map(apply),
-    });
-  },
+  /**
+   * Ticks a task off, and starts the next one where it repeats.
+   *
+   * A repeating task is not a row that un-ticks itself: the one you did is a
+   * thing that happened and stays done, and what comes back is a new task on
+   * the next date — which is the only shape that leaves a history of a daily
+   * habit rather than a single row whose date keeps moving.
+   *
+   * Nothing is spawned when a repeat is being *reopened*, which would mint a
+   * second copy every time somebody corrected a mis-tap, and nothing is
+   * spawned from a repeat with no deadline, which has no next date to land on.
+   *
+   * Returns the new task so the caller can arm its reminders — the store has no
+   * business talking to the notification queue. See `completeTask`.
+   */
+  toggleTask(taskId: string): Task | null {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return null;
 
-  toggleTask(taskId: string) {
-    commit({
-      ...state,
-      tasks: state.tasks.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t)),
-    });
+    const tasks = state.tasks.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t));
+
+    let again: Task | null = null;
+    if (!task.done && task.repeat && task.due !== undefined) {
+      // The old row's notifications belong to the old row; dropped rather than
+      // blanked, so the new task is shaped exactly like a freshly written one.
+      const { remindId, earlyId, ...carried } = task;
+      again = {
+        ...carried,
+        id: id(),
+        ts: Date.now(),
+        done: false,
+        due: nextDueAhead(task.due, task.repeat),
+      };
+    }
+
+    commit({ ...state, tasks: again ? [again, ...tasks] : tasks });
+    return again;
   },
 
   /**
@@ -559,6 +675,7 @@ export const actions = {
     tagIds?: string[],
     routineId?: string,
     aside?: string,
+    source: EntrySource = 'manual',
   ): Person {
     // "Nobody" is the check-in's one-tap answer to "who did you meet", and it
     // was minting a person called Nobody with a nudge to follow them up in
@@ -576,6 +693,7 @@ export const actions = {
       followUpAt: !nil && followUpDays > 0 ? inDaysAt(followUpDays, '10:00') : null,
       followedUp: false,
       reminderId: null,
+      source,
       ...(tagIds?.length ? { tagIds } : {}),
       ...(routineId ? { routineId } : {}),
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
@@ -619,6 +737,7 @@ export const actions = {
     tagIds?: string[],
     routineId?: string,
     aside?: string,
+    source: EntrySource = 'manual',
   ): Meeting {
     // "sync with design at 4" / "14:00 Sync" — pull a time out if one is there,
     // otherwise drop it at the next round hour.
@@ -642,6 +761,7 @@ export const actions = {
       time,
       title,
       attended: false,
+      source,
       ...(tagIds?.length ? { tagIds } : {}),
       ...(routineId ? { routineId } : {}),
       ...(aside?.trim() ? { aside: aside.trim() } : {}),
@@ -667,8 +787,10 @@ export const actions = {
    * previous one had already replaced, and only the last would survive. It also
    * means a spoken day is one write to disk and one re-render.
    *
-   * Returns the people it created so the caller can arm their follow-ups —
-   * scheduling a notification is not the store's job.
+   * Returns the records that need something scheduled against them, so the
+   * caller can arm them — scheduling a notification is not the store's job.
+   * The people, for their follow-ups, and anything that arrived owed by an
+   * hour, for its deadline. See `armFollowUp` and `armDeadline`.
    */
   /**
    * Files what was said.
@@ -679,13 +801,28 @@ export const actions = {
    * words, and neither has anywhere to put a label. They are filed unlabelled
    * rather than being refused.
    */
-  saveSpoken(entries: SpokenEntry[], tagIds?: string[]): Person[] {
-    if (entries.length === 0) return [];
+  saveSpoken(entries: SpokenEntry[], tagIds?: string[]): { met: Person[]; owed: (Task | Idea)[] } {
+    if (entries.length === 0) return { met: [], owed: [] };
     /** Dropped when empty, so a record filed without labels looks as it did. */
     const worn = tagIds?.length ? { tagIds } : {};
+    /**
+     * Everything in this batch came out of a microphone — see `EntrySource`.
+     *
+     * Every entry here was spoken, run through the extractor and sorted into a
+     * kind by a model. That is a different claim from a sentence somebody
+     * typed, and it is the claim this batch is the only source of: a record
+     * with `voice` on it got its words from a transcript and its *kind* from a
+     * guess, and both are worth knowing when the row reads oddly a month on.
+     *
+     * Sleep and mood are left out for the same reason they are left unlabelled
+     * below: a night is hours and a day's mood is a set of words, and neither
+     * is a record with a provenance field to put this in.
+     */
+    const heard = { source: 'voice' as const };
 
     let next = state;
     const met: Person[] = [];
+    const owed: (Task | Idea)[] = [];
 
     for (const entry of entries) {
       // Minted by the caller when it had to know the id before the commit —
@@ -725,6 +862,7 @@ export const actions = {
             time: entry.time,
             text: entry.text,
             kind: entry.kind,
+            ...heard,
             ...worn,
           };
           next = { ...next, meals: [...next.meals, meal] };
@@ -742,6 +880,7 @@ export const actions = {
             followUpAt: days > 0 ? inDaysAt(days, '10:00') : null,
             followedUp: false,
             reminderId: null,
+            ...heard,
             ...worn,
           };
           met.push(person);
@@ -749,22 +888,40 @@ export const actions = {
           break;
         }
 
-        case 'idea':
-          next = {
-            ...next,
-            ideas: [{ id: rowId, ts: entry.ts, text: entry.text, ...worn, ...from }, ...next.ideas],
+        case 'idea': {
+          // Whatever it is owed by rides in the same shape a typed entry
+          // carries — see `Dated`. An idea with a deadline is an ordinary
+          // thing to say out loud, and this batch is the only way in for
+          // anything the assistant sorted out of a paragraph.
+          const idea: Idea = {
+            id: rowId,
+            ts: entry.ts,
+            text: entry.text,
+            ...heard,
+            ...worn,
+            ...from,
+            ...dated(entry),
           };
+          if (idea.due !== undefined) owed.push(idea);
+          next = { ...next, ideas: [idea, ...next.ideas] };
           break;
+        }
 
-        case 'task':
-          next = {
-            ...next,
-            tasks: [
-              { id: rowId, ts: entry.ts, text: entry.text, done: false, ...worn, ...from },
-              ...next.tasks,
-            ],
+        case 'task': {
+          const task: Task = {
+            id: rowId,
+            ts: entry.ts,
+            text: entry.text,
+            done: false,
+            ...heard,
+            ...worn,
+            ...from,
+            ...dated(entry),
           };
+          if (task.due !== undefined) owed.push(task);
+          next = { ...next, tasks: [task, ...next.tasks] };
           break;
+        }
 
         case 'meeting': {
           const meetings = [
@@ -775,6 +932,7 @@ export const actions = {
               time: entry.time,
               title: entry.text,
               attended: false,
+              ...heard,
               ...(entry.note ? { note: entry.note } : {}),
               ...worn,
             },
@@ -786,7 +944,7 @@ export const actions = {
     }
 
     commit(next);
-    return met;
+    return { met, owed };
   },
 
   // ── one row of the journal, whatever list it lives in ─────────────────
@@ -877,6 +1035,77 @@ export const actions = {
       case 'Sleep':
         break;
     }
+  },
+
+  /**
+   * Replaces the labels on one saved journal object.
+   *
+   * The composer changes labels while it is creating a record; the object
+   * editor stages a full list and writes it only on Save. Keeping that write
+   * here lets both flows share the same single-category invariant without
+   * turning the editor into a second source of truth.
+   */
+  setEntryTagIds(
+    kind: Exclude<TimelineKind, 'Sleep' | 'Emotion'>,
+    rowId: string,
+    tagIds: string[],
+  ) {
+    const valid = [...new Set(tagIds)].filter((id) => state.tags.some((tag) => tag.id === id));
+    const patch = valid.length ? { tagIds: valid } : { tagIds: undefined };
+    patchJournalObject(kind, rowId, patch);
+  },
+
+  /** Attaches a saved place to one journal object, or clears that association. */
+  setEntryPlace(kind: ObjectTimelineKind, rowId: string, placeId?: string) {
+    const valid = placeId && state.places.some((place) => place.id === placeId);
+    patchJournalObject(kind, rowId, valid ? { placeId } : { placeId: undefined });
+  },
+
+  /** Adds, changes, or clears the note attached to a saved journal object. */
+  setEntryAside(kind: Exclude<TimelineKind, 'Sleep' | 'Emotion'>, rowId: string, aside: string) {
+    const value = aside.trim();
+    const patch = value ? { aside: value } : { aside: undefined };
+    patchJournalObject(kind, rowId, patch);
+  },
+
+  /** Moves a saved object to a different calendar day or clock time. */
+  setEntryWhen(kind: ObjectTimelineKind, rowId: string, date: string, time: string) {
+    if (!isDayKey(date) || !isClockTime(time)) return;
+    switch (kind) {
+      case 'Meal':
+        commit({ ...state, meals: state.meals.map((item) => item.id === rowId ? { ...item, date, time } : item) });
+        break;
+      case 'Person':
+        commit({ ...state, people: state.people.map((item) => item.id === rowId ? { ...item, date, time } : item) });
+        break;
+      case 'Meeting':
+        commit({ ...state, meetings: state.meetings.map((item) => item.id === rowId ? { ...item, date, time } : item) });
+        break;
+      case 'Idea':
+        commit({ ...state, ideas: state.ideas.map((item) => item.id === rowId ? { ...item, ts: epochAt(date, time) } : item) });
+        break;
+      case 'Task':
+        commit({ ...state, tasks: state.tasks.map((item) => item.id === rowId ? { ...item, ts: epochAt(date, time) } : item) });
+        break;
+    }
+  },
+
+  /** Replaces the checkable lines stored inside one journal object. */
+  setEntryChecklist(
+    kind: Exclude<TimelineKind, 'Sleep' | 'Emotion'>,
+    rowId: string,
+    checklist: ChecklistItem[],
+  ) {
+    const seen = new Set<string>();
+    const value = checklist
+      .map((item) => ({ ...item, id: item.id || uuid(), text: item.text.trim() }))
+      .filter((item) => {
+        if (!item.text || seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      });
+    const patch = value.length ? { checklist: value } : { checklist: undefined };
+    patchJournalObject(kind, rowId, patch);
   },
 
   /**
@@ -1745,9 +1974,17 @@ export const actions = {
     }
 
     const rated = feel !== undefined ? ` · felt ${MOOD_WORDS[feel - 1]}` : '';
+    // Composed by the app out of a visit and a review, not written by anybody:
+    // the sentence is the app's, and only the note inside it is the person's.
+    // See `EntrySource`.
     actions.addIdea(
       `Workout at ${where} · ${minutes} min${minutes === 1 ? '' : 's'}${rated}${said ? ` — ${said}` : ''}`,
       on ?? visit?.date,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'rule',
     );
   },
 
@@ -1980,20 +2217,24 @@ export const actions = {
       // put the question in front of you, and your answer is the record.
       if (automation.then.kind !== 'entry') continue;
       const tagIds = automation.tagIds?.length ? automation.tagIds : undefined;
+      // Nobody was there. The words were decided when the rule was written and
+      // the app filed them on a foreground the person never saw, which is the
+      // one provenance worth marking loudest — see `EntrySource`.
+      const by = 'rule' as const;
       switch (automation.then.type) {
         case 'meal':
-          actions.addMeal(said, undefined, date, tagIds);
+          actions.addMeal(said, undefined, date, tagIds, undefined, undefined, by);
           break;
         case 'task':
-          actions.addTask(said, date, tagIds);
+          actions.addTask(said, date, tagIds, undefined, undefined, undefined, by);
           break;
         case 'meeting':
-          actions.addMeeting(said, date, tagIds);
+          actions.addMeeting(said, date, tagIds, undefined, undefined, by);
           break;
         // An idea is the fallback as well as a kind of its own — the same rule
         // `fileEntry` follows, and for the same reason.
         default:
-          actions.addIdea(said, date, tagIds);
+          actions.addIdea(said, date, tagIds, undefined, undefined, undefined, by);
       }
     }
 
