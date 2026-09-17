@@ -19,9 +19,34 @@ const FloatingChromeScrollContext = React.createContext<FloatingChromeScroll>({
 });
 
 /**
+ * How long a page has to sit still before it hands the controls back.
+ *
+ * Long enough that they do not flicker back between two flicks of a long
+ * read, short enough that nobody wonders where the microphone went. Reaching
+ * for it is the commonest reason to stop scrolling in the first place, so a
+ * still page is the strongest signal there is that the reading is over.
+ */
+const REST_MS = 2000;
+
+/**
+ * How close to the end still counts as the end.
+ *
+ * A few pixels of overscroll slack, so the last card does not have to be
+ * pixel-flush with the viewport for the page to count as finished.
+ */
+const FOOT = 24;
+
+/**
  * Shares one scroll direction between a tab's page and the controls fixed over
- * the app shell. The controls disappear after a deliberate downward move and
- * return as soon as the reader reverses direction or reaches the top.
+ * the app shell. The controls disappear after a deliberate downward move.
+ *
+ * They come back four ways, and the last two are the ones that matter most:
+ * the reader reverses direction, reaches the top, reaches the *bottom*, or
+ * simply stops. A page scrolled to its end has nothing left to read, so
+ * holding the controls off it only means the one thing left to do — navigate
+ * away, or say something — has to be bought with a pointless upward flick.
+ * The same goes for a page left still: hiding is a bet that somebody is busy
+ * reading, and two seconds of nothing settles that bet.
  */
 export function FloatingChromeProvider({
   children,
@@ -33,6 +58,7 @@ export function FloatingChromeProvider({
   const lastY = React.useRef(0);
   const travel = React.useRef(0);
   const visible = React.useRef(true);
+  const resting = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setVisible = React.useCallback(
     (next: boolean) => {
@@ -43,14 +69,59 @@ export function FloatingChromeProvider({
     [onVisibilityChange],
   );
 
+  /**
+   * Restarts the clock on a still page.
+   *
+   * Called from every scroll event rather than from a momentum-end callback,
+   * because only one of the four screens would have to forget to wire that up
+   * for the controls to go missing on it for good. The last event to arrive is
+   * the one that decides when the page went quiet, whether it ended under a
+   * finger or at the end of a fling.
+   */
+  const restartResting = React.useCallback(() => {
+    if (resting.current) clearTimeout(resting.current);
+    resting.current = setTimeout(() => {
+      resting.current = null;
+      travel.current = 0;
+      setVisible(true);
+    }, REST_MS);
+  }, [setVisible]);
+
+  // A page left mid-scroll on the way out would otherwise wake a timer holding
+  // a `setVisible` for a provider nobody is rendering any more.
+  React.useEffect(
+    () => () => {
+      if (resting.current) clearTimeout(resting.current);
+    },
+    [],
+  );
+
   const onScroll = React.useCallback(
     (event: ScrollEvent) => {
-      const nextY = Math.max(0, event.nativeEvent.contentOffset.y);
+      const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+      const nextY = Math.max(0, contentOffset.y);
       const delta = nextY - lastY.current;
       lastY.current = nextY;
 
+      restartResting();
+
       // A pull back to the start should never leave the navigation missing.
       if (nextY <= 8) {
+        travel.current = 0;
+        setVisible(true);
+        return;
+      }
+
+      // Nor should reaching the end of the page. Measured rather than assumed,
+      // and skipped entirely where the event did not carry both figures —
+      // a synthetic scroll in a test carries an offset and nothing else, and
+      // treating a missing height as zero would put every page at its end.
+      if (
+        layoutMeasurement &&
+        contentSize &&
+        contentSize.height > 0 &&
+        nextY + layoutMeasurement.height >= contentSize.height - FOOT
+      ) {
         travel.current = 0;
         setVisible(true);
         return;
@@ -84,7 +155,7 @@ export function FloatingChromeProvider({
         setVisible(true);
       }
     },
-    [setVisible],
+    [restartResting, setVisible],
   );
 
   const value = React.useMemo(() => ({ onScroll }), [onScroll]);

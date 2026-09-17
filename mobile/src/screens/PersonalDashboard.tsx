@@ -1,8 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { DestinationRows, type Destination } from '../components/Destinations';
-import { Triggers } from '../components/Triggers';
+import type { Destination } from '../components/Destinations';
 import { Card } from '../components/ui';
 import { useFloatingChromeScroll } from '../components/FloatingChrome';
 import { agoLabel, hoursLabel } from '../lib/date';
@@ -255,21 +254,15 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         </>
       )}
 
-      {/* What raises questions, and when. Above "everything else" because it
-          is the day's own machinery rather than another screen to visit.
+      {/* The page ends with the day.
 
-          It leads to Questions rather than to Triggers: a trigger is
-          made and attached where the question is written, and this list would
-          otherwise offer "Set one up" and open a screen that cannot. */}
-      <Triggers onManage={() => onOpen('questions')} />
-
-      {/* The rest of the app, in the open. These used to live behind the
-          hamburger only, which meant the month grid and the sleep charts were
-          a sheet away from the page they belong to. */}
-      <Text style={styles.sectionLabel}>Everything else</Text>
-      <Card style={styles.destinations}>
-        <DestinationRows onSelect={onOpen} />
-      </Card>
+          Two things used to follow it, and neither was about today. A list of
+          every trigger — six rows of "Every day at 09:00" that change about
+          once a month — and a list of the four screens the tabs do not reach,
+          which made a page about a Tuesday finish as a table of contents for
+          the app. Both are still one press away in the hamburger: the
+          destinations as `DestinationRows` in `MoreMenu`, the triggers on
+          `TriggersScreen` behind its row. */}
     </ScrollView>
   );
 }
@@ -490,7 +483,6 @@ const styles = StyleSheet.create({
   /** The derived half of the section, kept apart from the recorded half. */
   mentionHead: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, marginTop: 10 },
   sectionLabel: { ...type.eyebrow, marginTop: 8 },
-  destinations: { paddingHorizontal: 16, paddingVertical: 2 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
   personText: { flex: 1 },
   personName: { ...type.body, fontFamily: font.semibold },

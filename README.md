@@ -369,6 +369,11 @@ it, and renaming the channel would register a second one beside the first.
   **Inter** stand in at matching optical weights; JetBrains Mono is the real
   thing. Swap the five entries in `useFonts` in `mobile/App.tsx` if you license
   the originals.
+- The navigation and the microphone float over the page and get out of the way
+  of a deliberate downward read. They come back four ways: reverse direction,
+  reach the top, reach the bottom, or simply stop for two seconds. The last two
+  matter most — a page at its end has nothing left to read, and reaching for
+  the microphone is the commonest reason to stop scrolling in the first place.
 - A timeline row's marker is a checkbox on the three kinds that owe something —
   a task to be done, a meeting to be turned up to, a person to be rung — and
   the plain dot on the four that only record what happened. Ticking it strikes

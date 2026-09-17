@@ -41,4 +41,138 @@ describe('the floating app controls', () => {
 
     expect(onVisibilityChange.mock.calls).toEqual([[false], [true], [false], [true]]);
   });
+
+  /**
+   * The end of a page is the end of the reading.
+   *
+   * Hiding the controls is a bet that somebody is busy going down the page.
+   * At the bottom there is no page left to go down, so the bet is lost — and
+   * the only things left to do are navigate away or say something, both of
+   * which were behind a pointless upward flick.
+   */
+  it('come back at the foot of the page, with nothing left to read', async () => {
+    const onVisibilityChange = jest.fn();
+    const view = await render(
+      <FloatingChromeProvider onVisibilityChange={onVisibilityChange}>
+        <Feed />
+      </FloatingChromeProvider>,
+    );
+
+    const down = (y: number, contentHeight = 4000) =>
+      fireEvent.scroll(view.getByTestId('feed'), {
+        nativeEvent: {
+          contentOffset: { x: 0, y },
+          layoutMeasurement: { width: 390, height: 800 },
+          contentSize: { width: 390, height: contentHeight },
+        },
+      });
+
+    await down(10);
+    await down(40);
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+
+    // Still going the same way, and still nowhere near the end.
+    await down(1200);
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+
+    // 3200 + 800 is the page exactly used up.
+    await down(3200);
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it('count a few pixels short of the end as the end', async () => {
+    const onVisibilityChange = jest.fn();
+    const view = await render(
+      <FloatingChromeProvider onVisibilityChange={onVisibilityChange}>
+        <Feed />
+      </FloatingChromeProvider>,
+    );
+
+    const down = (y: number) =>
+      fireEvent.scroll(view.getByTestId('feed'), {
+        nativeEvent: {
+          contentOffset: { x: 0, y },
+          layoutMeasurement: { width: 390, height: 800 },
+          contentSize: { width: 390, height: 4000 },
+        },
+      });
+
+    await down(10);
+    await down(40);
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+
+    // Twenty short of flush: the last card need not be pixel-perfect for the
+    // page to be finished.
+    await down(3180);
+    expect(onVisibilityChange).toHaveBeenLastCalledWith(true);
+  });
+
+  /**
+   * A page nobody is moving is a page nobody is reading.
+   *
+   * Reaching for the microphone is the commonest reason to stop scrolling, and
+   * it was the one gesture that left it hidden.
+   */
+  it('come back two seconds after the page goes still', async () => {
+    jest.useFakeTimers();
+    try {
+      const onVisibilityChange = jest.fn();
+      const view = await render(
+        <FloatingChromeProvider onVisibilityChange={onVisibilityChange}>
+          <Feed />
+        </FloatingChromeProvider>,
+      );
+
+      await fireEvent.scroll(view.getByTestId('feed'), {
+        nativeEvent: { contentOffset: { x: 0, y: 10 } },
+      });
+      await fireEvent.scroll(view.getByTestId('feed'), {
+        nativeEvent: { contentOffset: { x: 0, y: 40 } },
+      });
+      expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+
+      // Still reading, and still scrolling — a second is not a rest.
+      jest.advanceTimersByTime(1000);
+      expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+
+      jest.advanceTimersByTime(1000);
+      expect(onVisibilityChange).toHaveBeenLastCalledWith(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('start the two seconds again on every movement', async () => {
+    jest.useFakeTimers();
+    try {
+      const onVisibilityChange = jest.fn();
+      const view = await render(
+        <FloatingChromeProvider onVisibilityChange={onVisibilityChange}>
+          <Feed />
+        </FloatingChromeProvider>,
+      );
+
+      const down = (y: number) =>
+        fireEvent.scroll(view.getByTestId('feed'), {
+          nativeEvent: { contentOffset: { x: 0, y } },
+        });
+
+      await down(10);
+      await down(40);
+      expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+
+      // A long read in flicks: each one restarts the clock, so the controls
+      // stay out of the way rather than flickering back between them.
+      for (const y of [80, 120, 160, 200]) {
+        jest.advanceTimersByTime(1900);
+        await down(y);
+        expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
+      }
+
+      jest.advanceTimersByTime(2000);
+      expect(onVisibilityChange).toHaveBeenLastCalledWith(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

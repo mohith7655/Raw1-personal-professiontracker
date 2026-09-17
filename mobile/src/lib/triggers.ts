@@ -145,15 +145,3 @@ export function crossingLabel(trigger: Trigger): string | null {
     ? `${spanLabel(trigger.when.after)} after ${verb}`
     : `on ${verb}`;
 }
-
-/** Every trigger, described, time ones first and in clock order. */
-export function triggerLines(state: State): TriggerLine[] {
-  return state.triggers
-    .map((t) => describe(state, t))
-    .sort((a, b) => {
-      if (a.at && b.at) return minutesOfDay(a.at) - minutesOfDay(b.at);
-      if (a.at) return -1;
-      if (b.at) return 1;
-      return a.trigger.label.localeCompare(b.trigger.label);
-    });
-}
