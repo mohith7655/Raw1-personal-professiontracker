@@ -639,14 +639,21 @@ describe('the shape of a run', () => {
     expect(await screen.findByText('2 of 2')).toBeOnTheScreen();
   });
 
-  it('gives the microphone the page, with typing under it', async () => {
+  it('puts both ways of answering on one row, and gives the page to the talk', async () => {
     open();
     await waitFor(() => expect(screen.getByText('What is the idea about?')).toBeOnTheScreen());
 
-    // The same arrangement the assistant has: talking is what the screen is
-    // for, and the field is the fallback for a room you cannot talk in.
+    // The same arrangement the assistant has — see `TalkField`. The
+    // microphone was a 64-point circle above the field with "Tap to talk"
+    // under it, which on a phone pushed the questions and answers so far off
+    // the top of the page. Both verbs are still here; what went is the
+    // furniture around them.
     expect(screen.getByLabelText('Answer out loud')).toBeOnTheScreen();
     expect(screen.getByLabelText('Answer this question')).toBeOnTheScreen();
+    expect(screen.queryByText('Tap to talk')).not.toBeOnTheScreen();
+
+    // And the conversation, which is what the space was taken back for.
+    expect(screen.getByText('What is the idea about?')).toBeOnTheScreen();
   });
 
   it('keeps the way to hear a question again, on the question', async () => {

@@ -11,7 +11,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DueSheet } from '../components/DueSheet';
 import { FilingPicker } from '../components/FilingPicker';
 import { Listener } from '../components/Listener';
-import { MicGlyph } from '../components/MicGlyph';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SlashMenu } from '../components/SlashMenu';
 import { TalkField } from '../components/Talk';
@@ -79,7 +78,7 @@ import {
 } from '../lib/sorted';
 import { hush, say, type Said } from '../speech';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, lift, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import { DEFAULT_VOICE, TAG_COLORS, categoriesOf, hashed, tagsIn, type Dated, type Template } from '../types';
 import { toast } from '../components/Toast';
 
@@ -1507,38 +1506,7 @@ export function AssistantScreen({
           </Text>
         )}
 
-        {ear !== null ? (
-          <Listener key={ear} onHeard={took} />
-        ) : (
-          <>
-            {/* The microphone, in the page and as the page's main control.
-                Talking is the whole of this screen — the typed row under it is
-                the way in for a quiet room, not the way in. It was a 42-point
-                pill beside the text field, which read as an accessory to
-                typing and is exactly backwards.
-
-                It is also the way back in after a pause: quiet closes the ear
-                and nothing else, see `heard`. */}
-            <Pressable
-              onPress={() => {
-                hush();
-                setEar((open) => (open ?? 0) + 1);
-              }}
-              disabled={waiting}
-              accessibilityRole="button"
-              accessibilityLabel="Talk to the assistant"
-              style={({ pressed }) => [
-                styles.talk,
-                waiting && styles.talkOff,
-                pressed && styles.pressed,
-              ]}
-            >
-              <MicGlyph size={30} tint={color.onAccent} />
-            </Pressable>
-            <Text style={styles.talkHint}>{waiting ? 'Thinking…' : 'Tap to talk'}</Text>
-
-          </>
-        )}
+        {ear !== null && <Listener key={ear} onHeard={took} />}
 
         {/* The quiet room's way in, and the only way to the slash menu — so it
             stays put whether or not the microphone is open. It used to swap
@@ -1559,6 +1527,20 @@ export function AssistantScreen({
           onSend={send}
           placeholder={ear !== null ? 'Or type it — / for commands' : 'Or type it'}
           label="Say something to the assistant"
+          // The same row the interview answers on — one control, so a
+          // conversation is answered the same way whichever one you are in.
+          // The microphone was a 64-point circle above this on both screens
+          // and it was pushing the conversation itself off the page.
+          //
+          // It is also the way back in after a pause: quiet closes the ear and
+          // nothing else, see `heard`.
+          micLabel="Talk to the assistant"
+          micDisabled={waiting}
+          hint={waiting ? 'Thinking…' : undefined}
+          onMic={() => {
+            hush();
+            setEar((open) => (open ?? 0) + 1);
+          }}
         />
 
         <Pressable
@@ -1848,25 +1830,6 @@ const styles = StyleSheet.create({
     backgroundColor: color.card,
   },
 
-  /**
-   * The microphone this screen is for.
-   *
-   * Big, centred and in the accent, because it is the primary control rather
-   * than one of three things in a row: everything else in this footer is the
-   * fallback for a room you cannot talk in.
-   */
-  talk: {
-    alignSelf: 'center',
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: color.primary,
-    ...lift.raised,
-  },
-  talkOff: { backgroundColor: color.inkFaint },
-  talkHint: { ...type.small, fontSize: 11, color: color.inkFaint, alignSelf: 'center' },
   mute: { ...type.small, fontSize: 11, color: color.inkFaint },
   done: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
   doneText: { ...type.small, fontFamily: font.semibold, color: color.inkSoft },

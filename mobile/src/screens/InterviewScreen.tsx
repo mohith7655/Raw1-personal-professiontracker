@@ -15,7 +15,7 @@ import { Listener } from '../components/Listener';
 import { MicButton } from '../components/MicButton';
 import { DueSheet } from '../components/DueSheet';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { TalkField, TalkLine, TalkMic, talk } from '../components/Talk';
+import { TalkField, TalkLine, talk } from '../components/Talk';
 import { toast } from '../components/Toast';
 import { composeEntry, isApiConfigured, nextQuestion, type Turn } from '../ai';
 import {
@@ -698,21 +698,7 @@ export function InterviewScreen({
                 if (spoken?.trim()) setDraft((was) => joinDraft(was, spoken));
               }}
             />
-          ) : (
-            <TalkMic
-              label={speaking ? 'Stop reading it out and answer' : 'Answer out loud'}
-              hint={speaking ? 'Reading it out…' : phase === 'asking' ? 'Thinking…' : 'Tap to talk'}
-              disabled={phase === 'asking'}
-              onPress={() => {
-                // The question stops being read the moment the microphone
-                // opens: somebody who already knows what to say should not
-                // have to wait out the voice, or record it.
-                hush();
-                setSpeaking(false);
-                setEar((open) => (open ?? 0) + 1);
-              }}
-            />
-          )}
+          ) : null}
 
           {/* Always. A run begun by holding a button was begun by somebody
               whose hands were busy at that moment, which is not a promise that
@@ -733,6 +719,20 @@ export function InterviewScreen({
             placeholder="Or type it"
             label="Answer this question"
             send="Next"
+            // Both ways of answering on one row — see `TalkField`. The
+            // microphone was a 64-point circle above this, which pushed the
+            // questions and answers so far off the top of a phone.
+            micLabel={speaking ? 'Stop reading it out and answer' : 'Answer out loud'}
+            micDisabled={phase === 'asking'}
+            hint={speaking ? 'Reading it out…' : phase === 'asking' ? 'Thinking…' : undefined}
+            onMic={() => {
+              // The question stops being read the moment the microphone
+              // opens: somebody who already knows what to say should not
+              // have to wait out the voice, or record it.
+              hush();
+              setSpeaking(false);
+              setEar((open) => (open ?? 0) + 1);
+            }}
           />
 
           {/* A way out that keeps what was said. Leaving by the back arrow

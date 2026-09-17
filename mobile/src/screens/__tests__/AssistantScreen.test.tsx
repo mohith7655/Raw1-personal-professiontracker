@@ -114,11 +114,15 @@ describe('a pause in the conversation', () => {
     await render(<AssistantScreen onDone={() => {}} />);
     await answer(null);
 
-    // The microphone is the page's main control; the typed field is the way in
-    // for a room you cannot talk in.
+    // Both ways of answering, on one row — see `TalkField`. The microphone
+    // used to be a 64-point circle above the field with "Tap to talk" under
+    // it; idle carries no caption now, because the microphone is its own
+    // invitation and the caption was costing the conversation a third of the
+    // screen. What has to survive is that neither way in goes missing when
+    // the ear closes on silence.
     expect(await screen.findByLabelText('Talk to the assistant')).toBeOnTheScreen();
-    expect(screen.getByText('Tap to talk')).toBeOnTheScreen();
     expect(screen.getByLabelText('Say something to the assistant')).toBeOnTheScreen();
+    expect(screen.queryByText('Tap to talk')).not.toBeOnTheScreen();
   });
 
   it('reopens the microphone on request', async () => {

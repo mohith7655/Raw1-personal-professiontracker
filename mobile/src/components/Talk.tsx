@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { color, font, hairline, lift, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import { MicGlyph } from './MicGlyph';
 
 /**
@@ -91,51 +91,21 @@ export function TalkLine({
 }
 
 /**
- * The microphone, as the page's main control.
+ * One row for both ways of answering: type it, say it, send it.
  *
- * Big, centred and in the accent, because talking is what these screens are
- * for: everything under it is the fallback for a room you cannot talk in. The
- * line beneath says what it is waiting on, which is the one thing a voice
- * cannot say about itself.
- */
-export function TalkMic({
-  label,
-  hint,
-  disabled,
-  onPress,
-}: {
-  label: string;
-  hint: string;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <>
-      <Pressable
-        onPress={onPress}
-        disabled={disabled}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: !!disabled }}
-        accessibilityLabel={label}
-        style={({ pressed }) => [
-          styles.talk,
-          disabled && styles.talkOff,
-          pressed && styles.pressed,
-        ]}
-      >
-        <MicGlyph size={30} tint={color.onAccent} />
-      </Pressable>
-      <Text style={styles.talkHint}>{hint}</Text>
-    </>
-  );
-}
-
-/**
- * The quiet room's way in: a line to type, and the button that sends it.
+ * The microphone used to be a 64-point accent circle above this, with "Tap to
+ * talk" under it, on the argument that talking is what these screens are for
+ * and a mic beside a field reads as an accessory to typing. The argument was
+ * right about the priority and wrong about the cost: the circle and its
+ * caption took a third of the screen on a phone, and what it pushed off was
+ * the conversation — the questions and answers so far, which are the reason
+ * you are looking at the page at all. A control you press once per turn does
+ * not need to outrank the thing it is producing.
  *
- * Under the microphone rather than beside it — a field and a mic sharing a row
- * reads as typing with a voice accessory, which is exactly backwards on a
- * screen whose whole interaction is talking.
+ * So it is small, and it sits where the other verb is. The row reads left to
+ * right as what you have to choose between: the line you would type, the
+ * microphone, and the send. The screens keep the priority in the one place it
+ * still costs nothing — the mic is in the accent, the send is not.
  */
 export function TalkField({
   value,
@@ -144,6 +114,10 @@ export function TalkField({
   placeholder,
   label,
   send = 'Send',
+  onMic,
+  micLabel,
+  micDisabled,
+  hint,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -151,28 +125,61 @@ export function TalkField({
   placeholder: string;
   label: string;
   send?: string;
+  /** Opens the ear. Omitted on a screen with no voice to offer. */
+  onMic?: () => void;
+  micLabel?: string;
+  /** Busy: the voice is reading, or the assistant is still thinking. */
+  micDisabled?: boolean;
+  /**
+   * What the voice is doing, where that is worth a word.
+   *
+   * It was the caption under the big microphone. Kept because "Thinking…" and
+   * "Reading it out…" are the two states a mic cannot report about itself, and
+   * a screen that goes quiet with no explanation reads as broken. Idle needs
+   * no line: the microphone is its own invitation.
+   */
+  hint?: string;
 }) {
   return (
-    <View style={styles.typed}>
-      <TextInput
-        value={value}
-        onChangeText={onChange}
-        placeholder={placeholder}
-        placeholderTextColor={color.inkFaint}
-        onSubmitEditing={onSend}
-        returnKeyType="send"
-        accessibilityLabel={label}
-        style={styles.input}
-      />
-      <Pressable
-        onPress={onSend}
-        accessibilityRole="button"
-        accessibilityLabel={send}
-        style={({ pressed }) => [styles.send, pressed && styles.pressed]}
-      >
-        <Text style={styles.sendText}>{send}</Text>
-      </Pressable>
-    </View>
+    <>
+      {!!hint && <Text style={styles.talkHint}>{hint}</Text>}
+      <View style={styles.typed}>
+        <TextInput
+          value={value}
+          onChangeText={onChange}
+          placeholder={placeholder}
+          placeholderTextColor={color.inkFaint}
+          onSubmitEditing={onSend}
+          returnKeyType="send"
+          accessibilityLabel={label}
+          style={styles.input}
+        />
+        {onMic && (
+          <Pressable
+            onPress={onMic}
+            disabled={micDisabled}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !!micDisabled }}
+            accessibilityLabel={micLabel ?? 'Answer out loud'}
+            style={({ pressed }) => [
+              styles.mic,
+              micDisabled && styles.micOff,
+              pressed && styles.pressed,
+            ]}
+          >
+            <MicGlyph size={19} tint={color.onAccent} weight={2} />
+          </Pressable>
+        )}
+        <Pressable
+          onPress={onSend}
+          accessibilityRole="button"
+          accessibilityLabel={send}
+          style={({ pressed }) => [styles.send, pressed && styles.pressed]}
+        >
+          <Text style={styles.sendText}>{send}</Text>
+        </Pressable>
+      </View>
+    </>
   );
 }
 
@@ -228,18 +235,26 @@ const styles = StyleSheet.create({
   filedMark: { ...type.small, fontSize: 10, fontFamily: font.bold, color: color.primaryInk },
   filedText: { ...type.small, color: color.inkSoft },
 
-  talk: {
-    alignSelf: 'center',
-    width: 64,
-    height: 64,
+  /** What the voice is doing, on its own line above the row it belongs to. */
+  talkHint: { ...type.small, fontSize: 11, color: color.inkFaint, alignSelf: 'center' },
+
+  /**
+   * The microphone, sized to the row rather than to the page.
+   *
+   * Round where the send is a rounded rectangle, and in the accent where the
+   * send is not: between two verbs on one row, shape and colour are what say
+   * which one the screen is really for. Square-ish to the field's height so
+   * the row reads as one control rather than three stacked sizes.
+   */
+  mic: {
+    width: 40,
+    height: 40,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: color.primary,
-    ...lift.raised,
   },
-  talkOff: { backgroundColor: color.inkFaint },
-  talkHint: { ...type.small, fontSize: 11, color: color.inkFaint, alignSelf: 'center' },
+  micOff: { backgroundColor: color.inkFaint },
 
   typed: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   input: {
