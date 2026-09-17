@@ -57,13 +57,16 @@ export const TABS: { key: Tab; label: string }[] = [
 export function BottomNav({
   active,
   onChange,
-  onActions,
+  onNotifications,
+  onFlows,
   style,
 }: {
   active: Tab;
   onChange: (tab: Tab) => void;
-  /** Opens what is waiting and the ways in — see `ActionHub`. */
-  onActions: () => void;
+  /** Pressed: what the app asked and never heard — see `NotificationsSheet`. */
+  onNotifications: () => void;
+  /** Held: the day's questions and every kind of entry — see `CaptureDial`. */
+  onFlows: () => void;
   /** The caller pins this to the bottom of the viewport. */
   style?: StyleProp<ViewStyle>;
 }) {
@@ -124,12 +127,26 @@ export function BottomNav({
           );
         })}
 
+        {/* One seat, two gestures, and they are not the same errand.
+
+            Pressed, it answers "what is waiting" — which is the question the
+            badge on it has already raised, so a press is the reply to the
+            thing that got your attention. Held, it opens the dial: the day's
+            questions on the rings and every kind of entry around them.
+
+            They were one sheet with the ways in stacked above the list, which
+            made the commonest thing anybody does here — say something — cost a
+            press and then a second press past a list they had not asked to
+            read. A gesture each costs nothing and keeps both one move. */}
         <Pressable
-          onPress={onActions}
+          onPress={onNotifications}
+          onLongPress={onFlows}
+          delayLongPress={260}
           accessibilityRole="button"
           accessibilityLabel={
-            waiting > 0 ? `Capture, or answer ${waiting} waiting` : 'Capture something'
+            waiting > 0 ? `${waiting} waiting, not answered` : 'Nothing waiting'
           }
+          accessibilityHint="Hold for the day's questions and every kind of entry"
           style={styles.tab}
         >
           {/* A count, not a dot: "something is waiting" and "nine things are

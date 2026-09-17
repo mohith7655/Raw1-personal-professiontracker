@@ -29,7 +29,12 @@ const daysBack = (n: number) => {
 
 const open = async (active: 'timeline' | 'personal' | 'professional' = 'personal') =>
   render(
-    <BottomNav active={active} onChange={() => {}} onActions={() => {}} />,
+    <BottomNav
+      active={active}
+      onChange={() => {}}
+      onNotifications={() => {}}
+      onFlows={() => {}}
+    />,
   );
 
 describe('the bottom bar', () => {
@@ -40,24 +45,56 @@ describe('the bottom bar', () => {
     expect(screen.queryByLabelText('Health')).not.toBeOnTheScreen();
   });
 
-  it('opens the hub from the fourth seat rather than navigating', async () => {
-    const onActions = jest.fn();
+  it('answers the badge on a press, and never navigates', async () => {
+    const onNotifications = jest.fn();
     const onChange = jest.fn();
     await render(
-      <BottomNav active="personal" onChange={onChange} onActions={onActions} />,
+      <BottomNav
+        active="personal"
+        onChange={onChange}
+        onNotifications={onNotifications}
+        onFlows={() => {}}
+      />,
     );
 
-    fireEvent.press(screen.getByLabelText('Capture something'));
+    fireEvent.press(screen.getByLabelText('Nothing waiting'));
 
-    expect(onActions).toHaveBeenCalled();
+    expect(onNotifications).toHaveBeenCalled();
     // It is a button, not a tab: pressing it must not move the selection.
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The two gestures are two errands, and the commoner one is the hold.
+   *
+   * They were one sheet with the ways in stacked over the list, which made
+   * saying something cost a press and then a second press past a list nobody
+   * asked to read. If the hold stopped reaching the dial, capture would go
+   * back to being two moves.
+   */
+  it('opens the day’s questions and every kind on a hold', async () => {
+    const onFlows = jest.fn();
+    const onNotifications = jest.fn();
+    await render(
+      <BottomNav
+        active="personal"
+        onChange={() => {}}
+        onNotifications={onNotifications}
+        onFlows={onFlows}
+      />,
+    );
+
+    fireEvent(screen.getByLabelText('Nothing waiting'), 'longPress');
+
+    expect(onFlows).toHaveBeenCalled();
+    // A hold is not a press: one gesture must not fire both.
+    expect(onNotifications).not.toHaveBeenCalled();
   });
 
   it('says nothing about a backlog there is none of', async () => {
     await open();
 
-    expect(screen.getByLabelText('Capture something')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Nothing waiting')).toBeOnTheScreen();
   });
 
   it('counts what is waiting into the seat that opens it', async () => {
@@ -72,7 +109,7 @@ describe('the bottom bar', () => {
     actions.addTask('Post the letter', daysBack(1));
     await open();
 
-    expect(screen.getByLabelText(/^Capture, or answer \d+ waiting$/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^\d+ waiting, not answered$/)).toBeOnTheScreen();
   });
 
   it('marks the tab you are on, and only that one', async () => {

@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { ActionHub } from '../ActionHub';
+import { NotificationsSheet } from '../NotificationsSheet';
 import { actions, getState, unloadStore } from '../../store';
 import { dayKey } from '../../lib/date';
 
@@ -23,14 +23,7 @@ beforeEach(() => {
 });
 
 const open = async () =>
-  render(
-    <ActionHub
-      onClose={() => {}}
-      onOpenCheckIn={() => {}}
-      onCapture={() => {}}
-      onEveryKind={() => {}}
-    />,
-  );
+  render(<NotificationsSheet onClose={() => {}} onOpenCheckIn={() => {}} />);
 
 const daysBack = (n: number) => {
   const at = new Date();

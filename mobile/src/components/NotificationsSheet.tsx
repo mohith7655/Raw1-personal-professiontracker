@@ -2,7 +2,6 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { MicGlyph } from './MicGlyph';
 import { inbox, INBOX_MAX, type InboxItem } from '../lib/inbox';
 import { dayKey, rowDate } from '../lib/date';
 import { settleTask } from '../notify';
@@ -10,24 +9,15 @@ import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 
 /**
- * The two things you open this app to do, in one sheet.
+ * What was asked, and never answered.
  *
- * They used to be at opposite corners of the screen. What was waiting lived
- * behind a bell in the top right; the way to say something was a button
- * floating over the bottom right; and the bar along the bottom spent a whole
- * seat on a Health tab that was really a section of the Personal page. Three
- * controls, two of them reaching across the screen from each other, for one
- * question — what now?
+ * Reached by pressing the bar's fourth seat, which is also the seat that wears
+ * the count — so the press is the reply to the thing that raised your
+ * attention. Holding that seat opens the dial instead; the ways in briefly
+ * lived at the top of this sheet and that was a press too many for the
+ * commonest errand in the app. One gesture each, one move each.
  *
- * So one seat in the bar opens this, and this answers both halves: the ways in
- * at the top, because capturing is the commoner errand and the top is where a
- * thumb lands on a sheet that rises from the bottom, and everything still open
- * underneath it.
- *
- * The rest of this comment is the half about what is waiting, which has not
- * changed.
- *
- * The bell's list: what was asked, and never answered.
+ * The list itself:
  *
  * The app's questions used to be visible for exactly as long as the check-in
  * was on screen. Miss one — phone in a pocket, notification swiped, a day
@@ -49,25 +39,13 @@ import { color, font, hairline, radius, type } from '../theme';
  * says so: the day rail still shows the hour as missed, the check-in can still
  * be reopened from the timeline, and Undo puts the whole lot back.
  */
-export function ActionHub({
+export function NotificationsSheet({
   onClose,
   onOpenCheckIn,
-  onCapture,
-  onEveryKind,
 }: {
   onClose: () => void;
   /** A point on a day, or nothing at all for whatever is due now. */
   onOpenCheckIn: (target?: { at: number; date: string }) => void;
-  /**
-   * The ordinary way in: the composer, which has a microphone and a keyboard.
-   *
-   * Both halves in one control rather than a Speak and a Type, because the
-   * sheet it opens already offers both and nobody decides which they are going
-   * to use before they have decided what they are going to say.
-   */
-  onCapture: () => void;
-  /** Every kind of entry, on an arc — see `CaptureDial`. */
-  onEveryKind: () => void;
 }) {
   const state = useStore();
   const insets = useSafeAreaInsets();
@@ -120,46 +98,6 @@ export function ActionHub({
 
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
         <View style={styles.grip} />
-
-        {/* The ways in, first and largest. Two, not five: a sheet of equal
-            buttons is a menu to read, and the first one is what almost every
-            capture wants. The second exists because a meal and a night are
-            not ideas and the composer opens on one kind. */}
-        <View style={styles.ways}>
-          <Pressable
-            onPress={() => {
-              onClose();
-              onCapture();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Capture something — speak it or type it"
-            style={({ pressed }) => [styles.way, styles.wayPrimary, pressed && styles.pressed]}
-          >
-            <MicGlyph size={20} tint={color.onAccent} weight={2} />
-            <Text style={styles.wayPrimaryText}>Capture</Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => {
-              onClose();
-              onEveryKind();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Every kind of entry"
-            style={({ pressed }) => [styles.way, pressed && styles.pressed]}
-          >
-            <Svg width={19} height={19} viewBox="0 0 24 24">
-              <Path
-                d="M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z"
-                stroke={color.ink}
-                strokeWidth={1.8}
-                strokeLinejoin="round"
-                fill="none"
-              />
-            </Svg>
-            <Text style={styles.wayText}>Every kind</Text>
-          </Pressable>
-        </View>
 
         <View style={styles.head}>
           <Text style={type.h3}>Not answered</Text>
@@ -381,31 +319,6 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 10,
   },
-
-  /**
-   * The two ways in, side by side above what is waiting.
-   *
-   * Unequal on purpose. Capture is the errand nine times out of ten, so it is
-   * the filled one; "every kind" is the occasional one and is drawn as an
-   * outline, which is the app's usual way of saying primary and secondary
-   * without adding a third colour.
-   */
-  ways: { flexDirection: 'row', gap: 10, paddingBottom: 14 },
-  way: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    paddingVertical: 15,
-    borderRadius: radius.lg,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
-  },
-  wayPrimary: { backgroundColor: color.primary, borderColor: color.primary },
-  wayText: { ...type.button, fontSize: 14, color: color.ink },
-  wayPrimaryText: { ...type.button, fontSize: 14, color: color.onAccent },
 
   head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   count: { ...type.small, fontFamily: font.semibold, color: color.inkFaint },

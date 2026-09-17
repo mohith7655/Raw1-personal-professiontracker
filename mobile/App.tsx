@@ -32,7 +32,7 @@ import { WorkoutNudge } from './src/components/WorkoutNudge';
 import { AssistantScreen } from './src/screens/AssistantScreen';
 import { EntryComposer } from './src/components/EntryComposer';
 import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
-import { ActionHub } from './src/components/ActionHub';
+import { NotificationsSheet } from './src/components/NotificationsSheet';
 import { toast, ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
@@ -951,7 +951,8 @@ export default function App() {
               setTab(next);
               setFloatingChromeVisible(true);
             }}
-            onActions={() => setNoticesOpen(true)}
+            onNotifications={() => setNoticesOpen(true)}
+            onFlows={() => setDialOpen(true)}
             style={[styles.nav, NAV_PIN]}
           />
         </FloatingChrome>
@@ -963,11 +964,9 @@ export default function App() {
         {/* The one sheet that hands off to another: every row here is a way
             back into a check-in, so it closes itself before raising one. */}
         {noticesOpen && (
-          <ActionHub
+          <NotificationsSheet
             onClose={() => setNoticesOpen(false)}
             onOpenCheckIn={(target) => openCheckIn(true, undefined, target)}
-            onCapture={() => setComposing({ kind: 'idea' })}
-            onEveryKind={() => setDialOpen(true)}
           />
         )}
 
@@ -977,9 +976,9 @@ export default function App() {
             the top right, which put the two things you open this app to do at
             opposite corners — and the bar below it was spending a seat on a
             Health tab that belonged inside Personal. One seat now opens both.
-            Both of its gestures survive as the two buttons at the top of the
-            sheet: the short press is Capture, the long press is Every kind.
-            See `BottomNav` and `ActionHub`. */}
+            Its two gestures survive as the seat's own: pressed, the seat
+            answers the badge it is wearing; held, it opens this dial, which is
+            where the long press always went. See `BottomNav`. */}
 
         <CaptureDial
           open={dialOpen}

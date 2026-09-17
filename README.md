@@ -378,8 +378,11 @@ it, and renaming the channel would register a second one beside the first.
   the two things you open the app to do, which used to sit at opposite corners
   of the screen: a bell in the top right for what is waiting, and a microphone
   floating over the bottom right for saying something. One filled circle with
-  the waiting count on it, opening one sheet with the ways in at the top and
-  everything still open underneath.
+  the waiting count on it, and a gesture each: press it to answer what the
+  badge is telling you, hold it for the capture dial — the day's questions on
+  the rings, every kind of entry around them. They were briefly one sheet with
+  both halves stacked, which made the commonest thing anybody does here cost a
+  press and then a second press past a list nobody asked to read.
 - The navigation and that seat float over the page and get out of the way
   of a deliberate downward read. They come back four ways: reverse direction,
   reach the top, reach the bottom, or simply stop for two seconds. The last two
