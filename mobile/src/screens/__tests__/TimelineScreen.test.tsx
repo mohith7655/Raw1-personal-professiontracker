@@ -585,3 +585,62 @@ describe('finishing something from the timeline', () => {
     expect(screen.queryByText('Mark as done')).not.toBeOnTheScreen();
   });
 });
+
+/**
+ * What belongs to the entry, and what belongs beside it.
+ *
+ * Two things on a row are not the entry: where you were, and the way to edit
+ * it. Both had drifted into the middle of the words — the address sat at the
+ * head of the row among the heading and the labels, which is the one line the
+ * eye uses to work out what a row *is*, and it is long enough to push them
+ * along and truncate itself doing it; the Edit pill sat under the prose, which
+ * put a control inside the thing it acts on.
+ */
+describe('what sits around an entry rather than inside it', () => {
+  const atThePlace = (text: string) => {
+    const place = actions.addPlace('The office', '3300 Via Dolce', 33.9, -118.4, 120);
+    const idea = actions.addIdea(text);
+    actions.setEntryPlace('Idea', idea.id, place.id);
+    return place;
+  };
+
+  it('prints where it happened under the words, not above them', async () => {
+    atThePlace('Inspire the team to learn');
+    await open();
+
+    expect(await screen.findByLabelText('Saved location: The office')).toBeOnTheScreen();
+
+    // Order, which is the whole of what moved: the entry first, the place
+    // after it, the way a dateline reads.
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.indexOf('Inspire the team to learn')).toBeLessThan(
+      drawn.indexOf('The office'),
+    );
+  });
+
+  it('keeps the heading line for what the row is filed under', async () => {
+    const work = actions.addTag('Professional', 'box', '#111')!;
+    const place = atThePlace('Inspire the team to learn');
+    await open();
+
+    // The labels lead, and the address no longer competes with them for the
+    // line that says what kind of thing this is.
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.indexOf(work.label)).toBeLessThan(drawn.indexOf(place.name));
+  });
+
+  it('puts the way in under the time, out of the prose', async () => {
+    actions.addIdea('Inspire the team to learn');
+    await open();
+
+    await fireEvent.press(await screen.findByLabelText(/^Idea at/));
+
+    // Still one row at a time, and still the same door — it has moved to the
+    // margin the clock lives in, and lost its glyph to the 44 points there.
+    const edit = screen.getByLabelText('Edit or delete this idea');
+    expect(edit).toBeOnTheScreen();
+
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.indexOf('Edit')).toBeLessThan(drawn.indexOf('Inspire the team to learn'));
+  });
+});

@@ -1284,7 +1284,7 @@ function EventRow({
    */
   const settle = settlementOf(event);
 
-  const filed = (mark || worn.length > 0 || routine || visiblePeople.length > 0 || place) && (
+  const filed = (mark || worn.length > 0 || routine || visiblePeople.length > 0) && (
     <View style={styles.eventTags}>
       {mark && (
         <Text
@@ -1298,16 +1298,6 @@ function EventRow({
       {routine && (
         <View style={styles.eventRoutine}>
           <Text style={styles.eventRoutineText} numberOfLines={1}>⟳ {routine.label}</Text>
-        </View>
-      )}
-      {place && (
-        <View
-          accessible
-          accessibilityLabel={`Saved location: ${place.name}`}
-          style={styles.eventLocation}
-        >
-          <LocationGlyph size={13} tint={color.primaryInk} />
-          <Text numberOfLines={1} style={styles.eventLocationText}>{place.name}</Text>
         </View>
       )}
       {worn.map((tag) => {
@@ -1372,7 +1362,37 @@ function EventRow({
         pressed && styles.eventPressed,
       ]}
     >
-      <Text style={styles.eventTime}>{event.time || '—'}</Text>
+      {/*
+        When it happened, and — once the row is picked up — the way into it.
+
+        The button used to sit under the words, inside the entry, which put a
+        control in the middle of the thing it acts on: a row of prose, then a
+        pill, then the next row's prose. This column is already the row's
+        margin rather than its content — the clock lives here and belongs to
+        the record without being part of it — so the way in belongs here too,
+        directly under the time it edits.
+
+        It costs the word its glyph. A ✎ beside "Edit" was affordable across
+        the body's full width and is not across 44 points, and of the two the
+        word is the half that needs no learning.
+      */}
+      <View style={styles.eventWhen}>
+        <Text style={styles.eventTime}>{event.time || '—'}</Text>
+        {/* One row at a time, and only that one shows the way in — see
+            `picked`. A control on every row is a column of the same shape
+            down the side of a day, which stops reading as a control. */}
+        {picked && (
+          <Pressable
+            onPress={onOpen}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit or delete this ${event.kind.toLowerCase()}`}
+            hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
+            style={({ pressed }) => [styles.eventEdit, pressed && styles.eventEditOn]}
+          >
+            <Text style={styles.eventEditText}>Edit</Text>
+          </Pressable>
+        )}
+      </View>
       {/*
         The column down the side of the day, and the one place a claim closes.
 
@@ -1455,32 +1475,25 @@ function EventRow({
             than more of the entry — see `Idea.aside`. */}
         {!!event.aside && <Text style={styles.eventAside}>✎ {event.aside}</Text>}
 
-        {/*
-          The way in, opened out of the row rather than floating beside it.
+        {/* Where it happened, last, under everything the row says.
 
-          The whole row used to open this sheet and nothing said so, which is a
-          feature only its author knows about. Drawn on every row instead, it
-          was a column of the same glyph down the side of a day: repeated eight
-          times a glyph stops reading as a control and starts reading as a
-          texture.
-
-          So the row opens when it is pressed, and what it opens onto is a
-          named button under the words it belongs to — a word rather than a
-          glyph, because there is room for one here and "Edit" needs no
-          learning. Pressed again the row closes, and pressing another opens
-          that one instead.
-        */}
-        {picked && (
-          <Pressable
-            onPress={onOpen}
-            accessibilityRole="button"
-            accessibilityLabel={`Edit or delete this ${event.kind.toLowerCase()}`}
-            style={({ pressed }) => [styles.eventEdit, pressed && styles.eventEditOn]}
+            It was a chip at the head of the row among the heading and the
+            labels, which put an address in the one line the eye uses to work
+            out what a row *is* — and an address is long, so it pushed the
+            labels along and truncated itself doing it. Where you were is
+            context for the entry rather than part of its filing, so it reads
+            after the entry, the way a dateline does. */}
+        {place && (
+          <View
+            accessible
+            accessibilityLabel={`Saved location: ${place.name}`}
+            style={styles.eventLocation}
           >
-            <Text style={styles.eventEditGlyph}>✎</Text>
-            <Text style={styles.eventEditText}>Edit</Text>
-          </Pressable>
+            <LocationGlyph size={12} tint={color.primaryInk} />
+            <Text numberOfLines={1} style={styles.eventLocationText}>{place.name}</Text>
+          </View>
         )}
+
       </View>
 
     </Pressable>
@@ -1593,7 +1606,9 @@ const styles = StyleSheet.create({
   historyEmpty: { ...type.small, color: color.inkFaint, paddingVertical: 6 },
   feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primaryInk }, emptyCard: { padding: 14 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 12 }, /** A row is a control now, so it answers a finger landing on it. */ eventPressed: { opacity: 0.6 }, /** The row being looked at, lifted off the ones around it. */ eventPicked: { backgroundColor: color.sunken }, /* The time, the node and the line all hang off the body's top padding:
      move one and the dot stops sitting on the first line of its own row. */
-  eventTime: { ...type.small, width: 44, paddingTop: 11, fontSize: 12 }, spine: { width: 18, alignItems: 'center' }, /** The box that closes a claim, sat where the dot sits on every other row. */ tick: { marginTop: 9 }, tickOn: { opacity: 0.6 }, spineLine: { position: 'absolute', top: 15, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 13 }, eventBody: { flex: 1, paddingVertical: 8, paddingLeft: 9, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 2, fontSize: 12 }, /** The way into the sheet, opened out of the row it belongs to. */ eventEdit: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.full, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }, eventEditOn: { opacity: 0.6 }, eventEditGlyph: { ...type.small, fontSize: 13, color: color.inkSoft }, eventEditText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.ink }, /** A line written by hand about the record, quieter than the record itself. */ eventAside: { ...type.small, marginTop: 2, fontSize: 12, color: color.inkSoft }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
+  /** The row's margin: the clock, and the way in once the row is picked up. */
+  eventWhen: { width: 44, alignItems: 'flex-start' },
+  eventTime: { ...type.small, paddingTop: 11, fontSize: 12 }, spine: { width: 18, alignItems: 'center' }, /** The box that closes a claim, sat where the dot sits on every other row. */ tick: { marginTop: 9 }, tickOn: { opacity: 0.6 }, spineLine: { position: 'absolute', top: 15, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 13 }, eventBody: { flex: 1, paddingVertical: 8, paddingLeft: 9, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 2, fontSize: 12 }, /** The way into the sheet, sized to the time column it sits under. */ eventEdit: { alignItems: 'center', alignSelf: 'stretch', marginTop: 7, paddingHorizontal: 6, paddingVertical: 4, borderRadius: radius.full, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }, eventEditOn: { opacity: 0.6 }, eventEditText: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.ink }, /** A line written by hand about the record, quieter than the record itself. */ eventAside: { ...type.small, marginTop: 2, fontSize: 12, color: color.inkSoft }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
   // Above the words now, so the space belongs under it rather than over it.
   /**
    * A row that came out of the one above it — see `nested`.
@@ -1633,8 +1648,8 @@ const styles = StyleSheet.create({
     maxWidth: 140,
   },
   eventPersonText: { ...type.small, fontSize: 10.5, fontFamily: font.semibold, color: color.inkSoft },
-  eventLocation: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: 150 },
-  eventLocationText: { ...type.small, flexShrink: 1, fontSize: 10.5, color: color.primaryInk },
+  eventLocation: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  eventLocationText: { ...type.small, flexShrink: 1, fontSize: 11, color: color.primaryInk },
   eventTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   eventTagText: { ...type.small, fontSize: 11, fontFamily: font.semibold },
   /* A question and its answer read as a pair; the gap is what separates one
