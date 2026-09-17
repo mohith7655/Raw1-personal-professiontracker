@@ -170,3 +170,64 @@ describe('the window a day is read from', () => {
     expect(read.find((d) => d.date === '2026-09-09')?.steps).toBe(9120);
   });
 });
+
+describe('heart and vital records', () => {
+  it('files ordinary heart rate, resting heart rate, HRV, and oxygen independently', async () => {
+    mockInitialize.mockResolvedValue(true);
+    mockGetGrantedPermissions.mockResolvedValue([
+      { accessType: 'read', recordType: 'HeartRate' },
+      { accessType: 'read', recordType: 'RestingHeartRate' },
+      { accessType: 'read', recordType: 'HeartRateVariabilityRmssd' },
+      { accessType: 'read', recordType: 'OxygenSaturation' },
+    ]);
+    mockAggregateGroupByPeriod.mockImplementation((request: { recordType: string }) => {
+      if (request.recordType === 'HeartRate') {
+        return Promise.resolve([
+          {
+            result: { BPM_AVG: 68, BPM_MIN: 51, BPM_MAX: 124 },
+            startTime: '2026-09-18T00:00:00.000Z',
+            endTime: '2026-09-18T23:59:59.000Z',
+          },
+        ]);
+      }
+      if (request.recordType === 'RestingHeartRate') {
+        return Promise.resolve([
+          {
+            result: { BPM_AVG: 56 },
+            startTime: '2026-09-18T00:00:00.000Z',
+            endTime: '2026-09-18T23:59:59.000Z',
+          },
+        ]);
+      }
+      return Promise.resolve([]);
+    });
+    mockReadRecords.mockImplementation((recordType: string) => {
+      if (recordType === 'HeartRateVariabilityRmssd') {
+        return Promise.resolve({
+          records: [
+            { time: '2026-09-18T06:00:00.000Z', heartRateVariabilityMillis: 41.5 },
+            { time: '2026-09-18T07:00:00.000Z', heartRateVariabilityMillis: 44.5 },
+          ],
+        });
+      }
+      if (recordType === 'OxygenSaturation') {
+        return Promise.resolve({
+          records: [{ time: '2026-09-18T06:00:00.000Z', percentage: 97.4 }],
+        });
+      }
+      return Promise.resolve({ records: [] });
+    });
+
+    const metrics = await load().readDayMetrics(14);
+
+    expect(metrics).toContainEqual({
+      date: '2026-09-18',
+      avgHr: 68,
+      minHr: 51,
+      maxHr: 124,
+      restingHr: 56,
+      hrv: 43,
+      spo2: 97.4,
+    });
+  });
+});

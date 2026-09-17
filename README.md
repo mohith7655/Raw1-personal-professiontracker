@@ -349,8 +349,10 @@ it, and renaming the channel would register a second one beside the first.
 - **Check-in** — every question on one scrollable page, 24px serif, hairline-
   ruled between them, a microphone on each, and one Done at the foot. Raised on
   every open; `Check in · n` reopens it.
-- **Personal Horizon** — sleep bars, an 8-tag emotion grid that saves on tap,
-  a people list with its follow-up state, meal log.
+- **Personal** — the day whole: what the check-in still wants, an 8-tag emotion
+  grid that saves on tap, the meal log, the people met and their follow-up
+  state, then everything the watch measured — readiness, steps, sleep, heart
+  rate, HRV and hydration — as a section rather than a tab of its own.
 - **Professional Horizon** — semi-circle productivity gauge, project bars,
   meetings (swipe a row left to mark attended), tasks, and an editable ideas log.
 - **Universal Capture** — 60%-height bottom sheet, 32px serif input, context
@@ -369,7 +371,16 @@ it, and renaming the channel would register a second one beside the first.
   **Inter** stand in at matching optical weights; JetBrains Mono is the real
   thing. Swap the five entries in `useFonts` in `mobile/App.tsx` if you license
   the originals.
-- The navigation and the microphone float over the page and get out of the way
+- The bottom bar holds three tabs — Timeline, Personal, Professional — and a
+  fourth seat that is not a tab. Health used to sit there; it was never a
+  fourth part of a life, so it reads as a section inside Personal now, on the
+  same page as the mood and the meals it is about. The seat it vacated carries
+  the two things you open the app to do, which used to sit at opposite corners
+  of the screen: a bell in the top right for what is waiting, and a microphone
+  floating over the bottom right for saying something. One filled circle with
+  the waiting count on it, opening one sheet with the ways in at the top and
+  everything still open underneath.
+- The navigation and that seat float over the page and get out of the way
   of a deliberate downward read. They come back four ways: reverse direction,
   reach the top, reach the bottom, or simply stop for two seconds. The last two
   matter most — a page at its end has nothing left to read, and reaching for

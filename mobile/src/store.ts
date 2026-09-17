@@ -361,17 +361,19 @@ export const actions = {
   },
 
   /**
-   * Files what the watch measured. Last read wins, per day.
+   * Files what the watch measured, adding each available reading to its day.
    *
-   * Unlike nights, there is nothing to protect here: none of these numbers can
-   * be entered by hand, so a fresh read is always the better copy of the same
-   * measurement — a day re-read after the watch finished syncing should replace
-   * the partial version, not be discarded as a duplicate.
+   * Health Connect does not guarantee that every provider has finished writing
+   * every record type when a refresh begins. Replacing the complete day with a
+   * partial response made an HRV, oxygen, or heart-rate reading disappear as
+   * soon as a later refresh returned only steps. An absent key means "not
+   * available in this response", not a new zero measurement, so keep the last
+   * concrete reading and let a later value for that key replace it.
    */
   importMetrics(incoming: DayMetrics[]) {
     if (incoming.length === 0) return;
     const metrics = { ...state.metrics };
-    for (const day of incoming) metrics[day.date] = day;
+    for (const day of incoming) metrics[day.date] = { ...metrics[day.date], ...day };
 
     // The journal keeps two months of measurements, matching nights.
     const kept = Object.keys(metrics).sort().slice(-60);

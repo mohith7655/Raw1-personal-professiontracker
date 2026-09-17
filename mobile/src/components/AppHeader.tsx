@@ -2,8 +2,6 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { inbox } from '../lib/inbox';
-import { useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 
 /**
@@ -14,24 +12,19 @@ import { color, font, hairline, radius, type } from '../theme';
  * which half you were standing in; a name that changes colour is a weaker name
  * than that signal was worth, and the dashboards still differ by accent.
  *
- * The bell is the one thing here that changes with the journal. It sits in the
- * bar rather than on a dashboard because what is unanswered is not the
- * business of any one screen — see `inbox`.
+ * Nothing here changes with the journal any more. The bell did, and it has
+ * moved to the seat it shares with capture in the bottom bar — see `BottomNav`.
+ * What is left is fixed on every screen, which is why this can render once and
+ * never subscribe to anything.
  */
 export function AppHeader({
   onMenu,
   onAccount,
-  onNotifications,
 }: {
   onMenu: () => void;
   onAccount: () => void;
-  onNotifications: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const state = useStore();
-  // Recomputed only when the journal changes, which is what makes it safe to
-  // run in a component that is mounted for the whole life of the app.
-  const waiting = React.useMemo(() => inbox(state).length, [state]);
 
   return (
     <View style={[styles.bar, { paddingTop: insets.top + 8 }]}>
@@ -72,44 +65,12 @@ export function AppHeader({
         </Text>
       </View>
 
+      {/* The bell has gone to the bar. What is waiting and the way to say
+          something were a badge up here and a floating button down there, for
+          one question — what now? They share a seat in the bottom bar now, and
+          a count in two places is a count that will disagree. See `BottomNav`
+          and `ActionHub`. */}
       <View style={[styles.side, styles.right]}>
-        <Pressable
-          onPress={onNotifications}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel={
-            waiting === 0 ? 'Notifications' : `Notifications, ${waiting} not answered`
-          }
-          style={styles.bell}
-        >
-          <Svg width={21} height={21} viewBox="0 0 24 24">
-            <Path
-              d="M12 4a5.5 5.5 0 0 0-5.5 5.5c0 3.6-1.2 4.9-1.7 5.4a.6.6 0 0 0 .43 1.02h13.54a.6.6 0 0 0 .43-1.02c-.5-.5-1.7-1.8-1.7-5.4A5.5 5.5 0 0 0 12 4z"
-              stroke={color.ink}
-              strokeWidth={1.6}
-              strokeLinejoin="round"
-              fill="none"
-            />
-            <Path
-              d="M10.1 18.6a2 2 0 0 0 3.8 0"
-              stroke={color.ink}
-              strokeWidth={1.6}
-              strokeLinecap="round"
-              fill="none"
-            />
-          </Svg>
-
-          {/* A count, not a dot: "something is waiting" and "nine things are
-              waiting" are different sentences, and only one of them gets
-              acted on. Past nine it stops counting — the exact size of a
-              backlog that big is the sheet's job, not the bar's. */}
-          {waiting > 0 ? (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{waiting > 9 ? '9+' : waiting}</Text>
-            </View>
-          ) : null}
-        </Pressable>
-
         <Pressable
           onPress={onAccount}
           hitSlop={10}
@@ -148,26 +109,6 @@ const styles = StyleSheet.create({
   // it — which now means sizing the left one to a right side carrying two.
   side: { width: 64 },
   right: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12 },
-  bell: { position: 'relative' },
-  badge: {
-    position: 'absolute',
-    top: -4,
-    right: -5,
-    minWidth: 15,
-    height: 15,
-    paddingHorizontal: 3,
-    borderRadius: radius.full,
-    backgroundColor: color.overdue,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeText: {
-    fontFamily: font.bold,
-    fontSize: 9,
-    lineHeight: 11,
-    color: color.onAccent,
-    includeFontPadding: false,
-  },
   wordmark: { flexDirection: 'row', alignItems: 'baseline', gap: 5 },
   mark: { ...type.h3, fontFamily: font.bold, fontSize: 18, color: color.brand },
   script: {

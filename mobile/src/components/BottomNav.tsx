@@ -2,10 +2,13 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { color, font, navBar, navDockPadding, navPill, navTint, type } from '../theme';
+import { inbox } from '../lib/inbox';
+import { useStore } from '../store';
+import { MicGlyph } from './MicGlyph';
+import { color, font, navBar, navDockPadding, navPill, navTint, radius, type } from '../theme';
 
-/** The app's four places. Timeline and Health read across both horizons. */
-export type Tab = 'timeline' | 'personal' | 'professional' | 'health';
+/** The app's three places. Timeline reads across both horizons. */
+export type Tab = 'timeline' | 'personal' | 'professional';
 
 /**
  * Chronology first.
@@ -20,7 +23,6 @@ export const TABS: { key: Tab; label: string }[] = [
   { key: 'timeline', label: 'Timeline' },
   { key: 'personal', label: 'Personal' },
   { key: 'professional', label: 'Professional' },
-  { key: 'health', label: 'Health' },
 ];
 
 /**
@@ -33,7 +35,20 @@ export const TABS: { key: Tab; label: string }[] = [
  * filled pill around the icon and its label together, so the selected item is
  * one shape rather than an icon with a highlight behind it.
  *
- * One active tone for all four tabs rather than the horizon accents used above
+ * The fourth seat is not a tab. Health used to sit there and it was never a
+ * fourth part of a life — it is the same day the Personal tab is about, and it
+ * reads as a section of that page now. What takes the seat is the pair of
+ * controls the bar was missing: what is waiting, and the way to say something.
+ * Those were a bell in the top corner and a button floating over the bottom
+ * right — two controls at opposite ends of the screen for the two things you
+ * open this app to do. One seat, one badge, one sheet. See `ActionHub`.
+ *
+ * It is drawn deliberately unlike the three beside it: a filled accent circle,
+ * with no selected state, because it goes nowhere. A tab you can be *on* and a
+ * button that opens something are different promises, and a bar that drew them
+ * the same way would be making the wrong one.
+ *
+ * One active tone for all three tabs rather than the horizon accents used above
  * it: this bar is the one element present on every screen, and a colour that
  * changed underfoot would make the most fixed thing on screen the least
  * predictable. Idle tabs are dark, not grey — they are destinations, and a
@@ -42,14 +57,28 @@ export const TABS: { key: Tab; label: string }[] = [
 export function BottomNav({
   active,
   onChange,
+  onActions,
   style,
 }: {
   active: Tab;
   onChange: (tab: Tab) => void;
+  /** Opens what is waiting and the ways in — see `ActionHub`. */
+  onActions: () => void;
   /** The caller pins this to the bottom of the viewport. */
   style?: StyleProp<ViewStyle>;
 }) {
   const insets = useSafeAreaInsets();
+  const state = useStore();
+  /**
+   * What is outstanding, counted here rather than handed in.
+   *
+   * `App` deliberately does not subscribe to the journal — it would re-render
+   * the whole tree on every write — so a count passed down from there would be
+   * stale. This is where the header read it from before the bell moved, and
+   * `useMemo` on the journal is what makes it safe in a component mounted for
+   * the life of the app. See `inbox`.
+   */
+  const waiting = React.useMemo(() => inbox(state).length, [state]);
 
   return (
     // The outer view carries the safe-area gap; the capsule inside is what is
@@ -94,6 +123,28 @@ export function BottomNav({
             </Pressable>
           );
         })}
+
+        <Pressable
+          onPress={onActions}
+          accessibilityRole="button"
+          accessibilityLabel={
+            waiting > 0 ? `Capture, or answer ${waiting} waiting` : 'Capture something'
+          }
+          style={styles.tab}
+        >
+          {/* A count, not a dot: "something is waiting" and "nine things are
+              waiting" are different sentences and only the second gets acted
+              on. Past nine it stops counting, because the exact size of a
+              backlog stops mattering once it is a backlog. */}
+          <View collapsable={false} style={styles.action}>
+            <MicGlyph size={20} tint={color.onAccent} weight={2} />
+            {waiting > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{waiting > 9 ? '9+' : waiting}</Text>
+              </View>
+            )}
+          </View>
+        </Pressable>
       </View>
     </View>
   );
@@ -137,24 +188,12 @@ function TabIcon({ tab, tint }: { tab: Tab; tint: string }) {
     );
   }
 
-  if (tab === 'professional') {
-    return (
-      <Svg width={ICON} height={ICON} viewBox="0 0 24 24">
-        <Rect x={3} y={7} width={18} height={13} rx={2.4} {...line} />
-        <Path d="M9 7V5.6A1.6 1.6 0 0 1 10.6 4h2.8A1.6 1.6 0 0 1 15 5.6V7" {...line} strokeLinecap="round" />
-      </Svg>
-    );
-  }
-
-  // A trace, not a heart: this screen is measurements, not affection.
+  // Professional, and the last of the three. There is no fourth glyph: the
+  // fourth seat draws a microphone, because it is a button rather than a tab.
   return (
     <Svg width={ICON} height={ICON} viewBox="0 0 24 24">
-      <Path
-        d="M2.5 12h4L9 6.5l4 11 2.5-5.5h6"
-        {...line}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <Rect x={3} y={7} width={18} height={13} rx={2.4} {...line} />
+      <Path d="M9 7V5.6A1.6 1.6 0 0 1 10.6 4h2.8A1.6 1.6 0 0 1 15 5.6V7" {...line} strokeLinecap="round" />
     </Svg>
   );
 }
@@ -179,6 +218,44 @@ const styles = StyleSheet.create({
   // The radius is repeated with the paint so the shape and the fill always
   // arrive together, the way Card and the capture button already declare theirs.
   pillOn: { backgroundColor: color.navSurfacePill, borderRadius: navPill.borderRadius },
+  /**
+   * The action seat: a filled circle, where the tabs are a rounded pill.
+   *
+   * Round and accented rather than wearing the bar's own pill colour, and it
+   * never takes a selected state. Both differences do the same job — this one
+   * takes you nowhere, and nothing about it should suggest it can be the tab
+   * you are on.
+   */
+  action: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.full,
+    backgroundColor: color.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  /** Ringed in the bar's own ground, so it reads as sitting on the circle. */
+  badge: {
+    position: 'absolute',
+    top: -2,
+    right: -3,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: radius.full,
+    backgroundColor: color.overdue,
+    borderWidth: 1.6,
+    borderColor: color.navSurface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    ...type.tab,
+    fontSize: 9.5,
+    lineHeight: 12,
+    color: color.onAccent,
+    fontFamily: font.bold,
+  },
   label: { ...type.tab, fontSize: 10 },
   labelOn: { fontFamily: font.semibold },
 });

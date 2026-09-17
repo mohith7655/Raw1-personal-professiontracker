@@ -39,6 +39,20 @@ export type Readiness = {
   summary: string;
 };
 
+/**
+ * The headline pulse should show the normal heart-rate stream when Samsung
+ * Health has not written its separate resting-heart-rate record. The two are
+ * intentionally not interchangeable for readiness, but a real average pulse
+ * is much more useful than an empty "Heart rate" card.
+ */
+export function heartRateForDisplay(
+  metrics: DayMetrics | undefined,
+): { value: number | undefined; source: 'resting' | 'average' | null } {
+  if (metrics?.restingHr !== undefined) return { value: metrics.restingHr, source: 'resting' };
+  if (metrics?.avgHr !== undefined) return { value: metrics.avgHr, source: 'average' };
+  return { value: undefined, source: null };
+}
+
 const median = (values: number[]): number | null => {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);

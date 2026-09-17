@@ -32,12 +32,11 @@ import { WorkoutNudge } from './src/components/WorkoutNudge';
 import { AssistantScreen } from './src/screens/AssistantScreen';
 import { EntryComposer } from './src/components/EntryComposer';
 import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
-import { NotificationsSheet } from './src/components/NotificationsSheet';
+import { ActionHub } from './src/components/ActionHub';
 import { toast, ToastHost } from './src/components/Toast';
 import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
 import { CaptureDial } from './src/components/CaptureDial';
-import { VoiceFab } from './src/components/VoiceFab';
 import { dayKey, fromMinutes } from './src/lib/date';
 import type { MetricKey } from './src/lib/metrics';
 import {
@@ -62,7 +61,6 @@ import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
 import { DayDetail } from './src/screens/DayDetail';
-import { HealthTab } from './src/screens/HealthTab';
 import { MetricDetail } from './src/screens/MetricDetail';
 import { PersonalDashboard } from './src/screens/PersonalDashboard';
 import { ProfessionalDashboard } from './src/screens/ProfessionalDashboard';
@@ -864,11 +862,7 @@ export default function App() {
             visible whatever the screen above it does. Screens clear it with
             bottom padding. */}
         <View style={styles.shell}>
-          <AppHeader
-            onMenu={() => setMenuOpen(true)}
-            onAccount={() => go('account')}
-            onNotifications={() => setNoticesOpen(true)}
-          />
+          <AppHeader onMenu={() => setMenuOpen(true)} onAccount={() => go('account')} />
 
           {!hydrated ? (
             <View style={styles.loading}>
@@ -881,10 +875,6 @@ export default function App() {
                 onOpenAccount={() => go('account')}
                 onOpen={openDestination}
               />
-            </View>
-          ) : tab === 'health' ? (
-            <View style={styles.body}>
-              <HealthTab onOpenAccount={() => go('account')} />
             </View>
           ) : tab === 'timeline' ? (
             <View style={styles.body}>
@@ -961,6 +951,7 @@ export default function App() {
               setTab(next);
               setFloatingChromeVisible(true);
             }}
+            onActions={() => setNoticesOpen(true)}
             style={[styles.nav, NAV_PIN]}
           />
         </FloatingChrome>
@@ -972,23 +963,23 @@ export default function App() {
         {/* The one sheet that hands off to another: every row here is a way
             back into a check-in, so it closes itself before raising one. */}
         {noticesOpen && (
-          <NotificationsSheet
+          <ActionHub
             onClose={() => setNoticesOpen(false)}
             onOpenCheckIn={(target) => openCheckIn(true, undefined, target)}
+            onCapture={() => setComposing({ kind: 'idea' })}
+            onEveryKind={() => setDialOpen(true)}
           />
         )}
 
-        {/* Short press writes something down; held, it opens the dial.
-            The button is still a microphone because speaking is still the
-            fastest way in — the sheet it opens simply has a keyboard in it
-            too, which the recorder it used to open did not. */}
-        <FloatingChrome visible={floatingChromeVisible}>
-          <VoiceFab
-            accent={tab === 'professional' ? 'secondary' : 'primary'}
-            onPress={() => setComposing({ kind: 'idea' })}
-            onLongPress={() => setDialOpen(true)}
-          />
-        </FloatingChrome>
+        {/* The floating microphone has gone into the bar.
+
+            It sat over the bottom right on every screen and the bell sat in
+            the top right, which put the two things you open this app to do at
+            opposite corners — and the bar below it was spending a seat on a
+            Health tab that belonged inside Personal. One seat now opens both.
+            Both of its gestures survive as the two buttons at the top of the
+            sheet: the short press is Capture, the long press is Every kind.
+            See `BottomNav` and `ActionHub`. */}
 
         <CaptureDial
           open={dialOpen}

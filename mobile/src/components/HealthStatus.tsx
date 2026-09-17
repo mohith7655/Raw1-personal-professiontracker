@@ -1,29 +1,38 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Polyline, Rect } from 'react-native-svg';
-import { Blank, Card, Pill, StatGrid, type Stat } from '../components/ui';
-import { useFloatingChromeScroll } from '../components/FloatingChrome';
-import { toast } from '../components/Toast';
-import { dayKey, hoursLabel, todayLabel } from '../lib/date';
-import { band, baselineOf, readiness } from '../lib/health';
+import { Blank, Card, Pill, StatGrid, type Stat } from './ui';
+import { toast } from './Toast';
+import { dayKey, hoursLabel } from '../lib/date';
+import { band, baselineOf, heartRateForDisplay, readiness } from '../lib/health';
 import { rangeDays } from '../lib/range';
 import { hydrationFor, metricsFor, nightFor, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 import { GLASS_ML, type State } from '../types';
 import { actions } from '../store';
 import { syncSleep } from '../sleepSync';
-import { ConnectHealth } from '../components/ConnectHealth';
+import { ConnectHealth } from './ConnectHealth';
 
 /**
- * Health Horizon — what the watch measured, read against your own history.
+ * What the watch measured, read against your own history.
  *
- * Nothing on this screen is a population norm or a round number someone chose.
- * The score compares today with your last fortnight, the labels next to heart
- * rate and HRV say where today sits against your own baseline, and an
- * unmeasured figure is greyed rather than dressed up as a reading.
+ * Nothing here is a population norm or a round number someone chose. The score
+ * compares today with your last fortnight, the labels next to heart rate and
+ * HRV say where today sits against your own baseline, and an unmeasured figure
+ * is greyed rather than dressed up as a reading.
+ *
+ * A section rather than the screen it used to be. Health was a fourth tab, and
+ * the split never held: the tab bar offered "Personal" and "Health" as two
+ * different parts of a life, where in practice they are one day — the mood you
+ * recorded and the pulse the watch recorded are the same Tuesday, and reading
+ * one without the other meant crossing the app to compare them. Steps and
+ * sleep were on both, drawn differently, which is the tell.
+ *
+ * So it draws itself into the caller's scroller rather than owning one, and
+ * owns no page furniture: the heading and the day belong to the page it is a
+ * part of. See `PersonalDashboard`, its only caller.
  */
-export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
-  const { onScroll } = useFloatingChromeScroll();
+export function HealthStatus({ onOpenAccount }: { onOpenAccount: () => void }) {
   const state = useStore();
   const today = dayKey();
 
@@ -52,7 +61,10 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
   const nights = week.map((date) => nightFor(state, date)?.total ?? 0);
 
   const hrBase = baselineOf(state, (m) => m.restingHr);
+  const avgHrBase = baselineOf(state, (m) => m.avgHr);
   const hrvBase = baselineOf(state, (m) => m.hrv);
+  const heartRate = heartRateForDisplay(body);
+  const heartRateBase = heartRate.source === 'resting' ? hrBase : avgHrBase;
 
   const measured = !!body || !!night;
 
@@ -85,18 +97,14 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
   ];
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-      onScroll={onScroll}
-      scrollEventThrottle={16}
-    >
+    <>
+      {/* The section's own heading, and the one control that belongs to it.
+
+          The refresh sits up here rather than on a card because it is about
+          all of them at once — every figure below came from the same read, and
+          a button on one card would claim only that card's number. */}
       <View style={styles.head}>
-        <View style={styles.headText}>
-          <Text style={type.h1}>Health Status</Text>
-          <Text style={type.small}>{todayLabel()}</Text>
-        </View>
+        <Text style={styles.sectionLabel}>Health</Text>
         <Pressable
           onPress={refreshHealth}
           disabled={syncing}
@@ -208,10 +216,27 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
           </View>
           {nights.filter(Boolean).length >= 2 && <Sparkline values={nights} />}
         </View>
+
+        {/* When you went down and when you got up — the half of a night the
+            measured card never carried.
+
+            Personal drew its own sleep card for exactly these two clock times,
+            beside this one's hours and trend. Two cards about one night, each
+            with the half the other was missing. The hours are what a week is
+            compared on and the clock times are what a single night is read by,
+            so the card that owns sleep now prints both. */}
+        {night && (
+          <View style={styles.sleepClock}>
+            <SleepStat label="Bed" value={night.bed} />
+            <View style={styles.sleepDivider} />
+            <SleepStat label="Woke" value={night.wake} />
+          </View>
+        )}
       </Card>
 
-      {/* A pulse of 0 is not a resting reading, so these two hold a dash
-          when nothing was measured rather than a number. */}
+      {/* Samsung Health can write a normal pulse without also writing a resting
+          pulse. The card prefers resting heart rate but uses that real average
+          rather than calling a connected watch empty. */}
       <View style={styles.pair}>
         <Card style={[styles.panel, styles.half]}>
           <View style={styles.headLeft}>
@@ -219,13 +244,17 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
             <Text style={type.eyebrow}>Heart rate</Text>
           </View>
           <View style={styles.unitRow}>
-            <Text style={[type.metricSm, body?.restingHr === undefined && styles.off]}>
-              {body?.restingHr ?? '—'}
+            <Text style={[type.metricSm, heartRate.value === undefined && styles.off]}>
+              {heartRate.value ?? '—'}
             </Text>
             <Text style={type.unit}>bpm</Text>
           </View>
           <Text style={type.small}>
-            {hrBase === null ? 'Resting' : `Resting · usually ${Math.round(hrBase)}`}
+            {heartRate.source === null
+              ? 'Heart rate'
+              : heartRateBase === null
+                ? heartRate.source === 'resting' ? 'Resting' : 'Average'
+                : `${heartRate.source === 'resting' ? 'Resting' : 'Average'} · usually ${Math.round(heartRateBase)}`}
           </Text>
         </Card>
 
@@ -316,7 +345,17 @@ export function HealthTab({ onOpenAccount }: { onOpenAccount: () => void }) {
         </View>
         {water === 0 && <Blank>Tap + to log a {GLASS_ML}ml glass.</Blank>}
       </Card>
-    </ScrollView>
+    </>
+  );
+}
+
+/** One clock time off a night, under the hours it bounds. */
+function SleepStat({ label, value }: { label: string; value: string }) {
+  return (
+    <View>
+      <Text style={styles.sleepStatLabel}>{label}</Text>
+      <Text style={styles.sleepStatValue}>{value}</Text>
+    </View>
   );
 }
 
@@ -427,11 +466,9 @@ const DropIcon = () => (
 );
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 12, paddingBottom: 120 },
-
-  head: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 4 },
-  headText: { gap: 2 },
+  /** A section heading and its control on one line, not a page header. */
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+  sectionLabel: { ...type.eyebrow },
   refreshBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -442,7 +479,6 @@ const styles = StyleSheet.create({
     backgroundColor: color.primaryFixed + '25',
     paddingVertical: 6,
     paddingHorizontal: 12,
-    marginTop: 4,
   },
   refreshBtnSyncing: {
     opacity: 0.8,
@@ -489,6 +525,17 @@ const styles = StyleSheet.create({
   barLabelOn: { color: color.primary, fontFamily: font.semibold },
 
   sleepRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
+  sleepClock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    paddingTop: 10,
+    borderTopWidth: hairline.borderWidth,
+    borderTopColor: color.line,
+  },
+  sleepDivider: { width: hairline.borderWidth, height: 22, backgroundColor: color.line },
+  sleepStatLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint },
+  sleepStatValue: { ...type.body, fontFamily: font.semibold },
 
   pair: { flexDirection: 'row', gap: 12 },
   half: { flex: 1 },

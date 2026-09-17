@@ -622,7 +622,11 @@ function Seat({
  */
 const LIFT = lift.raised;
 
-/** Same reason as the microphone's own pin — see `VoiceFab`. */
+/**
+ * `position: fixed` on web, so the dial stays put while the page behind it
+ * scrolls. The floating microphone carried the same pin until it moved into
+ * the bottom bar — see `BottomNav` — and this is the last copy of it.
+ */
 const WEB_PIN: ViewStyle | null =
   Platform.OS === 'web' ? ({ position: 'fixed' } as unknown as ViewStyle) : null;
 

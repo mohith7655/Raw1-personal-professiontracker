@@ -2,9 +2,10 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import type { Destination } from '../components/Destinations';
+import { HealthStatus } from '../components/HealthStatus';
 import { Card } from '../components/ui';
 import { useFloatingChromeScroll } from '../components/FloatingChrome';
-import { agoLabel, hoursLabel } from '../lib/date';
+import { agoLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
 import { mentioned } from '../lib/mentions';
 import { pendingPrompts } from '../lib/prompts';
@@ -15,13 +16,11 @@ import {
   dueFollowUps,
   todayEmotions,
   todayMeals,
-  todayMetrics,
-  todayNight,
   todayPeople,
   useStore,
 } from '../store';
 import { color, font, radius, type } from '../theme';
-import { MEAL_LABEL, type Night } from '../types';
+import { MEAL_LABEL } from '../types';
 
 type Props = {
   onCheckIn: () => void;
@@ -31,23 +30,23 @@ type Props = {
 };
 
 /**
- * Personal Horizon — the day's wellbeing, and the one question still open.
+ * Personal — the whole of a day, in the order you come to it.
  *
- * The four metric cards are always present, so the shape of the screen is the
- * same at 6am as at midnight and a measure is never missed for having been
- * absent. An unrecorded quantity reads 0; a rate that cannot truthfully be
- * zero reads as a dash instead.
+ * What you answered first: the question still open, how the day felt, what you
+ * ate, who you met. Then `HealthStatus`, which is what the watch made of the
+ * same day, and which used to be a tab of its own.
  *
- * The sync mark carries the difference between the two kinds of zero. A card
- * showing 0 with the mark is the watch reporting nothing happened; the same 0
- * without it is nobody having looked.
+ * The split was never real. "Personal" and "Health" sat side by side in the
+ * tab bar as though they were two parts of a life, and the app paid for it
+ * twice: steps and sleep were drawn on both pages in different shapes, and the
+ * mood you typed could not be read next to the pulse that was taken an hour
+ * later without crossing the app. One page, and each of those things is drawn
+ * once — by whichever half measured it.
  */
 export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
   const { onScroll } = useFloatingChromeScroll();
   const state = useStore();
 
-  const night = todayNight(state);
-  const body = todayMetrics(state);
   const emotions = todayEmotions(state);
   const meals = todayMeals(state);
   const people = todayPeople(state);
@@ -60,7 +59,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
    * meetings and the tasks the whole time.
    */
   const names = React.useMemo(() => mentioned(state), [state]);
-  const sync = state.sleepSync;
 
   // The check-in engine decides what is worth asking; the dashboard reports how
   // many are open rather than putting one of them on the page.
@@ -72,7 +70,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
     label: string;
     value: string;
     icon: React.ReactNode;
-    synced?: boolean;
     done?: boolean;
     quiet?: boolean;
   }[] = [
@@ -83,14 +80,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
       value: emotions.length ? emotions.map(emotionLabel).join(', ') : '—',
       icon: <FaceIcon />,
       quiet: emotions.length === 0,
-    },
-    {
-      key: 'steps',
-      label: 'Steps',
-      value: (body?.steps ?? 0).toLocaleString(),
-      icon: <WalkIcon />,
-      synced: body?.steps !== undefined,
-      quiet: body?.steps === undefined,
     },
     {
       key: 'meals',
@@ -114,23 +103,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
       onScroll={onScroll}
       scrollEventThrottle={16}
     >
-      {/* Only once the watch has actually handed something over. */}
-      {sync.enabled && sync.lastAt !== null && (
-        <Pressable onPress={onOpenAccount} style={styles.syncBar} accessibilityRole="button">
-          <Svg width={12} height={12} viewBox="0 0 24 24">
-            <Path
-              d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"
-              stroke={color.inkSoft}
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              fill="none"
-            />
-          </Svg>
-          <Text style={styles.syncText}>Samsung Health · last synced {relative(sync.lastAt)}</Text>
-        </Pressable>
-      )}
-
       {/* The rail and the week moved to the Timeline tab, where the day being
           shown can actually be changed. What is left here is this day's
           wellbeing, with one line saying what the check-in still wants. */}
@@ -143,8 +115,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         </Pressable>
       )}
 
-      <SleepCard night={night} />
-
       <View style={styles.grid}>
         {metrics.map((m) => (
           <Card key={m.key} style={styles.metric}>
@@ -153,7 +123,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
                 {m.icon}
                 <Text style={type.eyebrow}>{m.label}</Text>
               </View>
-              {m.synced && <SyncMark />}
               {m.done && <CheckMark />}
             </View>
             <Text
@@ -254,6 +223,15 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
         </>
       )}
 
+      {/* What the watch measured, under what you recorded yourself.
+
+          Health was a fourth tab, and the two halves were one day all along:
+          the mood you typed and the pulse the watch took are the same Tuesday,
+          and comparing them meant crossing the app. Below the day's own
+          answers rather than above them, because this half arrives on its own
+          and the half you wrote is the half you came to see. */}
+      <HealthStatus onOpenAccount={onOpenAccount} />
+
       {/* The page ends with the day.
 
           Two things used to follow it, and neither was about today. A list of
@@ -264,54 +242,6 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
           destinations as `DestinationRows` in `MoreMenu`, the triggers on
           `TriggersScreen` behind its row. */}
     </ScrollView>
-  );
-}
-
-/**
- * Last night, in full: when you went down, when you got up, and how long it
- * came to.
- *
- * It was one tile in the 2x2 grid showing hours alone, which is the least
- * useful third of what the app already knows about a night — the two clock
- * times are what you actually compare between days, and they were only visible
- * by opening Sleep insights. A bed rather than a moon, because the card is
- * about the night's shape, not the time of day.
- */
-function SleepCard({ night }: { night: Night | undefined }) {
-  return (
-    <Card style={styles.sleepCard}>
-      <View style={styles.sleepHead}>
-        <View style={styles.metricLabel}>
-          <BedIcon />
-          <Text style={type.eyebrow}>Sleep</Text>
-        </View>
-        {night?.source === 'health' && <SyncMark />}
-      </View>
-
-      <View style={styles.sleepBody}>
-        <Text style={[styles.sleepHours, !night && styles.metricQuiet]}>
-          {hoursLabel(night?.total ?? 0)}
-        </Text>
-        {night ? (
-          <View style={styles.sleepClock}>
-            <SleepStat label="Bed" value={night.bed} />
-            <View style={styles.sleepDivider} />
-            <SleepStat label="Woke" value={night.wake} />
-          </View>
-        ) : (
-          <Text style={styles.sleepBlank}>No night recorded yet</Text>
-        )}
-      </View>
-    </Card>
-  );
-}
-
-function SleepStat({ label, value }: { label: string; value: string }) {
-  return (
-    <View>
-      <Text style={styles.sleepStatLabel}>{label}</Text>
-      <Text style={styles.sleepStatValue}>{value}</Text>
-    </View>
   );
 }
 
@@ -333,19 +263,6 @@ function Avatar({ name, tone }: { name: string; tone?: 'due' }) {
 }
 
 /** Marks a figure the watch supplied rather than a person. */
-const SyncMark = () => (
-  <Svg width={12} height={12} viewBox="0 0 24 24">
-    <Path
-      d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"
-      stroke={color.inkFaint}
-      strokeWidth={2.4}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-  </Svg>
-);
-
 const CheckMark = () => (
   <Svg width={13} height={13} viewBox="0 0 24 24">
     <Circle cx={12} cy={12} r={9.5} stroke={color.secondary} strokeWidth={1.8} fill="none" />
@@ -360,26 +277,13 @@ const CheckMark = () => (
   </Svg>
 );
 
-const BedIcon = () => (
-  <Svg width={14} height={14} viewBox="0 0 24 24">
-    <Path
-      d="M3 18v-7m0 4h18v3m0-3a3 3 0 0 0-3-3h-7v3"
-      stroke={color.sleep}
-      strokeWidth={1.9}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-    <Circle cx={7} cy={12.5} r={1.8} stroke={color.sleep} strokeWidth={1.9} fill="none" />
-  </Svg>
-);
-
-const MoonIcon = () => (
+const MealIcon = () => (
   <Svg width={13} height={13} viewBox="0 0 24 24">
     <Path
-      d="M20 14.2A8.2 8.2 0 0 1 9.8 4 8.4 8.4 0 1 0 20 14.2z"
-      stroke={color.sleep}
+      d="M6 3v8a2.5 2.5 0 0 0 5 0V3M8.5 11v10M17 3c-1.7 1.2-2.5 3-2.5 5.5S15.3 12 17 12.5V21"
+      stroke={color.warn}
       strokeWidth={1.9}
+      strokeLinecap="round"
       strokeLinejoin="round"
       fill="none"
     />
@@ -401,54 +305,10 @@ const FaceIcon = () => (
   </Svg>
 );
 
-const WalkIcon = () => (
-  <Svg width={13} height={13} viewBox="0 0 24 24">
-    <Circle cx={13} cy={4.4} r={1.9} fill={color.primary} />
-    <Path
-      d="M9 21l2.4-5.6 1-4.4 3.6 2 1.6 3.4M9.4 11.2l3-2.4 2.6 1 2.4 1.4"
-      stroke={color.primary}
-      strokeWidth={1.9}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-  </Svg>
-);
-
-const MealIcon = () => (
-  <Svg width={13} height={13} viewBox="0 0 24 24">
-    <Path
-      d="M6 3v8a2.5 2.5 0 0 0 5 0V3M8.5 11v10M17 3c-1.7 1.2-2.5 3-2.5 5.5S15.3 12 17 12.5V21"
-      stroke={color.warn}
-      strokeWidth={1.9}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-  </Svg>
-);
-
-function relative(at: number): string {
-  const mins = Math.max(0, Math.round((Date.now() - at) / 60000));
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
-}
-
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.surface },
   content: { padding: 16, gap: 12, paddingBottom: 120 },
 
-  syncBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: color.sunken,
-    borderRadius: radius.md,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-  },
   asking: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -461,7 +321,6 @@ const styles = StyleSheet.create({
   askingText: { ...type.body, fontFamily: font.medium, fontSize: 14 },
   askingGo: { ...type.small, fontFamily: font.semibold, fontSize: 12, color: color.primary },
 
-  syncText: { ...type.small, fontSize: 12.5 },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   metric: { width: '48%', flexGrow: 1, padding: 14, gap: 8, minHeight: 92 },
@@ -470,15 +329,6 @@ const styles = StyleSheet.create({
   metricText: { ...type.body, fontFamily: font.semibold, color: color.warn },
   metricQuiet: { color: color.inkFaint },
 
-  sleepCard: { padding: 14, gap: 10 },
-  sleepHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sleepBody: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
-  sleepHours: { fontFamily: font.bold, fontSize: 30, lineHeight: 34, color: color.ink },
-  sleepClock: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  sleepDivider: { width: 1, height: 24, backgroundColor: color.line },
-  sleepStatLabel: { ...type.small, fontSize: 10.5, color: color.inkFaint },
-  sleepStatValue: { ...type.body, fontFamily: font.semibold, fontSize: 15 },
-  sleepBlank: { ...type.small, color: color.inkFaint, paddingBottom: 4 },
 
   /** The derived half of the section, kept apart from the recorded half. */
   mentionHead: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, marginTop: 10 },
