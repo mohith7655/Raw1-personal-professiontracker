@@ -1,13 +1,13 @@
 import React from 'react';
 import * as FileSystem from 'expo-file-system';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { apiBase } from '../ai';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { color, font, hairline, radius, type } from '../theme';
 import { MOOD_FACES, type State, type Trip, type Visit } from '../types';
 import { actions, tripsFor, visitsFor } from '../store';
 import { parseTimeline } from '../lib/timelineImport';
 import { toast } from './Toast';
 import { Card } from './ui';
+import { StaticMap } from './StaticMap';
 
 /**
  * Where the day went.
@@ -83,23 +83,6 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
   }, [timing]);
 
   /**
-   * One request per set of stops, not per render.
-   *
-   * The URL is the cache key at every layer below this — the Image component's,
-   * the platform's, and the function's own max-age — so it has to be stable
-   * for as long as the stops are.
-   */
-  const mapUrl = React.useMemo(() => {
-    if (visits.length === 0) return null;
-    const points = visits.map((v) => `${v.latitude.toFixed(5)},${v.longitude.toFixed(5)}`).join('|');
-    const base = apiBase();
-    // Null means an installed build with no server configured; there is no
-    // same-origin to fall back to and a broken image is worse than none.
-    if (base === null) return null;
-    return `${base}/api/staticmap?points=${encodeURIComponent(points)}&w=640&h=300&scale=2`;
-  }, [visits]);
-
-  /**
    * Reads the file the user exported from Google Maps.
    *
    * Everything about this is deliberate about not pretending: it is a file
@@ -159,14 +142,13 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
         <Text style={styles.importText}>Import a Google Timeline export →</Text>
       </Pressable>
 
-      {mapUrl ? (
-        <Image
-          source={{ uri: mapUrl }}
+      {visits.length > 0 && (
+        <StaticMap
+          points={visits}
+          label={`Map of ${visits.length} places visited`}
           style={styles.map}
-          resizeMode="cover"
-          accessibilityLabel={`Map of ${visits.length} places visited`}
         />
-      ) : null}
+      )}
 
       {visits.length === 0 && trips.length === 0 ? (
         <Text style={styles.empty}>

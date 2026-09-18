@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>RA1 Life - Timeline</title>
+<!-- Tailwind CSS v3 with Plugins -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Google Fonts: Plus Jakarta Sans -->
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&amp;display=swap" rel="stylesheet"/>
+<!-- Lucide Icons CDN for consistent icons -->
+<script src="https://unpkg.com/lucide@latest"></script>
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#f0f7ff',
+              100: '#e0effe',
+              500: '#2563eb',
+              600: '#1d4ed8',
+              700: '#1e40af',
+              coral: '#f97316',
+            },
+            slate: {
+              850: '#151e2e',
+            }
+          },
+          boxShadow: {
+            'soft': '0 2px 14px -2px rgba(0, 0, 0, 0.05), 0 1px 4px -1px rgba(0, 0, 0, 0.03)',
+            'card': '0 4px 20px -2px rgba(15, 23, 42, 0.04), 0 2px 6px -1px rgba(15, 23, 42, 0.02)',
+            'floating': '0 12px 30px -4px rgba(15, 23, 42, 0.12), 0 4px 10px -2px rgba(15, 23, 42, 0.05)',
+            'fab': '0 8px 24px -2px rgba(37, 99, 235, 0.35)',
+          }
+        }
+      }
+    }
+  </script>
+<style data-purpose="base-layout">
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -webkit-tap-highlight-color: transparent;
+      background-color: #f8fafc;
+    }
+    /* Hide scrollbars for clean mobile app feel */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+<style data-purpose="map-styling">
+    /* Subtle stylized vector map grid illustration */
+    .map-pattern {
+      background-color: #e8ecf2;
+      background-image:
+        radial-gradient(#cbd5e1 1.2px, transparent 1.2px),
+        linear-gradient(to right, #e2e8f0 1px, transparent 1px),
+        linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
+      background-size: 24px 24px, 48px 48px, 48px 48px;
+    }
+  </style>
+</head>
+<body class="text-slate-800 antialiased selection:bg-blue-100 selection:text-blue-700 pb-32">
+<!-- BEGIN: MobileDeviceFrame -->
+<div class="max-w-md mx-auto min-h-screen bg-[#fafbfc] border-x border-slate-100 shadow-xl relative overflow-x-hidden">
+<!-- BEGIN: TopBarNav -->
+<header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-100 px-4 pt-3 pb-2.5 flex items-center justify-between transition-all">
+<div class="flex items-center gap-2.5">
+<button aria-label="Menu" class="w-9 h-9 flex items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 active:scale-95 transition" type="button">
+<i class="w-5 h-5 stroke-[2.2]" data-lucide="menu"></i>
+</button>
+<div class="flex items-center gap-1.5">
+<span class="text-xs font-bold tracking-wider px-2 py-0.5 rounded-md bg-slate-900 text-white">RA1</span>
+<span class="text-xs font-medium text-slate-500 uppercase tracking-widest">Life</span>
+</div>
+</div>
+<!-- Center Title -->
+<div class="text-center">
+<h1 class="text-base font-bold text-slate-900 tracking-tight">Timeline</h1>
+<p class="text-[10px] font-medium text-slate-400">Thu, Sep 17</p>
+</div>
+<!-- Right actions: Calendar & Profile -->
+<div class="flex items-center gap-1">
+<button aria-label="Jump to date" class="w-9 h-9 flex items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 active:scale-95 transition" type="button">
+<i class="w-4 h-4" data-lucide="calendar"></i>
+</button>
+<button aria-label="Profile settings" class="w-8 h-8 ml-1 rounded-full ring-2 ring-blue-500/20 bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white text-xs font-semibold shadow-sm" type="button">
+          RL
+        </button>
+</div>
+</header>
+<!-- END: TopBarNav -->
+<!-- BEGIN: WeeklyCalendarStrip -->
+<section class="bg-white border-b border-slate-150 px-3 pt-3 pb-3">
+<!-- Top meta: Previous week arrow & Quick Status -->
+<div class="flex items-center justify-between mb-2.5 px-1">
+<button class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 transition">
+<i class="w-3.5 h-3.5" data-lucide="chevron-left"></i>
+<span>Last 7 Days</span>
+</button>
+<div class="flex items-center gap-1.5">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            9 Check-ins
+          </span>
+<button class="text-slate-400 hover:text-slate-600 p-1">
+<i class="w-4 h-4" data-lucide="more-horizontal"></i>
+</button>
+</div>
+</div>
+<!-- 7-Day Interactive Tracker Bar -->
+<div class="grid grid-cols-7 gap-1.5 text-center">
+<!-- Friday -->
+<div class="flex flex-col items-center py-1.5 px-1 rounded-xl bg-slate-50/70 border border-transparent text-slate-500">
+<span class="text-[10px] font-bold text-slate-400">51</span>
+<div class="my-1.5 flex flex-col gap-0.5 items-center">
+<div class="w-3.5 h-1 rounded-full bg-rose-400"></div>
+<div class="w-3.5 h-1 rounded-full bg-rose-400"></div>
+<div class="w-3.5 h-1 rounded-full bg-emerald-400"></div>
+</div>
+<span class="text-[11px] font-medium text-slate-500">F</span>
+<span class="text-[9px] font-semibold text-slate-400 mt-0.5">5·4</span>
+</div>
+<!-- Saturday -->
+<div class="flex flex-col items-center py-1.5 px-1 rounded-xl bg-slate-50/70 border border-transparent text-slate-500">
+<span class="text-[10px] font-bold text-slate-400">47</span>
+<div class="my-1.5 flex flex-col gap-0.5 items-center">
+<div class="w-3.5 h-1 rounded-full bg-rose-400"></div>
+<div class="w-3.5 h-1 rounded-full bg-rose-400"></div>
+<div class="w-3.5 h-1 rounded-full bg-emerald-400"></div>
+</div>
+<span class="text-[11px] font-medium text-slate-500">S</span>
+<span class="text-[9px] font-semibold text-slate-400 mt-0.5">4·3</span>
+</div>
+<!-- Sunday -->
+<div class="flex flex-col items-center py-1.5 px-1 rounded-xl bg-slate-50/70 border border-transparent text-slate-400">
+<span class="text-[10px] font-bold text-slate-300">44</span>
+<div class="my-1.5 flex flex-col gap-0.5 items-center">
+<div class="w-3.5 h-1 rounded-full bg-slate-200"></div>
+<div class="w-3.5 h-1 rounded-full bg-slate-200"></div>
+<div class="w-3.5 h-1 rounded-full bg-slate-200"></div>
+</div>
+<span class="text-[11px] font-medium text-slate-400">S</span>
+<span class="text-[9px] font-semibold text-slate-300 mt-0.5">-</span>
+</div>
+<!-- Monday -->
+<div class="flex flex-col items-center py-1.5 px-1 rounded-xl bg-slate-50/70 border border-transparent text-slate-500">
+<span class="text-[10px] font-bold text-slate-400">38</span>
+<div class="my-1.5 flex flex-col gap-0.5 items-center">
+<div class="w-3.5 h-1 rounded-full bg-rose-500"></div>
+<div class="w-3.5 h-1 rounded-full bg-rose-400"></div>
+<div class="w-3.5 h-1 rounded-full bg-emerald-400"></div>
+</div>
+<span class="text-[11px] font-medium text-slate-500">M</span>
+<span class="text-[9px] font-semibold text-slate-400 mt-0.5">1·9</span>
+</div>
+<!-- Tuesday -->
+<div class="flex flex-col items-center py-1.5 px-1 rounded-xl bg-slate-50/70 border border-transparent text-slate-500">
+<span class="text-[10px] font-bold text-slate-400">45</span>
+<div class="my-1.5 flex flex-col gap-0.5 items-center">
+<div class="w-3.5 h-1 rounded-full bg-rose-400"></div>
+<div class="w-3.5 h-1 rounded-full bg-rose-400"></div>
+<div class="w-3.5 h-1 rounded-full bg-emerald-400"></div>
+</div>
+<span class="text-[11px] font-medium text-slate-500">T</span>
+<span class="text-[9px] font-semibold text-slate-400 mt-0.5">0·9</span>
+</div>
+<!-- Wednesday -->
+<div class="flex flex-col items-center py-1.5 px-1 rounded-xl bg-slate-50/70 border border-transparent text-slate-400">
+<span class="text-[10px] font-bold text-slate-300">42</span>
+<div class="my-1.5 flex flex-col gap-0.5 items-center">
+<div class="w-3.5 h-1 rounded-full bg-slate-200"></div>
+<div class="w-3.5 h-1 rounded-full bg-slate-200"></div>
+<div class="w-3.5 h-1 rounded-full bg-slate-200"></div>
+</div>
+<span class="text-[11px] font-medium text-slate-400">W</span>
+<span class="text-[9px] font-semibold text-slate-300 mt-0.5">-</span>
+</div>
+<!-- Thursday (TODAY - Active Selected State) -->
+<div class="flex flex-col items-center py-1.5 px-1 rounded-xl bg-blue-50/90 border-2 border-blue-600 shadow-sm relative text-blue-900">
+<span class="text-[11px] font-extrabold text-blue-700">55</span>
+<div class="my-1.5 flex flex-col gap-0.5 items-center">
+<div class="w-3.5 h-1 rounded-full bg-emerald-500"></div>
+<div class="w-3.5 h-1 rounded-full bg-emerald-500"></div>
+<div class="w-3.5 h-1 rounded-full bg-emerald-500"></div>
+</div>
+<span class="text-[11px] font-bold text-blue-900">T</span>
+<span class="text-[9px] font-bold text-blue-600 mt-0.5">8·0</span>
+</div>
+</div>
+</section>
+<!-- END: WeeklyCalendarStrip -->
+<!-- BEGIN: MainContent -->
+<main class="p-4 space-y-4">
+<!-- BEGIN: DailyVitalsSummary -->
+<!-- Cohesive summary container unifying Day Score, Readiness, and Health Metrics -->
+<section class="bg-white rounded-2xl p-4 shadow-card border border-slate-100" data-purpose="daily-vitals-card">
+<div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-blue-600"></span>
+<h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Daily Balance &amp; Readiness</h2>
+</div>
+<span class="text-xs font-medium text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
+            Mood &amp; body agree
+          </span>
+</div>
+<!-- Scores Grid -->
+<div class="grid grid-cols-2 gap-3 mb-3.5">
+<!-- Day Score -->
+<div class="p-3 bg-gradient-to-br from-blue-50/60 to-slate-50 rounded-xl border border-blue-100/70">
+<div class="flex items-baseline justify-between">
+<span class="text-[11px] font-bold text-slate-500">Day Score</span>
+<span class="text-xs text-blue-500 font-semibold">Good</span>
+</div>
+<div class="mt-1 flex items-baseline gap-1">
+<span class="text-2xl font-black text-blue-600 tracking-tight">55</span>
+<span class="text-xs font-medium text-slate-400">/100</span>
+</div>
+<!-- Sub-breakdown mini meters -->
+<div class="mt-2 space-y-1.5 text-[10px]">
+<div class="flex items-center justify-between text-slate-600">
+<span class="text-slate-400">Emotional</span>
+<span class="font-semibold text-slate-700">50</span>
+</div>
+<div class="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+<div class="bg-blue-500 h-full rounded-full" style="width: 50%"></div>
+</div>
+<div class="flex items-center justify-between text-slate-600">
+<span class="text-slate-400">Physical</span>
+<span class="font-semibold text-slate-700">59</span>
+</div>
+<div class="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+<div class="bg-emerald-500 h-full rounded-full" style="width: 59%"></div>
+</div>
+</div>
+</div>
+<!-- Readiness Card -->
+<div class="p-3 bg-slate-50/90 rounded-xl border border-slate-150 flex flex-col justify-between">
+<div>
+<div class="flex items-baseline justify-between">
+<span class="text-[11px] font-bold text-slate-500">Readiness</span>
+<i class="w-3.5 h-3.5 text-amber-500" data-lucide="zap"></i>
+</div>
+<div class="mt-1 flex items-baseline gap-1">
+<span class="text-2xl font-black text-slate-800 tracking-tight">59</span>
+<span class="text-xs font-medium text-slate-400">/100</span>
+</div>
+</div>
+<p class="text-[11px] leading-snug text-slate-500 mt-2">
+              Sleep length is above your 2-week average, boosting recovery.
+            </p>
+</div>
+</div>
+<!-- Quick Vitals Pill Strip -->
+<div class="grid grid-cols-3 gap-2 pt-1 text-center">
+<div class="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100">
+<span class="text-[10px] font-medium text-slate-400 flex items-center justify-center gap-1">
+<i class="w-3 h-3 text-indigo-500" data-lucide="moon"></i> Sleep
+            </span>
+<p class="text-xs font-bold text-slate-800 mt-0.5">7h 48m</p>
+</div>
+<div class="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100">
+<span class="text-[10px] font-medium text-slate-400 flex items-center justify-center gap-1">
+<i class="w-3 h-3 text-emerald-500" data-lucide="footprints"></i> Steps
+            </span>
+<p class="text-xs font-bold text-slate-800 mt-0.5">5,006</p>
+</div>
+<div class="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-100 flex flex-col justify-between">
+<span class="text-[10px] font-medium text-slate-400 flex items-center justify-center gap-1">
+<i class="w-3 h-3 text-sky-500" data-lucide="droplet"></i> Water
+            </span>
+<p class="text-xs font-bold text-sky-600 mt-0.5">+250 ml</p>
+</div>
+</div>
+</section>
+<!-- END: DailyVitalsSummary -->
+<!-- BEGIN: AI Daily Narrative Banner -->
+<section class="bg-gradient-to-r from-blue-600 via-indigo-600 to-indigo-700 rounded-2xl p-4 text-white shadow-soft relative overflow-hidden" data-purpose="ai-summary-card">
+<div class="absolute -right-6 -bottom-6 w-24 h-24 rounded-full bg-white/10 blur-xl"></div>
+<div class="flex items-center gap-1.5 mb-1.5">
+<i class="w-3.5 h-3.5 text-blue-200" data-lucide="sparkles"></i>
+<span class="text-[11px] uppercase tracking-wider font-semibold text-blue-200">Today in Summary</span>
+</div>
+<h3 class="text-sm font-bold leading-snug">A day of inspiration and meals</h3>
+<p class="text-xs text-blue-100/90 mt-1 leading-relaxed">
+          I slept well, over 7 hours. Had an amazing meal at noon. Inspired by a book, I thought about how to motivate my team to learn, capped by a great workout.
+        </p>
+</section>
+<!-- END: AI Daily Narrative Banner -->
+<!-- BEGIN: TimelineFilterBar -->
+<div class="flex items-center justify-between pt-1">
+<div class="flex items-center gap-1.5 bg-slate-200/70 p-1 rounded-xl">
+<button class="px-3 py-1 bg-white text-slate-900 rounded-lg text-xs font-semibold shadow-xs">Today</button>
+<button class="px-2.5 py-1 text-slate-500 hover:text-slate-800 text-xs font-medium">Yesterday</button>
+<button class="px-2.5 py-1 text-slate-500 hover:text-slate-800 text-xs font-medium">Past 7d</button>
+</div>
+<div class="flex items-center gap-1">
+<span class="text-xs font-medium text-slate-400 mr-1">6 Entries</span>
+<button aria-label="Filter timeline" class="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+<i class="w-3.5 h-3.5" data-lucide="sliders-horizontal"></i>
+</button>
+</div>
+</div>
+<!-- END: TimelineFilterBar -->
+<!-- BEGIN: ChronologicalTimelineStream -->
+<section class="relative pl-6 space-y-4 before:content-[''] before:absolute before:top-3 before:bottom-3 before:left-[11px] before:w-[2px] before:bg-slate-250 before:bg-gradient-to-b before:from-emerald-400 before:via-blue-400 before:to-indigo-300" data-purpose="timeline-entries-container">
+<!-- TIMELINE ENTRY 1: 19:50 Workout & Form Check -->
+<article class="relative group">
+<!-- Timeline Rail Node -->
+<div class="absolute -left-[19px] top-3.5 w-3.5 h-3.5 rounded-full bg-emerald-500 ring-4 ring-[#fafbfc] border-2 border-white shadow-xs"></div>
+<div class="bg-white rounded-2xl p-3.5 shadow-card border border-slate-100 hover:border-slate-200 transition">
+<!-- Header: Time & Tags -->
+<div class="flex items-center justify-between mb-2">
+<div class="flex items-center gap-2">
+<span class="text-xs font-bold text-slate-800">19:50</span>
+<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
+<i class="w-3 h-3" data-lucide="dumbbell"></i> #workout
+                </span>
+<span class="inline-flex text-[11px] font-medium text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">
+                  Health
+                </span>
+</div>
+<button class="text-slate-400 hover:text-slate-600 p-1 text-xs flex items-center gap-0.5">
+<i class="w-3 h-3" data-lucide="pencil"></i>
+<span class="text-[10px]">Edit</span>
+</button>
+</div>
+<!-- Content -->
+<p class="text-xs leading-relaxed text-slate-700 font-medium">
+              Did cs4 <span class="text-blue-600 font-semibold">#Workout</span> and amazing form. Focused on core stability and controlled breathing throughout.
+            </p>
+</div>
+</article>
+<!-- TIMELINE ENTRY 2: 18:25 - 19:24 Location Visit & Rich Map Card (Hierarchy Fix) -->
+<article class="relative group">
+<!-- Timeline Rail Node (Travel/Place icon) -->
+<div class="absolute -left-[19px] top-3.5 w-3.5 h-3.5 rounded-full bg-blue-600 ring-4 ring-[#fafbfc] border-2 border-white shadow-xs flex items-center justify-center"></div>
+<div class="bg-white rounded-2xl overflow-hidden shadow-card border border-slate-100 hover:border-blue-200 transition">
+<!-- Location Card Header -->
+<div class="p-3.5 pb-2.5">
+<div class="flex items-start justify-between">
+<div>
+<div class="flex items-center gap-2">
+<span class="text-xs font-bold text-slate-800">18:25 – 19:24</span>
+<span class="text-[10px] font-semibold uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
+                      59m Active Stay
+                    </span>
+</div>
+<h3 class="text-sm font-bold text-slate-900 mt-1 flex items-center gap-1.5">
+                    Club Studio
+                    <span class="text-[11px] font-normal text-slate-400">· 2.1 km traveled</span>
+</h3>
+<p class="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+<i class="w-3 h-3 text-slate-400" data-lucide="map-pin"></i>
+                    Downtown Santa Monica, CA
+                  </p>
+</div>
+<!-- Google Timeline Link pill -->
+<button class="text-[11px] font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-0.5 bg-slate-50 px-2 py-1 rounded-lg border border-slate-200/70">
+<span>Timeline</span>
+<i class="w-3 h-3" data-lucide="arrow-up-right"></i>
+</button>
+</div>
+</div>
+<!-- Stylized Interactive Map Preview -->
+<div class="relative h-36 w-full map-pattern border-y border-slate-200/80 overflow-hidden flex items-center justify-center">
+<!-- Mock Road Vectors -->
+<svg class="absolute inset-0 w-full h-full stroke-white" fill="none" stroke-linecap="round" stroke-width="5">
+<path d="M-20 40 L160 70 L280 40 L450 90" stroke="#f1f5f9" stroke-width="12"></path>
+<path d="M-20 40 L160 70 L280 40 L450 90" stroke="#cbd5e1" stroke-width="4"></path>
+<path d="M160 0 L160 160" stroke="#ffffff" stroke-width="8"></path>
+<path d="M160 0 L160 160" stroke="#cbd5e1" stroke-width="3"></path>
+<path d="M60 140 L380 30" stroke="#94a3b8" stroke-dasharray="4 4" stroke-width="2"></path>
+</svg>
+<!-- Route Path Highlight -->
+<svg class="absolute inset-0 w-full h-full fill-none" stroke="#2563eb" stroke-linecap="round" stroke-linejoin="round" stroke-width="3">
+<path class="drop-shadow-sm" d="M40 120 Q 120 110 160 70 T 220 55"></path>
+</svg>
+<!-- Subtle Street Names -->
+<span class="absolute top-2 left-3 text-[9px] font-semibold text-slate-400 uppercase tracking-wider bg-white/70 px-1 rounded">Ocean Ave</span>
+<span class="absolute bottom-2 right-4 text-[9px] font-semibold text-slate-400 uppercase tracking-wider bg-white/70 px-1 rounded">Colorado Ave</span>
+<!-- Central Map Pin for Club Studio -->
+<div class="relative z-10 flex flex-col items-center animate-bounce-subtle">
+<div class="bg-blue-600 text-white p-2 rounded-full shadow-lg ring-4 ring-blue-200/70">
+<i class="w-4 h-4" data-lucide="dumbbell"></i>
+</div>
+<div class="mt-1 px-2 py-0.5 bg-slate-900/90 backdrop-blur-sm text-white rounded text-[10px] font-bold shadow-md">
+                  Club Studio
+                </div>
+</div>
+<!-- Map Overlay Button -->
+<div class="absolute bottom-2 left-2 z-10">
+<button class="bg-white/95 text-slate-700 text-[10px] font-semibold px-2 py-1 rounded-md shadow-xs border border-slate-200 flex items-center gap-1 hover:bg-white">
+<i class="w-3 h-3 text-blue-600" data-lucide="layers"></i> Route &amp; Trail
+                </button>
+</div>
+</div>
+<!-- Card Footer notes -->
+<div class="p-2.5 px-3.5 bg-slate-50/70 flex items-center justify-between text-[11px] text-slate-500">
+<span class="flex items-center gap-1">
+<i class="w-3 h-3 text-emerald-600" data-lucide="navigation-2"></i> Arrived via 12m drive
+              </span>
+<span class="font-medium text-slate-600">Avg Heart: 134 bpm</span>
+</div>
+</div>
+</article>
+<!-- TIMELINE ENTRY 3: 15:55 Reflections & Mood -->
+<article class="relative group">
+<div class="absolute -left-[19px] top-3.5 w-3.5 h-3.5 rounded-full bg-indigo-500 ring-4 ring-[#fafbfc] border-2 border-white shadow-xs"></div>
+<div class="bg-white rounded-2xl p-3.5 shadow-card border border-slate-100">
+<div class="flex items-center justify-between mb-2">
+<div class="flex items-center gap-2">
+<span class="text-xs font-bold text-slate-800">15:55</span>
+<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md">
+                  #reflection
+                </span>
+<span class="text-[11px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">Emotion</span>
+</div>
+<div class="flex items-center gap-1 text-amber-500 text-xs font-bold">
+<i class="w-3.5 h-3.5" data-lucide="smile"></i>
+<span>Mood: 3/5</span>
+</div>
+</div>
+<p class="text-xs text-slate-700 font-medium">
+              "This was great. Feeling centered after a busy midday check-in."
+            </p>
+</div>
+</article>
+<!-- TIMELINE ENTRY 4: 14:45 Voice Note & Structured Idea -->
+<article class="relative group">
+<div class="absolute -left-[19px] top-3.5 w-3.5 h-3.5 rounded-full bg-brand-500 ring-4 ring-[#fafbfc] border-2 border-white shadow-xs"></div>
+<div class="bg-white rounded-2xl p-3.5 shadow-card border border-slate-100">
+<!-- Header -->
+<div class="flex items-center justify-between mb-2">
+<div class="flex items-center gap-2">
+<span class="text-xs font-bold text-slate-800">14:45</span>
+<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md">
+<i class="w-3 h-3 text-blue-600" data-lucide="mic"></i> Voice Memo
+                </span>
+<span class="text-[11px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-md font-medium">#work</span>
+<span class="text-[11px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md font-medium">#idea</span>
+</div>
+<span class="text-[10px] text-slate-400 font-medium">0:42 recorded</span>
+</div>
+<!-- Voice Player Simulation Pill -->
+<div class="flex items-center gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 my-2.5">
+<button class="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-sm shrink-0 active:scale-95 transition">
+<i class="w-4 h-4 fill-current ml-0.5" data-lucide="play"></i>
+</button>
+<!-- Audio waveform mock -->
+<div class="flex-1 flex items-center gap-0.5 h-6">
+<div class="w-1 bg-blue-500 h-3 rounded-full"></div>
+<div class="w-1 bg-blue-500 h-5 rounded-full"></div>
+<div class="w-1 bg-blue-500 h-2 rounded-full"></div>
+<div class="w-1 bg-blue-600 h-6 rounded-full"></div>
+<div class="w-1 bg-blue-400 h-4 rounded-full"></div>
+<div class="w-1 bg-blue-500 h-5 rounded-full"></div>
+<div class="w-1 bg-slate-300 h-3 rounded-full"></div>
+<div class="w-1 bg-slate-300 h-4 rounded-full"></div>
+<div class="w-1 bg-slate-300 h-2 rounded-full"></div>
+<div class="w-1 bg-slate-300 h-5 rounded-full"></div>
+<div class="w-1 bg-slate-300 h-3 rounded-full"></div>
+<div class="w-1 bg-slate-300 h-1.5 rounded-full"></div>
+</div>
+<span class="text-[11px] font-mono text-slate-500">0:14</span>
+</div>
+<!-- Structured Q&A Content -->
+<div class="space-y-2 mt-2">
+<div class="bg-blue-50/40 rounded-xl p-2.5 border border-blue-100/50">
+<span class="text-[10px] font-bold uppercase tracking-wider text-blue-600 block">What is the idea?</span>
+<p class="text-xs text-slate-800 font-medium mt-0.5">
+                  The <span class="text-blue-600 font-semibold">#Idea</span> is that I need to inspire my employees to learn and have to put tasks on them so that they actually learn.
+                </p>
+</div>
+<div class="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+<span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">What inspired the idea?</span>
+<p class="text-xs text-slate-700 mt-0.5">
+                  The inspiration for the <span class="text-blue-600 font-semibold">#Idea</span> came from reading a book during the midday break.
+                </p>
+</div>
+</div>
+<!-- Attached Location tag -->
+<div class="mt-2.5 flex items-center gap-1.5 text-[11px] text-slate-400 pt-2 border-t border-slate-100">
+<i class="w-3 h-3 text-slate-400" data-lucide="map-pin"></i>
+<span class="truncate">3300 Vía Dolce, Marina Del Rey, CA 90292</span>
+</div>
+</div>
+</article>
+<!-- TIMELINE ENTRY 5: 12:00 Lunch & Energy -->
+<article class="relative group">
+<div class="absolute -left-[19px] top-3.5 w-3.5 h-3.5 rounded-full bg-amber-500 ring-4 ring-[#fafbfc] border-2 border-white shadow-xs"></div>
+<div class="bg-white rounded-2xl p-3.5 shadow-card border border-slate-100">
+<div class="flex items-center justify-between mb-1.5">
+<div class="flex items-center gap-2">
+<span class="text-xs font-bold text-slate-800">12:00</span>
+<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">
+<i class="w-3 h-3" data-lucide="utensils"></i> #meal
+                </span>
+<span class="text-[11px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">Nutrition</span>
+</div>
+<span class="text-[10px] text-slate-400">Lunch</span>
+</div>
+<p class="text-xs text-slate-700 font-medium">
+              The <span class="text-blue-600 font-semibold">#Meal</span> was amazing. Salmon salad bowl with avocado and sparkling lemon water. Felt energized after.
+            </p>
+<div class="mt-2 flex items-center gap-1.5 text-[11px] text-slate-400">
+<i class="w-3 h-3 text-slate-400" data-lucide="map-pin"></i>
+<span>Marina Del Rey, CA</span>
+</div>
+</div>
+</article>
+<!-- TIMELINE ENTRY 6: 07:01 Morning Sleep Wake-up Anchor -->
+<article class="relative group">
+<div class="absolute -left-[19px] top-3.5 w-3.5 h-3.5 rounded-full bg-indigo-400 ring-4 ring-[#fafbfc] border-2 border-white shadow-xs"></div>
+<div class="bg-slate-50/80 rounded-2xl p-3 shadow-xs border border-slate-200/60 flex items-center justify-between">
+<div class="flex items-center gap-2.5">
+<div class="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+<i class="w-4 h-4" data-lucide="bed"></i>
+</div>
+<div>
+<div class="flex items-center gap-2">
+<span class="text-xs font-bold text-slate-800">07:01</span>
+<span class="text-xs font-bold text-indigo-950">7.8h slept</span>
+</div>
+<p class="text-[11px] text-slate-500 mt-0.5">
+                  23:16 → 07:01 · 1h 00m deep sleep
+                </p>
+</div>
+</div>
+<div class="flex items-center gap-1 text-sm bg-white px-2 py-1 rounded-lg border border-slate-200/60">
+<span>😌</span>
+<span>⚡️</span>
+</div>
+</div>
+</article>
+</section>
+<!-- END: ChronologicalTimelineStream -->
+</main>
+<!-- END: MainContent -->
+<!-- BEGIN: SpeedFirstVoiceCaptureDock -->
+<nav class="fixed bottom-0 left-0 right-0 max-w-md mx-auto z-40 bg-white/95 backdrop-blur-lg border-t border-slate-200/80 px-4 py-2 flex items-center justify-between">
+<!-- Nav Item 1: Timeline -->
+<button class="flex flex-col items-center gap-0.5 py-1 text-blue-600 font-bold w-14">
+<i class="w-5 h-5" data-lucide="clock"></i>
+<span class="text-[10px]">Timeline</span>
+</button>
+<!-- Nav Item 2: Personal Check-ins -->
+<button class="flex flex-col items-center gap-0.5 py-1 text-slate-400 hover:text-slate-600 font-medium w-14">
+<i class="w-5 h-5" data-lucide="user"></i>
+<span class="text-[10px]">Personal</span>
+</button>
+<!-- Center Voice FAB (Speed-First Capture) -->
+<div class="relative -top-5 flex flex-col items-center">
+<button aria-label="Hold or tap to record voice entry" class="relative group flex items-center justify-center w-14 h-14 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-fab active:scale-95 transition-all duration-150 ring-4 ring-white">
+<i class="w-6 h-6 stroke-[2.2]" data-lucide="mic"></i>
+<!-- Notification / Unanswered prompt badge -->
+<span class="absolute -top-1 -right-1 w-5 h-5 bg-rose-500 text-white font-bold text-[10px] rounded-full flex items-center justify-center ring-2 ring-white">
+            4
+          </span>
+</button>
+<span class="text-[9px] font-bold text-slate-500 mt-1 uppercase tracking-tight">Record</span>
+</div>
+<!-- Nav Item 3: Professional / Work -->
+<button class="flex flex-col items-center gap-0.5 py-1 text-slate-400 hover:text-slate-600 font-medium w-14">
+<i class="w-5 h-5" data-lucide="briefcase"></i>
+<span class="text-[10px]">Work</span>
+</button>
+<!-- Nav Item 4: Analytics / Insights -->
+<button class="flex flex-col items-center gap-0.5 py-1 text-slate-400 hover:text-slate-600 font-medium w-14">
+<i class="w-5 h-5" data-lucide="bar-chart-2"></i>
+<span class="text-[10px]">Insights</span>
+</button>
+</nav>
+<!-- END: SpeedFirstVoiceCaptureDock -->
+</div>
+<!-- END: MobileDeviceFrame -->
+<!-- BEGIN: ScriptInitializations -->
+<script data-purpose="icon-renderer">
+    // Initialize Lucide icons on document load
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+    });
+  </script>
+<!-- END: ScriptInitializations -->
+</body></html>

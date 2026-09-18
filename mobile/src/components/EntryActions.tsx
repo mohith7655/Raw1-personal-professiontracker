@@ -1,8 +1,9 @@
 import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { isClockTime, isDayKey, shortDate } from '../lib/date';
-import { dueTone, earlyLabel, owedLabel } from '../lib/deadline';
+import { dueTone, owedLabel } from '../lib/deadline';
 import {
   captureEntryLocation,
   placeAt,
@@ -14,14 +15,12 @@ import { sourceMark, type TimelineEvent } from '../lib/timeline';
 import { uuid } from '../lib/uuid';
 import { armDeadline, cancelDeadline, cancelFollowUp } from '../notify';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, lift, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import {
   ENERGY_FACES,
   ENERGY_WORDS,
   MOOD_FACES,
   MOOD_WORDS,
-  PRIORITY_LABEL,
-  repeatLabel,
   categoriesOf,
   tagsIn,
   type ChecklistItem,
@@ -29,6 +28,7 @@ import {
 } from '../types';
 import { joinDraft } from '../voice';
 import { Checkbox } from './Checkbox';
+import { BottomSheet } from './BottomSheet';
 import { DueSheet } from './DueSheet';
 import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
@@ -47,8 +47,9 @@ import { toast } from './Toast';
  * a journal you stop trusting is one you stop writing in.
  *
  * A sheet rather than a popover menu, because the commonest action here is
- * editing the words and a popover has nowhere to put a text field. The words
- * are the first thing in it and everything else is underneath.
+ * editing the words and a popover has nowhere to put a text field. Filing is
+ * first, so the category and tags are never hidden behind a second tab; the
+ * entry's words and less-frequent properties follow beneath it.
  */
 /**
  * The kinds that can produce a task.
@@ -187,6 +188,7 @@ export function EntryActions({
    */
   const [owed, setOwed] = React.useState<Dated>(() => owedOf(record));
   const [asking, setAsking] = React.useState(false);
+  const deadlineTone = owed.due !== undefined ? dueTone(owed.due) : undefined;
 
   const wordsChanged = editable && draft.trim().length > 0 && draft.trim() !== event.title;
   const asideChanged =
@@ -328,18 +330,10 @@ export function EntryActions({
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.root}>
-        <Pressable
-          style={styles.scrim}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-        />
-
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
-          <View style={styles.grip} />
-
+    <BottomSheet
+      onClose={onClose}
+      sheetStyle={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}
+    >
           <View style={styles.head}>
             <Text style={styles.kind}>{event.kind}</Text>
             <Text style={styles.when}>
@@ -396,6 +390,34 @@ export function EntryActions({
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
+            {/* Filing is the first decision on every editable object. It used
+                to live below date and location on a second tab, so the two
+                things that give an entry its home were the least visible part
+                of this editor. The remaining properties stay below the words
+                in their own tab. */}
+            {objectKind && (
+              <View style={styles.propertiesBlock}>
+                <Text style={styles.noteLabel}>FILED UNDER</Text>
+                <FilingPicker
+                  categories={categories}
+                  tags={offeredTags(vocabulary)}
+                  categoryId={chosenCategory(state, tagIds)}
+                  tagIds={tagIds}
+                  locked={false}
+                  requireCategoryForTags
+                  onCategory={(categoryId) => setTagIds(withCategory(state, tagIds, categoryId))}
+                  onToggleTag={(tagId) =>
+                    setTagIds((ids) =>
+                      ids.includes(tagId)
+                        ? ids.filter((current) => current !== tagId)
+                        : [...ids, tagId],
+                    )
+                  }
+                  onCreateTag={(label) => makeLabel(label, chosenCategory(state, tagIds))}
+                />
+              </View>
+            )}
+
             {(!objectKind || tab === 'content') && (editable ? (
               <TextInput
                 value={draft}
@@ -598,24 +620,6 @@ export function EntryActions({
                     {locating ? 'Finding current location…' : 'Use current location'}
                   </Text>
                 </Pressable>
-                <Text style={styles.noteLabel}>FILED UNDER</Text>
-                <FilingPicker
-                  categories={categories}
-                  tags={offeredTags(vocabulary)}
-                  categoryId={chosenCategory(state, tagIds)}
-                  tagIds={tagIds}
-                  locked={false}
-                  requireCategoryForTags
-                  onCategory={(categoryId) => setTagIds(withCategory(state, tagIds, categoryId))}
-                  onToggleTag={(tagId) =>
-                    setTagIds((ids) =>
-                      ids.includes(tagId)
-                        ? ids.filter((current) => current !== tagId)
-                        : [...ids, tagId],
-                    )
-                  }
-                  onCreateTag={(label) => makeLabel(label, chosenCategory(state, tagIds))}
-                />
               </View>
             )}
 
@@ -634,34 +638,16 @@ export function EntryActions({
                     ? `Due ${owedLabel(owed)} — change when it is owed`
                     : 'Set when it is owed'
                 }
-                style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.dueAction,
+                  deadlineTone && styles[`dueAction_${deadlineTone}`],
+                  pressed && styles.pressed,
+                ]}
               >
-                <Text style={styles.actionGlyph}>🕒</Text>
-                <View style={styles.owedBody}>
-                  <Text
-                    style={[
-                      styles.actionText,
-                      owed.due !== undefined && styles[`owed_${dueTone(owed.due)}`],
-                    ]}
-                  >
-                    {owed.due !== undefined ? `Due ${owedLabel(owed)}` : 'Set when it is owed'}
-                  </Text>
-                  {/* The promises underneath the hour, where there are any.
-                      A bell and a repeat are the difference between a note to
-                      yourself and something the phone will say out loud, and
-                      neither is visible from the hour alone. */}
-                  {(!!owed.early || !!owed.repeat || !!owed.priority) && (
-                    <Text style={styles.owedNote}>
-                      {[
-                        owed.early ? earlyLabel(owed.early) : '',
-                        owed.repeat ? repeatLabel(owed.repeat) : '',
-                        owed.priority ? `${PRIORITY_LABEL[owed.priority]} priority` : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                  )}
-                </View>
+                <DeadlineGlyph
+                  tint={deadlineTone === 'overdue' ? color.overdue : color.primaryInk}
+                  set={owed.due !== undefined}
+                />
               </Pressable>
             )}
 
@@ -722,9 +708,6 @@ export function EntryActions({
               <Text style={styles.primaryText}>{changed ? 'Save changes' : 'Done'}</Text>
             </Pressable>
           </View>
-        </View>
-      </View>
-
       {/* The same sheet the composer and the assistant open. Staged: what it
           hands back is written by this sheet's own Save. */}
       {asking && (
@@ -734,7 +717,24 @@ export function EntryActions({
           onClose={() => setAsking(false)}
         />
       )}
-    </Modal>
+    </BottomSheet>
+  );
+}
+
+/** Lucide-style calendar-check, matching the timeline reference's icon treatment. */
+function DeadlineGlyph({ tint, set }: { tint: string; set: boolean }) {
+  const line = {
+    stroke: tint,
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    fill: 'none',
+  };
+  return (
+    <Svg width={22} height={22} viewBox="0 0 24 24">
+      <Path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" {...line} />
+      {set && <Path d="m8.5 14 2.1 2.1 4.9-5" {...line} />}
+    </Svg>
   );
 }
 
@@ -750,24 +750,10 @@ export function EntryActions({
 const EDITABLE = new Set(['Meal', 'Person', 'Idea', 'Task', 'Meeting', 'Emotion']);
 
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(17, 24, 39, 0.42)' },
   sheet: {
     backgroundColor: color.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
     paddingHorizontal: 16,
-    paddingTop: 8,
     maxHeight: '82%',
-    ...lift.float,
-  },
-  grip: {
-    alignSelf: 'center',
-    width: 36,
-    height: 4,
-    borderRadius: radius.full,
-    backgroundColor: color.line,
-    marginBottom: 12,
   },
 
   head: { flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingBottom: 12 },
@@ -812,14 +798,22 @@ const styles = StyleSheet.create({
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
   },
-  /** The deadline row's two lines: the hour, and what hangs off it. */
-  owedBody: { flex: 1, gap: 2 },
-  owedNote: { ...type.small, fontSize: 11, color: color.inkSoft },
-  owed_overdue: { color: color.overdue },
-  owed_today: { color: color.late },
-  owed_soon: { color: color.ink },
-  owed_later: { color: color.ink },
-
+  /** The timeline reference uses a quiet, circular Lucide icon action. */
+  dueAction: {
+    alignSelf: 'flex-start',
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    backgroundColor: color.card,
+  },
+  dueAction_overdue: { borderColor: color.overdue, backgroundColor: color.dangerSoft },
+  dueAction_today: { borderColor: color.late, backgroundColor: color.sunken },
+  dueAction_soon: { borderColor: color.primary, backgroundColor: color.primaryFixed },
+  dueAction_later: { borderColor: color.line, backgroundColor: color.card },
   /** The two scales, spaced so each reads as its own row of faces. */
   feelBlock: { gap: 10 },
   noteBlock: { gap: 6 },

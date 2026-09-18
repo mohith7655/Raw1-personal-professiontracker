@@ -50,6 +50,8 @@ export const color = {
   sunken: '#eef0f2',
   /** The palest wash of the accent — a tint, where `primaryFixed` is a fill. */
   primarySoft: '#eff6ff',
+  /** The single dimmed layer behind an app-owned popup. */
+  modalScrim: 'rgba(17, 24, 39, 0.42)',
 
   ink: '#111827',
   inkSoft: '#6b7280',

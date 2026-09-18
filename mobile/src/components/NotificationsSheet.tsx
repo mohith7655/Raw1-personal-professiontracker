@@ -7,6 +7,7 @@ import { dayKey, rowDate } from '../lib/date';
 import { settleTask } from '../notify';
 import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
+import { BottomSheet } from './BottomSheet';
 
 /**
  * What was asked, and never answered.
@@ -88,17 +89,14 @@ export function NotificationsSheet({
   };
 
   return (
-    <View style={styles.root}>
-      <Pressable
-        style={styles.scrim}
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Close notifications"
-      />
-
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
-        <View style={styles.grip} />
-
+    <BottomSheet
+      embedded
+      showScrim
+      layer={80}
+      onClose={onClose}
+      closeLabel="Close notifications"
+      sheetStyle={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}
+    >
         <View style={styles.head}>
           <Text style={type.h3}>Not answered</Text>
           <View style={styles.headRight}>
@@ -173,8 +171,7 @@ export function NotificationsSheet({
             ) : null}
           </ScrollView>
         )}
-      </View>
-    </View>
+    </BottomSheet>
   );
 }
 
@@ -298,26 +295,12 @@ const styles = StyleSheet.create({
   clearTextArmed: { color: color.overdue },
   skip: { paddingHorizontal: 8, paddingVertical: 4 },
   skipText: { ...type.eyebrow, fontSize: 11, color: color.inkFaint },
-  root: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 80 },
-  scrim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.35)' },
   sheet: {
     // Capped rather than sized to its content: a week of missed check-ins is
     // taller than the screen, and a sheet that grows past the top edge takes
     // its own scroller off with it.
     maxHeight: '76%',
-    backgroundColor: color.card,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
     paddingHorizontal: 16,
-    paddingTop: 10,
-  },
-  grip: {
-    width: 38,
-    height: 4,
-    borderRadius: radius.full,
-    backgroundColor: color.line,
-    alignSelf: 'center',
-    marginBottom: 10,
   },
 
   head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },

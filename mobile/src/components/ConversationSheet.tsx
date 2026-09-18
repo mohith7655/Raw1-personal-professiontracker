@@ -1,6 +1,7 @@
 import React from 'react';
-import { Animated, StyleSheet, useWindowDimensions, View } from 'react-native';
-import { lift, radius, TRANSITION_MS } from '../theme';
+import { Animated, useWindowDimensions } from 'react-native';
+import { TRANSITION_MS } from '../theme';
+import { BottomSheet } from './BottomSheet';
 
 /** The fraction of the screen a new conversation occupies. */
 const COMPACT_RATIO = 0.5;
@@ -18,9 +19,14 @@ const MAX_DEPTH = 6;
  * a text measurement: text wrapping must make a scroll view scroll, not make
  * a single long sentence unexpectedly cover the app.
  */
-export function conversationSheetHeight(viewportHeight: number, depth: number): number {
+export function conversationSheetHeight(
+  viewportHeight: number,
+  depth: number,
+  compactRatio = COMPACT_RATIO,
+): number {
   const boundedDepth = Math.max(0, Math.min(MAX_DEPTH, Math.floor(depth)));
-  const ratio = Math.min(MAX_RATIO, COMPACT_RATIO + boundedDepth * GROWTH_RATIO);
+  const startingRatio = Math.max(0, Math.min(MAX_RATIO, compactRatio));
+  const ratio = Math.min(MAX_RATIO, startingRatio + boundedDepth * GROWTH_RATIO);
   return Math.round(viewportHeight * ratio);
 }
 
@@ -32,12 +38,15 @@ export function conversationSheetHeight(viewportHeight: number, depth: number): 
 export function ConversationSheet({
   depth,
   children,
+  compactRatio,
 }: {
   depth: number;
   children: React.ReactNode;
+  /** A dense editor can start shorter without changing conversation screens. */
+  compactRatio?: number;
 }) {
   const { height: viewportHeight } = useWindowDimensions();
-  const targetHeight = conversationSheetHeight(viewportHeight, depth);
+  const targetHeight = conversationSheetHeight(viewportHeight, depth, compactRatio);
   const animatedHeight = React.useRef(new Animated.Value(targetHeight)).current;
 
   React.useEffect(() => {
@@ -49,23 +58,8 @@ export function ConversationSheet({
   }, [animatedHeight, targetHeight]);
 
   return (
-    <View style={styles.overlay}>
-      <Animated.View style={[styles.sheet, { height: animatedHeight }]}>{children}</Animated.View>
-    </View>
+    <BottomSheet embedded sheetStyle={{ height: animatedHeight }}>
+      {children}
+    </BottomSheet>
   );
 }
-
-const styles = StyleSheet.create({
-  /** Covers the app so its controls cannot be used behind a live conversation. */
-  overlay: {
-    ...StyleSheet.absoluteFill,
-    justifyContent: 'flex-end',
-    zIndex: 30,
-  },
-  sheet: {
-    overflow: 'hidden',
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    ...lift.float,
-  },
-});

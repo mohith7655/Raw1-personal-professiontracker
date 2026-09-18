@@ -77,7 +77,11 @@ export function ScreenHeader({ title, onBack, compact, right }: Props) {
     <View
       {...(pull?.panHandlers ?? {})}
       accessibilityHint={onBack ? 'Pull this header down to go back.' : undefined}
-      style={[styles.header, { paddingTop: insets.top + 16 }]}
+      style={[
+        styles.header,
+        compact && styles.compactHeader,
+        { paddingTop: insets.top + (compact ? 10 : 16) },
+      ]}
     >
       {onBack ? (
         <Pressable onPress={onBack} hitSlop={14} accessibilityRole="button" accessibilityLabel="Back">
@@ -128,6 +132,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.line,
   },
+  /** Interview runs keep the question and answer controls in view on a phone. */
+  compactHeader: { gap: 10, paddingBottom: 10 },
   // Lets a long title give way to the trailing control rather than push it off.
   title: { flexShrink: 1 },
   right: { marginLeft: 'auto', paddingLeft: 12 },

@@ -10,4 +10,9 @@ describe('conversationSheetHeight', () => {
     expect(conversationSheetHeight(1000, 6)).toBe(920);
     expect(conversationSheetHeight(1000, 20)).toBe(920);
   });
+
+  it('lets a compact editor start shorter without changing its growth step', () => {
+    expect(conversationSheetHeight(1000, 0, 0.42)).toBe(420);
+    expect(conversationSheetHeight(1000, 1, 0.42)).toBe(500);
+  });
 });

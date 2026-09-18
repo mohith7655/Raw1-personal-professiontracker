@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { clockLabel, dayKey, fromMinutes } from '../lib/date';
@@ -16,7 +16,7 @@ import {
   splitDue,
 } from '../lib/deadline';
 import { addMonths, monthGrid, monthLabel, WEEKDAYS } from '../lib/month';
-import { color, font, hairline, lift, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import {
   PRIORITIES,
   PRIORITY_LABEL,
@@ -31,6 +31,7 @@ import {
   type RepeatUnit,
 } from '../types';
 import { TimePicker } from './TimePicker';
+import { BottomSheet } from './BottomSheet';
 
 /**
  * One sheet for everything a deadline is, opened from everywhere one is set.
@@ -137,18 +138,12 @@ export function DueSheet({
   const tone = draft.due !== undefined ? dueTone(draft.due) : null;
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.root}>
-        <Pressable
-          style={styles.scrim}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close without changing the deadline"
-        />
-
-        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
-          <View style={styles.grip} />
-
+    <BottomSheet
+      animationType="slide"
+      onClose={onClose}
+      closeLabel="Close without changing the deadline"
+      sheetStyle={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
+    >
           <View style={styles.head}>
             <Text style={styles.title}>{title}</Text>
             {draft.due !== undefined && (
@@ -468,9 +463,6 @@ export function DueSheet({
               <Text style={styles.primaryText}>Done</Text>
             </Pressable>
           </View>
-        </View>
-      </View>
-
       {clock && (
         <TimePicker
           title="The hour it is owed"
@@ -484,7 +476,7 @@ export function DueSheet({
           }}
         />
       )}
-    </Modal>
+    </BottomSheet>
   );
 }
 
@@ -808,24 +800,9 @@ const Arrow = ({ direction, faded }: { direction: 'left' | 'right'; faded?: bool
 );
 
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(17,24,39,0.42)' },
   sheet: {
-    backgroundColor: color.card,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
     paddingHorizontal: 16,
-    paddingTop: 8,
     maxHeight: '86%',
-    ...lift.float,
-  },
-  grip: {
-    alignSelf: 'center',
-    width: 36,
-    height: 4,
-    borderRadius: radius.full,
-    backgroundColor: color.line,
-    marginBottom: 10,
   },
 
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },

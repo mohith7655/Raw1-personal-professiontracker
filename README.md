@@ -363,8 +363,10 @@ it, and renaming the channel would register a second one beside the first.
 
 ## Design notes
 
-- Sharp corners everywhere (4px only on buttons), 1px borders, and no drop
-  shadows at all.
+- App-owned popups share one bottom-sheet frame: a dimmed context, a small side
+  gutter, a rounded raised panel and a centred grip. The entry editor, deadline
+  picker, conversations, notifications and timeline responses then supply only
+  the controls inside it.
 - Charts are hand-drawn SVG at 1px stroke — no fills, no gradients, no chart
   library.
 - Larken and Switzer are licensed faces and are not bundled. **Fraunces** and

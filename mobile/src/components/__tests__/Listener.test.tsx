@@ -98,7 +98,8 @@ describe('listening for one answer', () => {
     await listen(jest.fn());
 
     expect(mockRecorder.record).toHaveBeenCalled();
-    expect(screen.getByText('Listening')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Listening')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Stop recording')).toBeOnTheScreen();
   });
 
   it('hands over the words once the room has been quiet long enough', async () => {
@@ -123,7 +124,7 @@ describe('listening for one answer', () => {
     await tick(-90, PAUSE - 200);
 
     expect(heard).not.toHaveBeenCalled();
-    expect(screen.getByText('Listening')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Listening')).toBeOnTheScreen();
   });
 
   it('says nothing was heard rather than nothing at all', async () => {

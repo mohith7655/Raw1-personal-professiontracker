@@ -12,7 +12,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConversationEntryTools } from '../components/ConversationEntryTools';
 import { FilingPicker } from '../components/FilingPicker';
 import { Listener } from '../components/Listener';
-import { MicButton } from '../components/MicButton';
 import { DueSheet } from '../components/DueSheet';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { TalkField, TalkLine, talk } from '../components/Talk';
@@ -662,12 +661,11 @@ export function InterviewScreen({
             </Text>
           )}
 
-          {/* What this is going to be, answerable at any point rather than
-              only on the card at the end — see `ConversationEntryTools`. Above the
-              microphone, because it is about what is being said into it, and
-              because a row of chips between the microphone and the field
-              would separate the two ways of answering the same question. */}
+          {/* Filing stays visible while a question is answered, so the category
+              and tags are always seen with the words they will file. The
+              secondary actions follow the reply field below. */}
           <ConversationEntryTools
+            section="filing"
             kind={kind}
             home={template.type}
             onKind={setKind}
@@ -733,6 +731,24 @@ export function InterviewScreen({
               setSpeaking(false);
               setEar((open) => (open ?? 0) + 1);
             }}
+          />
+
+          {/* These choices concern the completed answer, rather than filing it:
+              put them immediately beneath the type-and-mic row, in their own
+              section, so they no longer break the response from its controls. */}
+          <ConversationEntryTools
+            section="actions"
+            kind={kind}
+            home={template.type}
+            onKind={setKind}
+            owed={owed}
+            onOwed={setOwed}
+            tagIds={tagIds}
+            onTagIds={setTagIds}
+            place={place}
+            locating={locating}
+            onLocate={locate}
+            onClearPlace={() => setPlace(null)}
           />
 
           {/* A way out that keeps what was said. Leaving by the back arrow

@@ -29,6 +29,7 @@ export function ConversationEntryTools({
   locating,
   onLocate,
   onClearPlace,
+  section = 'all',
 }: {
   kind: EntryType;
   home: EntryType;
@@ -41,6 +42,8 @@ export function ConversationEntryTools({
   locating: boolean;
   onLocate: () => void | Promise<void>;
   onClearPlace: () => void;
+  /** Filing stays near the conversation; actions can sit beneath its reply field. */
+  section?: 'actions' | 'filing' | 'all';
 }) {
   const state = useStore();
   const [dueOpen, setDueOpen] = React.useState(false);
@@ -52,71 +55,77 @@ export function ConversationEntryTools({
 
   return (
     <>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.row}
-      >
-        {OWEABLE.has(kind) && (
-          <Tool
-            glyph="clock"
-            label={dated ? owedLabel(owed) : 'Deadline'}
-            on={dated}
-            accessibilityLabel={dated ? `Due ${owedLabel(owed)} — change it` : 'Set when this is owed'}
-            onPress={() => setDueOpen(true)}
+      {section !== 'filing' && (
+        <>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.row}
+          >
+            {OWEABLE.has(kind) && (
+              <Tool
+                glyph="clock"
+                label={dated ? owedLabel(owed) : 'Deadline'}
+                on={dated}
+                accessibilityLabel={dated ? `Due ${owedLabel(owed)} — change it` : 'Set when this is owed'}
+                onPress={() => setDueOpen(true)}
+              />
+            )}
+
+            <Tool
+              glyph="task"
+              label="Task"
+              on={task}
+              accessibilityLabel={
+                task
+                  ? `Filing as a task — file as ${TYPE_LABEL[home].toLowerCase()} instead`
+                  : 'File this as a task'
+              }
+              onPress={() => onKind(task ? home : 'task')}
+            />
+
+            <Tool
+              glyph="pin"
+              label={locating ? 'Finding' : place?.label ?? 'Place'}
+              on={locating || !!place}
+              accessibilityLabel={
+                locating
+                  ? 'Finding your current location'
+                  : place
+                    ? `Location ${place.label} saved — clear it`
+                    : 'Save your current location'
+              }
+              onPress={() => {
+                if (place) onClearPlace();
+                else void onLocate();
+              }}
+            />
+          </ScrollView>
+
+          {dueOpen && <DueSheet value={owed} onChange={onOwed} onClose={() => setDueOpen(false)} />}
+        </>
+      )}
+
+      {section !== 'actions' && (
+        <View style={styles.filing}>
+          <FilingPicker
+            categories={categories}
+            tags={offeredTags(vocabulary)}
+            categoryId={categoryId}
+            tagIds={tagIds}
+            onCategory={(next) => onTagIds(withCategory(state, tagIds, next))}
+            onToggleTag={(tagId) =>
+              onTagIds(
+                tagIds.includes(tagId) ? tagIds.filter((id) => id !== tagId) : [...tagIds, tagId],
+              )
+            }
+            onCreateTag={(label) => makeLabel(label, categoryId)}
+            locked={false}
+            alwaysOpen
           />
-        )}
-
-        <Tool
-          glyph="task"
-          label="Task"
-          on={task}
-          accessibilityLabel={
-            task
-              ? `Filing as a task — file as ${TYPE_LABEL[home].toLowerCase()} instead`
-              : 'File this as a task'
-          }
-          onPress={() => onKind(task ? home : 'task')}
-        />
-
-        <Tool
-          glyph="pin"
-          label={locating ? 'Finding' : place?.label ?? 'Place'}
-          on={locating || !!place}
-          accessibilityLabel={
-            locating
-              ? 'Finding your current location'
-              : place
-                ? `Location ${place.label} saved — clear it`
-                : 'Save your current location'
-          }
-          onPress={() => {
-            if (place) onClearPlace();
-            else void onLocate();
-          }}
-        />
-      </ScrollView>
-
-      {dueOpen && <DueSheet value={owed} onChange={onOwed} onClose={() => setDueOpen(false)} />}
-
-      <View style={styles.filing}>
-        <FilingPicker
-          categories={categories}
-          tags={offeredTags(vocabulary)}
-          categoryId={categoryId}
-          tagIds={tagIds}
-          onCategory={(next) => onTagIds(withCategory(state, tagIds, next))}
-          onToggleTag={(tagId) =>
-            onTagIds(
-              tagIds.includes(tagId) ? tagIds.filter((id) => id !== tagId) : [...tagIds, tagId],
-            )
-          }
-          onCreateTag={(label) => makeLabel(label, categoryId)}
-          locked={false}
-          alwaysOpen
-        />
-      </View>
+        </View>
+      )}
     </>
   );
 }

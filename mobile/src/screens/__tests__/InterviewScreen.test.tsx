@@ -737,6 +737,11 @@ describe('what it is going to be, decided mid-run', () => {
     expect(screen.getByLabelText('Save your current location')).toBeOnTheScreen();
     expect(screen.getByTestId('filing-lane')).toBeOnTheScreen();
     expect(screen.getByText('Tags')).toBeOnTheScreen();
+
+    // Filing stays with the conversation, while the deadline/task/place row
+    // starts the section immediately below the reply field and its microphone.
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.indexOf('Answer this question')).toBeLessThan(drawn.indexOf('Set when this is owed'));
   });
 
   it('files as a task when the run turned out to be one', async () => {

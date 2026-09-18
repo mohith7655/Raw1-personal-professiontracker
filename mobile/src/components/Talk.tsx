@@ -167,7 +167,7 @@ export function TalkField({
               pressed && styles.pressed,
             ]}
           >
-            <MicGlyph size={19} tint={color.onAccent} weight={2} />
+            <MicGlyph size={17} tint={color.onAccent} weight={2} />
           </Pressable>
         )}
         <Pressable
@@ -197,16 +197,16 @@ export const talk = StyleSheet.create({
   bodyInner: { padding: 20, gap: 10 },
   thinking: { paddingVertical: 12, alignItems: 'flex-start' },
   foot: {
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 8,
     borderTopWidth: hairline.borderWidth,
     borderTopColor: color.line,
     backgroundColor: color.card,
   },
   /** A quiet word at the foot: why the voice is silent, or a way out. */
   aside: { ...type.small, fontSize: 11, color: color.inkFaint },
-  quiet: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
+  quiet: { alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 12 },
   quietText: { ...type.small, fontFamily: font.semibold, color: color.inkSoft },
 });
 
@@ -247,8 +247,8 @@ const styles = StyleSheet.create({
    * the row reads as one control rather than three stacked sizes.
    */
   mic: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -256,20 +256,20 @@ const styles = StyleSheet.create({
   },
   micOff: { backgroundColor: color.inkFaint },
 
-  typed: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  typed: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   input: {
     flex: 1,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
     borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     ...type.body,
     color: color.ink,
   },
   send: {
-    paddingHorizontal: 16,
-    paddingVertical: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
     borderRadius: radius.lg,
     backgroundColor: color.primary,
   },

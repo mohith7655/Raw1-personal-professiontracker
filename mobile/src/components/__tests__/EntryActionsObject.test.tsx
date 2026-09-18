@@ -43,16 +43,17 @@ describe('an existing journal entry as an object', () => {
     );
   });
 
-  it('separates editable content from filing properties', async () => {
+  it('keeps filing first and the supporting properties below it', async () => {
     actions.addIdea('Plan the launch');
     const work = actions.addTag('Work', 'box', '#111')!;
     const event = buildTimeline(getState()).find((item) => item.kind === 'Idea')!;
     await render(<EntryActions event={event} onClose={() => {}} />);
 
+    expect(screen.getByText('FILED UNDER')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Category Work')).toBeOnTheScreen();
     expect(screen.getByLabelText('Additional note')).toBeOnTheScreen();
     await fireEvent.press(screen.getByText('Properties'));
 
-    expect(screen.getByText('FILED UNDER')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Additional note')).not.toBeOnTheScreen();
 
     await fireEvent.changeText(screen.getByLabelText('Entry date'), '2026-10-01');

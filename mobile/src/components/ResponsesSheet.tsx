@@ -1,8 +1,9 @@
 import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KIND_DOMAIN, type TimelineEvent } from '../lib/timeline';
 import { color, font, hairline, radius, type } from '../theme';
+import { BottomSheet } from './BottomSheet';
 
 /**
  * What a day's questions actually got answered with.
@@ -31,87 +32,61 @@ export function ResponsesSheet({
   const insets = useSafeAreaInsets();
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.root}>
-        <Pressable
-          style={styles.scrim}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-        />
+    <BottomSheet onClose={onClose} sheetStyle={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+      <Text style={styles.title}>{title}</Text>
 
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
-          <View style={styles.grip} />
-          <Text style={styles.title}>{title}</Text>
-
-          {events.length === 0 ? (
-            <Text style={styles.empty}>
-              Nothing recorded yet. Answers filed today land here, whether they came from a
-              check-in, the microphone, or the sheet.
-            </Text>
-          ) : (
-            <ScrollView
-              style={styles.list}
-              contentContainerStyle={styles.listContent}
-              showsVerticalScrollIndicator={false}
-            >
-              {events.map((event) => (
-                <View key={event.id} style={styles.row}>
-                  {/* An all-day entry has no clock time — a dash rather than a
-                      blank, so the column still reads as a column. */}
-                  <Text style={styles.time}>{event.time || '—'}</Text>
-                  <View style={styles.rowText}>
-                    <Text style={styles.rowTitle}>{event.title}</Text>
-                    {event.detail ? (
-                      <Text style={styles.rowDetail} numberOfLines={2}>
-                        {event.detail}
-                      </Text>
-                    ) : null}
-                  </View>
-                  <Text
-                    style={[
-                      styles.kind,
-                      { color: KIND_DOMAIN[event.kind] === 'personal' ? color.primary : color.secondary },
-                    ]}
-                  >
-                    {event.kind}
+      {events.length === 0 ? (
+        <Text style={styles.empty}>
+          Nothing recorded yet. Answers filed today land here, whether they came from a check-in,
+          the microphone, or the sheet.
+        </Text>
+      ) : (
+        <ScrollView
+          style={styles.list}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+        >
+          {events.map((event) => (
+            <View key={event.id} style={styles.row}>
+              {/* An all-day entry has no clock time — a dash rather than a
+                  blank, so the column still reads as a column. */}
+              <Text style={styles.time}>{event.time || '—'}</Text>
+              <View style={styles.rowText}>
+                <Text style={styles.rowTitle}>{event.title}</Text>
+                {event.detail ? (
+                  <Text style={styles.rowDetail} numberOfLines={2}>
+                    {event.detail}
                   </Text>
-                </View>
-              ))}
-            </ScrollView>
-          )}
+                ) : null}
+              </View>
+              <Text
+                style={[
+                  styles.kind,
+                  { color: KIND_DOMAIN[event.kind] === 'personal' ? color.primary : color.secondary },
+                ]}
+              >
+                {event.kind}
+              </Text>
+            </View>
+          ))}
+        </ScrollView>
+      )}
 
-          <Pressable
-            onPress={onClose}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.done, pressed && styles.pressed]}
-          >
-            <Text style={styles.doneText}>Done</Text>
-          </Pressable>
-        </View>
-      </View>
-    </Modal>
+      <Pressable
+        onPress={onClose}
+        accessibilityRole="button"
+        style={({ pressed }) => [styles.done, pressed && styles.pressed]}
+      >
+        <Text style={styles.doneText}>Done</Text>
+      </Pressable>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { flex: 1, backgroundColor: 'rgba(17,24,39,0.35)' },
   sheet: {
-    backgroundColor: color.card,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
     paddingHorizontal: 16,
-    paddingTop: 10,
     maxHeight: '78%',
-  },
-  grip: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: color.line,
-    alignSelf: 'center',
-    marginBottom: 10,
   },
   title: { ...type.body, fontFamily: font.semibold, textAlign: 'center', marginBottom: 6 },
   empty: { ...type.small, lineHeight: 18, paddingVertical: 18 },

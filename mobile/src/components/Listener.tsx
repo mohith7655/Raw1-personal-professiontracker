@@ -1,6 +1,7 @@
 import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import React from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Rect } from 'react-native-svg';
 import { transcribe } from '../ai';
 import { whyUnheard } from '../lib/heard';
 import { color, radius, type } from '../theme';
@@ -16,7 +17,7 @@ import {
 } from '../voice';
 
 /**
- * One turn of listening, with nothing to press.
+ * One automatic listening turn, with an optional stop.
  *
  * The microphone opens by itself, stays open while you are talking, and closes
  * when you have been quiet for `SILENCE_MS`. That is the whole of it, and it is
@@ -70,7 +71,6 @@ export function Listener({
   const done = React.useRef(false);
 
   const seconds = Math.floor((status.durationMillis ?? 0) / 1000);
-  const pulse = usePulse(phase === 'listening');
 
   /**
    * Stops listening and says what was heard.
@@ -172,44 +172,60 @@ export function Listener({
     if (phase === 'listening' && seconds >= MAX_SECONDS) void finish(true);
   }, [finish, phase, seconds]);
 
-  const left = Math.max(0, Math.ceil((silenceMs - (Date.now() - spokeAt.current)) / 1000));
-
   return (
     <View style={styles.root}>
-      <Animated.View
-        style={[styles.dot, phase === 'listening' && styles.dotLive, { opacity: pulse }]}
-      />
-      <View style={styles.words}>
-        <Text style={styles.state}>
-          {phase === 'thinking'
-            ? 'Writing down what you said…'
-            : phase === 'opening'
-              ? 'Opening the microphone…'
-              : 'Listening'}
-        </Text>
-        {/* What ends the turn, said while it is happening — otherwise the
-            microphone closing on its own reads as the app losing interest. */}
-        {phase === 'listening' && (
-          <Text style={styles.hint}>
-            {left <= 3 ? `Moving on in ${left}s` : 'Stops when you do'}
-          </Text>
-        )}
-      </View>
-
-      {/* A way to end the turn now. Nothing here needs pressing, but an answer
-          you have finished giving should not have to be waited out. */}
       {phase === 'listening' && (
-        <Pressable
-          onPress={() => void finish(true)}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="Done answering"
-          style={({ pressed }) => [styles.done, pressed && styles.pressed]}
-        >
-          <Text style={styles.doneText}>Done</Text>
-        </Pressable>
+        <>
+          {/* The active recorder is only motion: five vertical levels and the
+              square that stops them. A word saying "Listening" was redundant
+              beside a live waveform, and "Done" read like it would submit an
+              answer rather than merely stop recording. */}
+          <ListeningLevels />
+          <Pressable
+            onPress={() => void finish(true)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Stop recording"
+            style={({ pressed }) => [styles.stop, pressed && styles.pressed]}
+          >
+            <StopGlyph tint={color.onAccent} />
+          </Pressable>
+        </>
+      )}
+
+      {phase !== 'listening' && (
+        <View style={styles.words}>
+          <Text style={styles.state}>
+            {phase === 'thinking' ? 'Writing down what you said…' : 'Opening the microphone…'}
+          </Text>
+        </View>
       )}
     </View>
+  );
+}
+
+/** A small, deliberately non-verbal signal that the microphone is live. */
+function ListeningLevels() {
+  const pulse = usePulse(true);
+  const heights = [12, 21, 16, 24, 12];
+
+  return (
+    <View accessible accessibilityLabel="Listening" style={styles.levels}>
+      {heights.map((height, index) => (
+        <Animated.View
+          key={index}
+          style={[styles.level, { height, transform: [{ scaleY: pulse }] }]}
+        />
+      ))}
+    </View>
+  );
+}
+
+function StopGlyph({ tint }: { tint: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Rect x={7} y={7} width={10} height={10} rx={1.5} fill={tint} />
+    </Svg>
   );
 }
 
@@ -248,23 +264,30 @@ const styles = StyleSheet.create({
   root: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: radius.lg,
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: radius.md,
     backgroundColor: color.sunken,
   },
-  dot: { width: 12, height: 12, borderRadius: 6, backgroundColor: color.inkFaint },
-  dotLive: { backgroundColor: color.primary },
-  words: { flex: 1, gap: 2 },
-  state: { ...type.body, fontSize: 14, color: color.ink },
-  hint: { ...type.small, fontSize: 11, color: color.inkSoft },
-  done: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: radius.lg,
+  levels: {
+    flex: 1,
+    height: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  level: { width: 3, borderRadius: radius.full, backgroundColor: color.primary },
+  words: { flex: 1 },
+  state: { ...type.body, fontSize: 13, color: color.ink },
+  stop: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
     backgroundColor: color.primary,
   },
-  doneText: { ...type.button, fontSize: 12, color: color.onAccent },
   pressed: { opacity: 0.7 },
 });

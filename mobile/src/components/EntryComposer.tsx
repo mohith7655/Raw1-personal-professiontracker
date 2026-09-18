@@ -137,6 +137,9 @@ type Todo = {
  */
 const CARRIES_TASKS: EntryType[] = ['idea', 'meeting', 'meal', 'person'];
 
+/** The editor opens tighter than a conversation, then grows when it has work to show. */
+const COMPOSER_IDLE_RATIO = 0.42;
+
 export function EntryComposer({
   kind: opening = 'idea',
   /** Prefilled from whatever raised the sheet — see "make a task from this". */
@@ -337,7 +340,7 @@ export function EntryComposer({
           accessibilityLabel="Dismiss capture"
           style={styles.scrim}
         />
-        <ConversationSheet depth={composerDepth}>
+        <ConversationSheet depth={composerDepth} compactRatio={COMPOSER_IDLE_RATIO}>
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
         {/* The same compact bottom-sheet shape as the assistant. */}
         <View style={styles.top}>
@@ -412,7 +415,28 @@ export function EntryComposer({
               accessibilityLabel="Memo"
               style={styles.memo}
             />
+            {ear === null && (
+              <Pressable
+                onPress={() => setEar((open) => (open ?? 0) + 1)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Talk to add to this entry"
+                style={({ pressed }) => [styles.talk, pressed && styles.pressed]}
+              >
+                <MicGlyph size={17} tint={color.onAccent} />
+              </Pressable>
+            )}
           </View>
+
+          {ear !== null && (
+            <Listener
+              key={ear}
+              onHeard={(said) => {
+                setEar(null);
+                if (said) setBody((had) => joinDraft(had, said));
+              }}
+            />
+          )}
 
           {place && (
             <Pressable
@@ -601,31 +625,19 @@ export function EntryComposer({
               )}
           </View>
 
-          {ear !== null ? (
-            <Listener
-              key={ear}
-              onHeard={(said) => {
-                setEar(null);
-                if (said) setBody((had) => joinDraft(had, said));
-              }}
-            />
-          ) : (
-            <View style={styles.talkBlock}>
-              <Pressable
-                onPress={() => setEar((open) => (open ?? 0) + 1)}
-                accessibilityRole="button"
-                accessibilityLabel="Talk to add to this entry"
-                style={({ pressed }) => [styles.talk, pressed && styles.pressed]}
-              >
-                <MicGlyph size={26} tint={color.onAccent} />
-              </Pressable>
-              <Text style={styles.talkHint}>Tap to talk</Text>
-            </View>
-          )}
         </ScrollView>
 
-        {/* The row of round buttons, and the tick that files it. */}
+        {/* This rail scrolls on narrow phones; Save stays put at the edge. */}
         <View style={styles.tools}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            accessibilityLabel="Entry actions"
+            accessibilityHint="Swipe sideways for more actions."
+            contentContainerStyle={styles.toolRail}
+            style={styles.toolScroller}
+          >
           {/* One button where there were three. A day, an hour and a
               priority were three drawers you opened in turn, none of which
               could say "warn me an hour before" or "every weekday". */}
@@ -675,8 +687,7 @@ export function EntryComposer({
             </Pressable>
           )}
 
-          <View style={styles.spacer} />
-
+          </ScrollView>
           <Pressable
             onPress={() => void save()}
             accessibilityRole="button"
@@ -805,7 +816,7 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   bodyContent: { paddingBottom: 10 },
   title: { ...type.body, fontFamily: font.semibold, color: color.ink, paddingVertical: 8 },
-  memoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  memoRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   memo: {
     flex: 1,
     minHeight: 72,
@@ -814,16 +825,14 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     paddingVertical: 6,
   },
-  talkBlock: { alignItems: 'center', gap: 6, paddingBottom: 10 },
   talk: {
-    width: 52,
-    height: 52,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.full,
     backgroundColor: color.primary,
   },
-  talkHint: { ...type.small, fontSize: 11, color: color.inkFaint },
   locationState: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -895,13 +904,14 @@ const styles = StyleSheet.create({
   tools: {
     flexDirection: 'row',
     alignItems: 'center',
-    // Tight, because there are five of these on the kinds that carry tasks,
-    // and they share the row with the way out and the tick that files it.
-    gap: 6,
+    gap: 8,
     paddingTop: 10,
     borderTopWidth: hairline.borderWidth,
     borderTopColor: color.line,
   },
+  /** The variable actions scroll; the Save button beside this rail stays put. */
+  toolScroller: { flex: 1, flexShrink: 1 },
+  toolRail: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 8 },
   /**
    * A tool, with its own name on it.
    *
@@ -936,7 +946,6 @@ const styles = StyleSheet.create({
   dotOn: { backgroundColor: color.onAccent },
   speakAll: { paddingHorizontal: 10, paddingVertical: 8 },
   speakAllText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.primaryInk },
-  spacer: { flex: 1 },
   save: {
     width: 44,
     height: 44,

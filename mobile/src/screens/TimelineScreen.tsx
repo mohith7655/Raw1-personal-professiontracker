@@ -11,6 +11,7 @@ import { EntryComposer } from '../components/EntryComposer';
 import { useFloatingChromeScroll } from '../components/FloatingChrome';
 import { CheckInTimeline } from '../components/CheckInTimeline';
 import { LocationGlyph } from '../components/LocationGlyph';
+import { StaticMap } from '../components/StaticMap';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
 import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { ResponsesSheet } from '../components/ResponsesSheet';
@@ -1212,7 +1213,13 @@ function EventRow({
   // rather than leave a row referring to a label nobody can see any more.
   const worn = (event.tagIds ?? [])
     .map((id) => tags.find((tag) => tag.id === id))
-    .filter((tag): tag is Tag => !!tag);
+    .filter((tag): tag is Tag => !!tag)
+    /* Headings first, labels after, whatever order they were filed in.
+       The heading is what the row is about and the labels qualify it, so the
+       pair reads one way round; left in storage order it read whichever way
+       the entry happened to be tagged, which made the same two facts lead
+       with a different one on every other row. */
+    .sort((a, b) => Number(isCategory(tags, b)) - Number(isCategory(tags, a)));
   const place = event.placeId ? places.find((item) => item.id === event.placeId) : undefined;
 
   const open = event.kind === 'Task' && !event.closed;
@@ -1270,11 +1277,12 @@ function EventRow({
    * and the names the row found, and "Written by hand" spelled out would be
    * the longest thing on it and the least often surprising.
    *
-   * It leads the line rather than trailing it, because it qualifies everything
-   * to its right. "Was this mine" is a question asked *before* reading what a
-   * row claims, not after — a line an automation wrote weeks ago and a line
-   * somebody typed this morning deserve different amounts of trust, and the
-   * mark is what says which one is on screen.
+   * It trails the filing rather than leading it. It led the line for a while,
+   * on the argument that "was this mine" is asked before reading what a row
+   * claims — but that is a question about a row you have already decided to
+   * read, and the heading is how you decide. Two glyphs in front of it, one of
+   * them on nearly every row, made the heading the third thing on the line and
+   * the filing something you found rather than something you scanned.
    */
   const mark = sourceMark(event);
 
@@ -1286,6 +1294,25 @@ function EventRow({
 
   const filed = (mark || worn.length > 0 || routine || visiblePeople.length > 0) && (
     <View style={styles.eventTags}>
+      {/* What the row is filed under, at the head of the line it shares.
+
+          The heading and its labels are the reader's own words for what the
+          entry is about, and scanning a day is scanning for them. Everything
+          else on this line — who wrote the row, which routine raised it — is
+          provenance: worth having on the row, never worth reading first. Those
+          two led the line and pushed the heading along behind a glyph and a
+          rule's name, so the word the eye came for arrived third. */}
+      {worn.map((tag) => {
+        const isHead = isCategory(tags, tag);
+        return (
+          <View key={tag.id} style={styles.eventTag}>
+            {isHead && <TagGlyph name={tag.icon} color={tag.color} size={11} />}
+            <Text style={[styles.eventTagText, { color: tag.color }]}>
+              {isHead ? tag.label : hashed(tag.label)}
+            </Text>
+          </View>
+        );
+      })}
       {mark && (
         <Text
           style={styles.eventSource}
@@ -1300,17 +1327,6 @@ function EventRow({
           <Text style={styles.eventRoutineText} numberOfLines={1}>⟳ {routine.label}</Text>
         </View>
       )}
-      {worn.map((tag) => {
-        const isHead = isCategory(tags, tag);
-        return (
-          <View key={tag.id} style={styles.eventTag}>
-            {isHead && <TagGlyph name={tag.icon} color={tag.color} size={11} />}
-            <Text style={[styles.eventTagText, { color: tag.color }]}>
-              {isHead ? tag.label : hashed(tag.label)}
-            </Text>
-          </View>
-        );
-      })}
 
       {/* Who the row names, pushed to the far end of the line.
           A name was the one thing a row could hold and not show — it sat in
@@ -1484,14 +1500,16 @@ function EventRow({
             context for the entry rather than part of its filing, so it reads
             after the entry, the way a dateline does. */}
         {place && (
-          <View
-            accessible
-            accessibilityLabel={`Saved location: ${place.name}`}
-            style={styles.eventLocation}
+          <StaticMap
+            points={[place]}
+            label={`Map of ${place.name}`}
+            style={styles.eventMap}
           >
-            <LocationGlyph size={12} tint={color.primaryInk} />
-            <Text numberOfLines={1} style={styles.eventLocationText}>{place.name}</Text>
-          </View>
+            <View style={styles.eventMapLabel}>
+              <LocationGlyph size={12} tint={color.primaryInk} />
+              <Text numberOfLines={1} style={styles.eventMapLabelText}>{place.name}</Text>
+            </View>
+          </StaticMap>
         )}
 
       </View>
@@ -1648,8 +1666,30 @@ const styles = StyleSheet.create({
     maxWidth: 140,
   },
   eventPersonText: { ...type.small, fontSize: 10.5, fontFamily: font.semibold, color: color.inkSoft },
-  eventLocation: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
-  eventLocationText: { ...type.small, flexShrink: 1, fontSize: 11, color: color.primaryInk },
+  /** A saved place is a glanceable map under the entry it belongs to. */
+  eventMap: {
+    height: 96,
+    marginTop: 8,
+    borderRadius: radius.md,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
+  eventMapLabel: {
+    position: 'absolute',
+    left: 8,
+    right: 8,
+    bottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    maxWidth: '80%',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: radius.sm,
+    backgroundColor: color.card,
+  },
+  eventMapLabelText: { ...type.small, flexShrink: 1, fontSize: 11, fontFamily: font.medium, color: color.ink },
   eventTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   eventTagText: { ...type.small, fontSize: 11, fontFamily: font.semibold },
   /* A question and its answer read as a pair; the gap is what separates one

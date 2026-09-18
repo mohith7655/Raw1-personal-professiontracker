@@ -608,7 +608,7 @@ describe('what sits around an entry rather than inside it', () => {
     atThePlace('Inspire the team to learn');
     await open();
 
-    expect(await screen.findByLabelText('Saved location: The office')).toBeOnTheScreen();
+    expect(await screen.findByLabelText('Map of The office')).toBeOnTheScreen();
 
     // Order, which is the whole of what moved: the entry first, the place
     // after it, the way a dateline reads.
