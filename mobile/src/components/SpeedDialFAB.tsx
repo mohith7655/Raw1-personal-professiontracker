@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
     ...lift.float,
   },
   fabButtonOpen: {
-    backgroundColor: color.navSurface,
+    backgroundColor: color.inkSurface,
   },
   backdrop: {
     flex: 1,
@@ -212,7 +212,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: color.navSurface,
+    backgroundColor: color.inkSurface,
     paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: radius.full,

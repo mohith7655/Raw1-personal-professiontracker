@@ -1,64 +1,29 @@
+import { EntryFiling } from '../components/EntryFiling';
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AfterFiling } from '../components/AfterFiling';
 import { Card } from '../components/primitives';
-import { FilingPicker } from '../components/FilingPicker';
-import { FilterRail } from '../components/FilterRail';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
+import { TagWord } from '../components/TagWord';
 import { toast } from '../components/Toast';
-import { isApiConfigured } from '../ai';
-import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
-import { hush, say, type Said } from '../speech';
+import { chosenCategory, isFiled } from '../lib/filing';
 import { actions, useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
-import {
-  categoriesOf,
-  hashed,
-  tagsIn,
-  TYPE_LABEL,
-  VOICES,
-  type EntryType,
-  type Template,
-  type Voice,
-} from '../types';
+import { color, font, hairline, layout, radius, type } from '../theme';
+import { tagsIn, type Template } from '../types';
+import { VoiceField } from '../components/VoiceField';
 
 /**
  * The interviews you have written, and the screen that writes them.
  *
- * A template is a list of questions, the kind of record a run becomes, a
- * heading they file under, and a voice that reads them out. It is deliberately
+ * A template is a list of questions and the heading they file under, read
+ * out in the app's one voice. What a run becomes is read off that filing —
+ * see `kindOfFiling` — rather than chosen again beside it. It is deliberately
  * not a question on the Questions screen — nothing here is scheduled, and a
  * template carrying an hour it never fires at would be a form asking to be
  * filled in for no reason. See `Template`.
  */
-
-/**
- * The kinds a run can file as.
- *
- * Five, not seven. A feeling and a night are answered on their own scales and
- * never arrive through a template — see `fileEntry`, which is the one place
- * that turns a kind into a record, and which treats anything it does not know
- * as an idea.
- */
-const FILES_AS: EntryType[] = ['idea', 'task', 'meeting', 'meal', 'person'];
-
-/**
- * Why nothing was read out, in words rather than as a mute question.
- *
- * Both are configuration and neither is a fault of the person holding the
- * phone, so both say what would fix it. A build with no server was never going
- * to speak; a server answering everything else and not this has the app but
- * not the endpoint yet.
- */
-const WHY: Record<Exclude<Said, 'spoke'>, string> = {
-  'no-server': 'No server set for this build, so nothing can be read out.',
-  'no-voice': 'The server has no voice endpoint yet — deploy it and this will speak.',
-  // Never shown: a sample stopped on purpose has nothing to explain. Here
-  // because the map is exhaustive over `Said`, which is what makes a new way
-  // of failing impossible to add without a sentence for it.
-  cut: '',
-};
 
 export function TemplatesScreen({
   onBack,
@@ -72,8 +37,6 @@ export function TemplatesScreen({
   const state = useStore();
   const [adding, setAdding] = React.useState(false);
   const [draft, setDraft] = React.useState('');
-
-  React.useEffect(() => () => hush(), []);
 
   const add = () => {
     const made = actions.addTemplate(draft);
@@ -101,7 +64,7 @@ export function TemplatesScreen({
         {adding && (
           <Card style={styles.formCard}>
             <View style={styles.newRow}>
-              <TextInput
+              <VoiceField
                 value={draft}
                 onChangeText={setDraft}
                 placeholder="e.g. New idea, Workout debrief"
@@ -109,7 +72,9 @@ export function TemplatesScreen({
                 onSubmitEditing={add}
                 returnKeyType="done"
                 autoFocus
-                style={[styles.nameInput, styles.newRowInput]}
+                boxed
+                rowStyle={styles.newRowInput}
+                style={styles.nameInput}
               />
               <Pressable
                 onPress={add}
@@ -156,8 +121,6 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
   const [open, setOpen] = React.useState(false);
   const [confirming, setConfirming] = React.useState(false);
   const [draft, setDraft] = React.useState('');
-  /** Which voice is being previewed, so two taps cannot talk over each other. */
-  const [trying, setTrying] = React.useState<Voice | null>(null);
 
   /** What it files under now, and the heading found among those labels. */
   const filed = template.tagIds ?? [];
@@ -172,9 +135,11 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
    * does not. A row saying only how many questions it holds is a template you
    * have to open to find out where its runs have been going.
    *
-   * The heading first and bare, its labels after and hashed: the same order
-   * and the same shapes the picker below draws them in, so the shut row and
-   * the open one are recognisably about the same thing.
+   * The heading first and bare, its labels after and hashed, each beside its
+   * icon: the same order and the same shapes the picker below draws them in,
+   * so the shut row and the open one are recognisably about the same thing.
+   * It was a line of grey words in the summary once, the one place in the app
+   * a label was met without its icon or its colour.
    *
    * Resolved against the pool the picker offers rather than against the ids
    * alone, so a label deleted from the Tags screen simply stops being listed
@@ -186,72 +151,24 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
       .map((id) => pool.find((tag) => tag.id === id))
       .filter((tag): tag is (typeof pool)[number] => tag !== undefined);
     // The heading to the front, wherever it happens to sit in the list.
-    named.sort((a, b) => Number(b.id === filedUnder) - Number(a.id === filedUnder));
-    return named.map((tag) => (tag.id === filedUnder ? tag.label : hashed(tag.label))).join(' ');
+    return named.sort((a, b) => Number(b.id === filedUnder) - Number(a.id === filedUnder));
   }, [filedUnder, state.tags, template.tagIds]);
 
   const count = template.questions.length;
   const inside = [
     count === 0 ? 'No questions yet' : `${count} ${count === 1 ? 'question' : 'questions'}`,
-    // Said here again, because it is asked again. This is the one setting on
-    // the card whose effect is invisible until a run has already filed, and
-    // the row whose whole job is to be skimmed is the cheapest place to notice
-    // it is pointed at the wrong list.
-    TYPE_LABEL[template.type],
-    template.voice,
-    // Left out entirely when nothing is filed, rather than said as "nowhere":
-    // an unfiled template is the ordinary case, not a gap to be reported.
-    filedIn,
   ]
     .filter(Boolean)
     .join(' · ');
 
   /** The same list with one label taken on or off it. */
-  const toggleTag = (tagId: string) =>
-    actions.updateTemplate(template.id, {
-      tagIds: filed.includes(tagId) ? filed.filter((id) => id !== tagId) : [...filed, tagId],
-    });
+
 
   const addQuestion = () => {
     const asked = draft.trim();
     if (!asked) return;
     actions.addTemplateQuestion(template.id, asked);
     setDraft('');
-  };
-
-  /**
-   * A voice you can hear before you choose it.
-   *
-   * Ten names mean nothing read off a list — "ballad" and "sage" are not
-   * descriptions of a sound. Choosing one plays it saying the template's own
-   * first question, which is the sentence it will actually have to say.
-   */
-  const tryVoice = async (voice: Voice) => {
-    actions.updateTemplate(template.id, { voice });
-    setTrying(voice);
-    const how = await say(template.questions[0] ?? `This is ${voice}.`, voice);
-    setTrying(null);
-    // 'cut' is another sample already starting — tapping down a list of voices
-    // is how this control is used, and each tap stops the one before it.
-    if (how !== 'spoke' && how !== 'cut') toast(WHY[how]);
-  };
-
-  /**
-   * The voice, tried on its own.
-   *
-   * A run that arrives silent is three questions of guessing at which half is
-   * broken — the voice, the network, or the phone. This is one tap that
-   * answers it and says which, before anything has been started.
-   */
-  const testVoice = async () => {
-    setTrying(template.voice);
-    const how = await say(
-      template.questions[0] ?? `This is ${template.voice}, reading ${template.label}.`,
-      template.voice,
-    );
-    setTrying(null);
-    if (how === 'cut') return;
-    toast(how === 'spoke' ? 'That is what a run will sound like.' : WHY[how]);
   };
 
   return (
@@ -267,6 +184,20 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
           <Text style={type.small} numberOfLines={2}>
             {inside}
           </Text>
+          {/* Said here again, because it is asked again. This is the one
+              setting on the card whose effect is invisible until a run has
+              already filed, and the row whose whole job is to be skimmed is
+              the cheapest place to notice it is pointed at the wrong list.
+              Left out entirely when nothing is filed, rather than said as
+              "nowhere": an unfiled template is the ordinary case, not a gap
+              to be reported. */}
+          {!open && filedIn.length > 0 && (
+            <View style={styles.filedLine}>
+              {filedIn.map((tag) => (
+                <TagWord key={tag.id} tag={tag} heading={tag.id === filedUnder} />
+              ))}
+            </View>
+          )}
         </Pressable>
         {/* The point of the screen, on every row: a template exists to be run,
             and burying that behind the editor would make writing one the
@@ -284,6 +215,12 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
 
       {open && (
         <>
+          <View style={styles.editorSection}>
+          <EntryFiling tagIds={filed} onChange={(tagIds) => actions.updateTemplate(template.id, { tagIds })} />
+          </View>
+
+          {/* Everything under the filing, faded until it is filed. */}
+          <AfterFiling filed={isFiled(state, filed)} style={styles.editorRest}>
           <Text style={styles.eyebrow}>QUESTIONS, IN THE ORDER THEY ARE ASKED</Text>
           {count === 0 ? (
             <Text style={styles.emptyText}>
@@ -331,14 +268,16 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
           )}
 
           <View style={styles.newRow}>
-            <TextInput
+            <VoiceField
               value={draft}
               onChangeText={setDraft}
               placeholder="Ask something…"
               placeholderTextColor={color.inkFaint}
               onSubmitEditing={addQuestion}
               returnKeyType="done"
-              style={[styles.nameInput, styles.newRowInput]}
+              boxed
+              rowStyle={styles.newRowInput}
+              style={styles.nameInput}
             />
             <Pressable
               onPress={addQuestion}
@@ -350,108 +289,6 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
               <Text style={styles.smallButtonText}>Add</Text>
             </Pressable>
           </View>
-
-          {/* What a run becomes — asked again.
-
-              It was taken away on the reasoning that the heading below already
-              says where a run belongs, which made the app's own word for it the
-              same decision asked twice in a language that rarely agrees.
-
-              The half that misses is that the two are not interchangeable. A
-              heading is what a record is *about*; the kind is which of the
-              journal's lists it is *in*. Left at its default, an interview
-              plainly about a meeting files under #work as an Idea — the row
-              reads "idea", and the Meetings list stays empty however many
-              meetings were held. No heading can fix that, because no heading is
-              consulted when the record is made: `fileEntry` is handed the kind
-              and nothing else.
-
-              It stays a row of five for the same reason it always was. */}
-          <Text style={styles.eyebrow}>WHAT A RUN BECOMES</Text>
-          <FilterRail>
-            {FILES_AS.map((kind) => {
-              const on = template.type === kind;
-              return (
-                <Pressable
-                  key={kind}
-                  onPress={() => actions.updateTemplate(template.id, { type: kind })}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: on }}
-                  accessibilityLabel={`Files as ${TYPE_LABEL[kind]}`}
-                  style={[styles.chip, on && styles.chipOn]}
-                >
-                  <Text style={[styles.chipText, on && styles.chipTextOn]}>
-                    {TYPE_LABEL[kind]}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </FilterRail>
-
-          <Text style={styles.eyebrow}>WHERE A RUN FILES</Text>
-          <FilingPicker
-            categories={categoriesOf(tagsIn(state.tags, 'question'))}
-            tags={offeredTags(tagsIn(state.tags, 'question'))}
-            categoryId={filedUnder}
-            tagIds={filed}
-            onCreateTag={(label) => makeLabel(label, filedUnder)}
-            // Live from the moment the row is open. Everything else in here is
-            // — the questions, the kind, the voice — and a lock on this one
-            // alone would read as the filing being the dangerous edit, when it
-            // is the only one a run can still undo on its way out.
-            locked={false}
-            // The heading first, and the labels only once there is one. A tag
-            // only means anything inside its own category — two people can
-            // both have "Sleep", one under Health and one under Work — so a
-            // full list of every label in the journal, offered before the
-            // heading that narrows it, is a list where the right word and the
-            // wrong one look identical. The same order the new-question form
-            // asks in, for the same reason.
-            requireCategoryForTags
-            onCategory={(categoryId) =>
-              actions.updateTemplate(template.id, {
-                tagIds: withCategory(state, filed, categoryId),
-              })
-            }
-            onToggleTag={toggleTag}
-          />
-
-          <View style={styles.voiceHead}>
-            <Text style={styles.eyebrow}>THE VOICE THAT ASKS THEM</Text>
-            <Pressable
-              onPress={() => void testVoice()}
-              disabled={trying !== null}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Hear this template read out"
-              style={({ pressed }) => [pressed && styles.pressed]}
-            >
-              <Text style={styles.testVoice}>
-                {trying !== null ? 'Speaking…' : 'Hear it →'}
-              </Text>
-            </Pressable>
-          </View>
-          <FilterRail>
-            {VOICES.map((voice) => {
-              const on = template.voice === voice;
-              return (
-                <Pressable
-                  key={voice}
-                  onPress={() => void tryVoice(voice)}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: on }}
-                  accessibilityLabel={`Voice ${voice}`}
-                  style={[styles.chip, on && styles.chipOn]}
-                >
-                  <Text style={[styles.chipText, on && styles.chipTextOn]}>
-                    {trying === voice ? '🔊 ' : ''}
-                    {voice}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </FilterRail>
-          {!isApiConfigured && <Text style={styles.quiet}>{WHY['no-server']}</Text>}
 
           <View style={styles.rowFoot}>
             {confirming ? (
@@ -475,6 +312,7 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
               </Pressable>
             )}
           </View>
+          </AfterFiling>
         </>
       )}
     </Card>
@@ -484,15 +322,17 @@ function TemplateRow({ template, onRun }: { template: Template; onRun: () => voi
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 16, gap: 14, flexGrow: 1 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, gap: layout.controlGap, flexGrow: 1 },
   blurb: { ...type.small, fontSize: 12, color: color.inkSoft, lineHeight: 17 },
 
   formCard: { padding: 16, borderRadius: radius.xl, backgroundColor: color.card },
   listCard: { padding: 18, borderRadius: radius.xl },
   emptyText: { ...type.bodyMuted, fontSize: 13, textAlign: 'center', lineHeight: 18 },
 
-  rowCard: { padding: 16, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
-  rowHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  rowCard: { padding: 14, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
+  /** The editor under its filing, spaced as the card is. */
+  editorRest: { gap: 12 },
+  rowHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   badge: {
     width: 34,
     height: 34,
@@ -503,6 +343,7 @@ const styles = StyleSheet.create({
   },
   badgeIcon: { fontSize: 16 },
   rowText: { flex: 1, gap: 2 },
+  filedLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   rowLabel: { ...type.body, fontFamily: font.semibold, color: color.ink },
 
   run: {
@@ -515,6 +356,8 @@ const styles = StyleSheet.create({
   runText: { ...type.button, fontSize: 12, color: color.onAccent },
 
   eyebrow: { ...type.eyebrow, fontSize: 10, color: color.inkSoft, letterSpacing: 0.8 },
+  /** One divider per decision: questions, record kind, filing, then voice. */
+  editorSection: { gap: 8, paddingTop: 12, borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
 
   questionRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   /**
@@ -548,17 +391,7 @@ const styles = StyleSheet.create({
 
   newRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   newRowInput: { flex: 1 },
-  nameInput: {
-    ...type.body,
-    fontFamily: font.semibold,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    backgroundColor: color.surface,
-    color: color.ink,
-  },
+  nameInput: { ...type.body, fontFamily: font.semibold, color: color.ink },
   smallButton: {
     backgroundColor: color.primary,
     borderRadius: radius.lg,
@@ -567,23 +400,6 @@ const styles = StyleSheet.create({
   },
   smallButtonOff: { backgroundColor: color.inkFaint },
   smallButtonText: { ...type.button, fontSize: 12, color: color.onAccent },
-
-  chip: {
-    borderRadius: radius.full,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.surface,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  chipOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
-  chipText: { ...type.small, fontSize: 12, color: color.inkSoft },
-  chipTextOn: { color: color.primaryInk, fontFamily: font.semibold },
-
-  quiet: { ...type.small, fontSize: 11, color: color.inkFaint },
-  voiceHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  testVoice: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.primaryInk },
-  pressed: { opacity: 0.7 },
 
   rowFoot: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 4 },
   confirm: { flexDirection: 'row', gap: 12 },

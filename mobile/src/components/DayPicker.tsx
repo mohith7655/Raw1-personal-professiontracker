@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { color, font, hairline, radius, type } from '../theme';
-import { DAY_INITIALS, DAY_NAMES, daysLabel } from '../types';
+import { DAY_INITIALS, DAY_NAMES } from '../types';
 
 /**
  * Which days a question or a trigger runs on.
@@ -21,11 +21,16 @@ import { DAY_INITIALS, DAY_NAMES, daysLabel } from '../types';
 export function DayPicker({
   days,
   onChange,
-  label = 'Ask on',
+  label,
 }: {
   days: number[] | undefined;
   onChange: (next: number[] | undefined) => void;
-  /** What the row is choosing days for. Not everything using this is a question. */
+  /**
+   * A word or two over the circles, where nothing else on the screen names
+   * them. Absent, the circles stand alone — a question's card already heads
+   * them "Asked on". There was always a heading and a summary ("Every day")
+   * beside it, which the lit circles already say.
+   */
   label?: string;
 }) {
   const every = !days || days.length === 0 || days.length === 7;
@@ -42,10 +47,7 @@ export function DayPicker({
 
   return (
     <View style={styles.root}>
-      <View style={styles.head}>
-        <Text style={styles.label}>{label}</Text>
-        <Text style={styles.summary}>{daysLabel(days)}</Text>
-      </View>
+      {label && <Text style={styles.label}>{label}</Text>}
 
       <View style={styles.row}>
         {DAY_INITIALS.map((initial, day) => {
@@ -74,9 +76,7 @@ export function DayPicker({
 
 const styles = StyleSheet.create({
   root: { gap: 8, marginTop: 4 },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   label: { ...type.body },
-  summary: { ...type.small, color: color.primaryInk, fontFamily: font.semibold },
 
   row: { flexDirection: 'row', gap: 6 },
   day: {

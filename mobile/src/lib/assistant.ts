@@ -44,11 +44,11 @@ export type Act =
    * Take something down, properly — see `lib/intake`.
    *
    * The one act that writes an entry, and it does not write one: it opens the
-   * kind's own questions, which end at a category and a tag. Everything the
-   * model can say about a new entry arrives here, including the plain "task"
-   * and "note" it has always returned — see `actOf`. That is deliberate and is
-   * the whole point: there is now no way to express "file this immediately
-   * with nothing on it", so there is no way for one to happen.
+   * kind's own questions, with the filing picker on screen above them.
+   * Everything the model can say about a new entry arrives here, including the
+   * plain "task" and "note" it has always returned — see `actOf`. That is
+   * deliberate: the model never files anything itself, so what the sentence
+   * left out is asked, not guessed.
    *
    * `text` is what the opening sentence already said, when it said anything.
    * "Remind me to call the dentist" has answered the first question before it
@@ -779,6 +779,30 @@ export function hoursSaid(words: string): number | null {
   if (!written) return null;
   const spoken = ['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
   return spoken.indexOf(written[1]) + 1 + half;
+}
+
+/**
+ * A night, out of a sentence: the hours slept and the deep hours in them.
+ *
+ * For the check-in's sleep question, where the answer can be typed into the
+ * two boxes or said — "seven and a half hours, two deep". The deep phrase is
+ * read first and taken out, so its number is never mistaken for the night.
+ */
+export function sleepSaid(words: string): { total?: number; deep?: number } {
+  const lower = words.toLowerCase();
+  const deepPhrase = lower.match(
+    /(\d+(?:\.\d+)?|one|two|three|four|five|six)(\s+and a half)?\s*(?:h|hrs?|hours?)?\s+(?:of\s+)?deep\b/,
+  );
+  const spoken = ['one', 'two', 'three', 'four', 'five', 'six'];
+  const deepValue = deepPhrase
+    ? (/\d/.test(deepPhrase[1]) ? Number(deepPhrase[1]) : spoken.indexOf(deepPhrase[1]) + 1) +
+      (deepPhrase[2] ? 0.5 : 0)
+    : undefined;
+  const total = hoursSaid(deepPhrase ? lower.replace(deepPhrase[0], ' ') : lower);
+  return {
+    ...(total !== null ? { total } : {}),
+    ...(deepValue !== undefined && deepValue > 0 && deepValue <= 12 ? { deep: deepValue } : {}),
+  };
 }
 
 /**

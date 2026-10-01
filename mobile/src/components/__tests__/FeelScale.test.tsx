@@ -6,10 +6,11 @@ import { ENERGY_FACES, ENERGY_WORDS, MOOD_FACES, MOOD_WORDS } from '../../types'
 /**
  * The five-step scale both feelings are asked on.
  *
- * Its job is to be readable without being tapped. A row of pictures can say
- * which end of a scale it is on and still leave you unable to point at the
- * step someone means, which is why every step is named under its own face and
- * not only in the header once something is chosen.
+ * Unanswered, it is five faces on one line. Answered, it is the one face that
+ * was chosen, named — the other four go, so a settled answer looks settled.
+ * If the answer stopped naming itself, a row of pictures would say which end
+ * of the scale it was on and leave nobody able to say which step; if the
+ * other faces stayed, the scale would never look answered.
  */
 
 const energy = (value?: number, onChange: (next: number | undefined) => void = () => {}) =>
@@ -24,24 +25,40 @@ const energy = (value?: number, onChange: (next: number | undefined) => void = (
   );
 
 describe('the feel scale', () => {
-  it('draws every step with its own word under it', async () => {
+  it('offers all five faces until something has been said, each named for a screen reader', async () => {
     await energy();
 
     for (const face of ENERGY_FACES) expect(screen.getByText(face)).toBeOnTheScreen();
-    for (const word of ENERGY_WORDS) expect(screen.getByText(word)).toBeOnTheScreen();
+    for (const word of ENERGY_WORDS) {
+      expect(screen.getByLabelText(`Energy: ${word}`).props.accessibilityState).toMatchObject({
+        selected: false,
+      });
+    }
   });
 
-  it('says nothing has been said until something has', async () => {
-    await energy();
-    expect(screen.getByText('Not said')).toBeOnTheScreen();
-  });
-
-  it('names the answer in the header once one is given', async () => {
+  it('keeps only the chosen face once one is given, and names it', async () => {
     await energy(4);
 
-    expect(screen.queryByText('Not said')).not.toBeOnTheScreen();
-    // Twice over: under its own face, and again as the answer.
-    expect(screen.getAllByText('High')).toHaveLength(2);
+    expect(screen.getByText(ENERGY_FACES[3])).toBeOnTheScreen();
+    expect(screen.getByText('High')).toBeOnTheScreen();
+    for (const face of ENERGY_FACES.filter((_, i) => i !== 3)) {
+      expect(screen.queryByText(face)).not.toBeOnTheScreen();
+    }
+    expect(screen.getByLabelText('Energy: High').props.accessibilityState).toMatchObject({
+      selected: true,
+    });
+  });
+
+  it('marks the answer with a cross, since tapping it takes the answer off', async () => {
+    await energy(4);
+
+    const answer = within(screen.getByLabelText('Energy: High'));
+    expect(answer.getAllByTestId('cross-glyph')).toHaveLength(1);
+  });
+
+  it('draws no cross while nothing is chosen', async () => {
+    await energy();
+    expect(screen.queryAllByTestId('cross-glyph')).toHaveLength(0);
   });
 
   it('reports the step that was tapped', async () => {
@@ -53,13 +70,36 @@ describe('the feel scale', () => {
     expect(chose).toEqual([5]);
   });
 
-  it('clears on the step already chosen, which is the only way back', async () => {
+  it('takes the answer back when it is tapped, which is the only way back', async () => {
     const chose: (number | undefined)[] = [];
     await energy(3, (next) => chose.push(next));
 
     await fireEvent.press(screen.getByLabelText('Energy: Okay'));
 
     expect(chose).toEqual([undefined]);
+  });
+
+  it('brings all five back once the answer is taken back, to choose again', async () => {
+    const Held = () => {
+      const [value, setValue] = React.useState<number | undefined>(2);
+      return (
+        <FeelScale
+          label="Energy"
+          faces={ENERGY_FACES}
+          words={ENERGY_WORDS}
+          value={value}
+          onChange={setValue}
+        />
+      );
+    };
+    await render(<Held />);
+    expect(screen.queryByText(ENERGY_FACES[4])).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Energy: Low'));
+    await fireEvent.press(screen.getByLabelText('Energy: Max'));
+
+    expect(screen.getByText('Max')).toBeOnTheScreen();
+    expect(screen.queryByText(ENERGY_FACES[1])).not.toBeOnTheScreen();
   });
 });
 
@@ -81,11 +121,11 @@ describe('the two scales side by side', () => {
     expect(ENERGY_WORDS[4]).toBe('Max');
   });
 
-  it('keeps the face and the word of a step together', async () => {
-    await energy();
+  it('keeps the face and the word of an answer together', async () => {
+    await energy(3);
 
-    // The word under a face belongs to that face: reading the third tile has
-    // to give the third answer, or the labels are decoration.
+    // The word on the answer belongs to its face: choosing the third face has
+    // to read back as the third answer, or the word is decoration.
     const okay = within(screen.getByLabelText('Energy: Okay'));
     expect(okay.getByText(ENERGY_FACES[2])).toBeOnTheScreen();
     expect(okay.getByText('Okay')).toBeOnTheScreen();

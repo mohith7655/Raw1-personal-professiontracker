@@ -1,7 +1,9 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, layout, radius, space, type } from '../theme';
+import { ActionPill } from './ActionPill';
 import { MicGlyph } from './MicGlyph';
+import { StopGlyph } from './StopGlyph';
 
 /**
  * The shape of a conversation, wherever the app is having one.
@@ -102,10 +104,19 @@ export function TalkLine({
  * you are looking at the page at all. A control you press once per turn does
  * not need to outrank the thing it is producing.
  *
- * So it is small, and it sits where the other verb is. The row reads left to
- * right as what you have to choose between: the line you would type, the
- * microphone, and the send. The screens keep the priority in the one place it
- * still costs nothing — the mic is in the accent, the send is not.
+ * So it is small, and it sits inside the line you would type, at its end —
+ * the other way to fill that same line, the owner's call (1 Oct) — with the
+ * send after it. Standing beside the line it read as a third control on the
+ * row, competing with the send.
+ *
+ * The send is the tick every sheet ends on — an `ActionPill`. It was a blue
+ * "Next" or "Send" box, the one button in these footers that still said its
+ * job in a word; the word is on its label now, where a screen reader finds it.
+ *
+ * A footer with a row of its own under the field can end that row on the tick
+ * instead (`tick={false}`), leaving the line alone with its microphone: the
+ * interview's does, at the end of its deadline, task and place — the owner's
+ * call, the way its filing card ends the same row on Save.
  */
 export function TalkField({
   value,
@@ -114,22 +125,38 @@ export function TalkField({
   placeholder,
   label,
   send = 'Send',
+  tick = true,
   onMic,
   micLabel,
   micDisabled,
+  micStop,
   hint,
 }: {
   value: string;
   onChange: (next: string) => void;
+  /** The tick, and the keyboard's own send key, which stays when the tick is drawn elsewhere. */
   onSend: () => void;
   placeholder: string;
   label: string;
+  /** What the tick does, for a screen reader — "Next", "Send". Not printed. */
   send?: string;
+  /** Whether the tick ends this row. Off where the caller ends a row below it with one. */
+  tick?: boolean;
   /** Opens the ear. Omitted on a screen with no voice to offer. */
   onMic?: () => void;
   micLabel?: string;
   /** Busy: the voice is reading, or the assistant is still thinking. */
   micDisabled?: boolean;
+  /**
+   * A turn is being listened to, and this button ends it.
+   *
+   * One control rather than two. The listener above this row used to carry its
+   * own stop button, which meant a footer with a microphone on it and a second
+   * square beside the waveform that did the other half of the same job — and
+   * neither of them said which one the other was. The microphone that opened
+   * the ear is the thing that closes it.
+   */
+  micStop?: boolean;
   /**
    * What the voice is doing, where that is worth a word.
    *
@@ -144,40 +171,43 @@ export function TalkField({
     <>
       {!!hint && <Text style={styles.talkHint}>{hint}</Text>}
       <View style={styles.typed}>
-        <TextInput
-          value={value}
-          onChangeText={onChange}
-          placeholder={placeholder}
-          placeholderTextColor={color.inkFaint}
-          onSubmitEditing={onSend}
-          returnKeyType="send"
-          accessibilityLabel={label}
-          style={styles.input}
-        />
-        {onMic && (
-          <Pressable
-            onPress={onMic}
-            disabled={micDisabled}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !!micDisabled }}
-            accessibilityLabel={micLabel ?? 'Answer out loud'}
-            style={({ pressed }) => [
-              styles.mic,
-              micDisabled && styles.micOff,
-              pressed && styles.pressed,
-            ]}
-          >
-            <MicGlyph size={17} tint={color.onAccent} weight={2} />
-          </Pressable>
-        )}
-        <Pressable
-          onPress={onSend}
-          accessibilityRole="button"
-          accessibilityLabel={send}
-          style={({ pressed }) => [styles.send, pressed && styles.pressed]}
-        >
-          <Text style={styles.sendText}>{send}</Text>
-        </Pressable>
+        {/* The microphone inside the bar, at its end — the owner's call
+            (1 Oct): beside it, it read as a second control competing with
+            the tick rather than as the other way to fill this one. */}
+        <View style={styles.bar}>
+          <TextInput
+            value={value}
+            onChangeText={onChange}
+            placeholder={placeholder}
+            placeholderTextColor={color.inkFaint}
+            onSubmitEditing={onSend}
+            returnKeyType="send"
+            accessibilityLabel={label}
+            style={styles.input}
+          />
+          {onMic && (
+            <Pressable
+              onPress={onMic}
+              disabled={micDisabled}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!micDisabled }}
+              accessibilityLabel={micLabel ?? 'Answer out loud'}
+              style={({ pressed }) => [
+                styles.mic,
+                micDisabled && styles.micOff,
+                micStop && styles.micLive,
+                pressed && styles.pressed,
+              ]}
+            >
+              {micStop ? (
+                <StopGlyph size={17} tint={color.onAccent} />
+              ) : (
+                <MicGlyph size={17} tint={color.onAccent} weight={2} />
+              )}
+            </Pressable>
+          )}
+        </View>
+        {tick && <ActionPill onPress={onSend} accessibilityLabel={send} />}
       </View>
     </>
   );
@@ -194,7 +224,7 @@ export function TalkField({
 export const talk = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   body: { flex: 1 },
-  bodyInner: { padding: 20, gap: 10 },
+  bodyInner: { padding: layout.pageGutter, gap: layout.controlGap },
   thinking: { paddingVertical: 12, alignItems: 'flex-start' },
   foot: {
     paddingHorizontal: 16,
@@ -241,10 +271,11 @@ const styles = StyleSheet.create({
   /**
    * The microphone, sized to the row rather than to the page.
    *
-   * Round where the send is a rounded rectangle, and in the accent where the
-   * send is not: between two verbs on one row, shape and colour are what say
-   * which one the screen is really for. Square-ish to the field's height so
-   * the row reads as one control rather than three stacked sizes.
+   * A circle beside the send's pill, and solid in the accent from the start
+   * where the send is a wash until there is something to send: between two
+   * verbs on one row, shape and colour are what say which one the screen is
+   * really for. Square-ish to the field's height so the row reads as one
+   * control rather than three stacked sizes.
    */
   mic: {
     width: 36,
@@ -255,25 +286,24 @@ const styles = StyleSheet.create({
     backgroundColor: color.primary,
   },
   micOff: { backgroundColor: color.inkFaint },
+  /** Listening: the same circle in the state colour, so stopping is one tap on
+      the control that started it rather than a second button appearing. */
+  micLive: { backgroundColor: color.overdue },
 
   typed: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  input: {
+  /** The field's box, with the microphone floating at its end. */
+  bar: {
     flex: 1,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space(1),
+    paddingLeft: space(3),
+    paddingRight: space(1),
+    paddingVertical: space(1),
+    ...hairline,
     borderRadius: radius.lg,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    ...type.body,
-    color: color.ink,
+    backgroundColor: color.surface,
   },
-  send: {
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: radius.lg,
-    backgroundColor: color.primary,
-  },
-  sendText: { ...type.small, fontFamily: font.semibold, color: color.card },
-
+  input: { ...type.body, flex: 1, minWidth: 0, paddingVertical: space(1), color: color.ink },
   pressed: { opacity: 0.7 },
 });

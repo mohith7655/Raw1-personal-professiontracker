@@ -50,17 +50,17 @@ describe('a question answered on the energy scale', () => {
   it('files the level, not a number out of five', async () => {
     await open();
     await fireEvent.press(screen.getByLabelText('Energy: Okay'));
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     expect(ideasToday().map((i) => i.text)).toEqual(['Energy: 😐 Okay']);
   });
 
   it('counts as an answer, so the footer can be finished', async () => {
     await open();
-    expect(screen.getByText('0 of 1 answered')).toBeOnTheScreen();
+    expect(screen.getByText(/· 0 answered$/)).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByLabelText('Energy: High'));
-    expect(screen.getByText('1 of 1 answered')).toBeOnTheScreen();
+    expect(screen.getByText(/· 1 answered$/)).toBeOnTheScreen();
   });
 
   it('also lands on the day, since a day’s energy is a day’s energy', async () => {
@@ -75,13 +75,15 @@ describe('a question answered on the energy scale', () => {
     // asks. Writing it onto the entry too would put a level on the end of
     // every meal note.
     await open(asked({ responseFormat: 'text', withEnergy: true }));
+    await fireEvent.changeText(screen.getByPlaceholderText('Write or speak your answer...'), 'Had breakfast');
+    await fireEvent.press(screen.getByLabelText('Next question'));
     await fireEvent.press(screen.getByLabelText('Energy: Okay'));
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     // The day has the level; the entry does not. ("Answered" is what this
     // page has always filed for a question whose only answer was a scale.)
     expect(feelFor(getState(), dayKey()).energy).toBe(3);
-    expect(ideasToday().map((i) => i.text)).toEqual(['Answered']);
+    expect(ideasToday().map((i) => i.text)).toEqual(['Had breakfast']);
   });
 
   it('reaches the page when it is one of several formats', async () => {
@@ -103,7 +105,7 @@ describe('a step of a flow answered on the energy scale', () => {
   it('writes the level into the line the step owns', async () => {
     await open(flow);
     await fireEvent.press(screen.getByLabelText(`${ENERGY}: Okay`));
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     expect(ideasToday().map((i) => i.text)).toEqual([`${ENERGY}: 😐 Okay`]);
   });

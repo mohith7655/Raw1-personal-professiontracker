@@ -190,7 +190,7 @@ describe('a whole update, sorted rather than interrogated', () => {
     ).toBeOnTheScreen();
   });
 
-  it('files all of it under one category and one tag', async () => {
+  it('files all of it under the one filing picked above the list', async () => {
     const work = actions.addTag('Work', 'box', '#111')!;
     const app = actions.addTag('App', 'tag', '#111', work.id)!;
     mockSegment.mockResolvedValue(found());
@@ -199,11 +199,12 @@ describe('a whole update, sorted rather than interrogated', () => {
     await answer(null);
     await type(UPDATE);
 
+    // Picked on the picker, which is showing from the moment the list is —
+    // and never asked for out loud as well. See RULES.md §10.
+    await fireEvent.press(await screen.findByLabelText('Category Work'));
+    await fireEvent.press(screen.getByLabelText('Tag App'));
     await answer('yes');
-    expect(await screen.findByText('Which category does all this go under?')).toBeOnTheScreen();
-    await answer('work');
-    expect(await screen.findByText('And which tags?')).toBeOnTheScreen();
-    await answer('app');
+    expect(screen.queryByText('Which category does all this go under?')).not.toBeOnTheScreen();
 
     await waitFor(() => expect(getState().meetings).toHaveLength(1));
     // Three records, one filing — which is the only thing in the journal
@@ -233,7 +234,10 @@ describe('a whole update, sorted rather than interrogated', () => {
     // dated is the bad case.
     expect(await screen.findByText('When is "Chase the invoice" owed?')).toBeOnTheScreen();
     await answer('tomorrow');
-    expect(await screen.findByText('Which category does all this go under?')).toBeOnTheScreen();
+    // The last question, so it files — the filing is the picker, not a
+    // question after it.
+    await waitFor(() => expect(getState().tasks).toHaveLength(1));
+    expect(getState().tasks[0].due).toBeDefined();
   });
 
   it('drops the whole batch rather than filing part of it', async () => {
@@ -315,30 +319,34 @@ describe('a whole update, sorted rather than interrogated', () => {
     expect(getState().meetings).toHaveLength(1);
   });
 
-  it('still offers to file once every question has been answered by tapping', async () => {
-    // The panel was drawn only while it had something to ask, and `asking`
-    // works the question out from the content — so tapping the last tag
-    // answered the last question, the question vanished, and the panel took
-    // the File it button down with it. The batch sat fully answered and
-    // unwritten, and the screen looked like it had simply forgotten.
+  it('files what the picker holds the moment the list is confirmed by tapping', async () => {
     const pro = actions.addTag('Professional', 'box', '#111')!;
-    actions.addTag('Work', 'tag', '#111', pro.id);
+    const work = actions.addTag('Work', 'tag', '#111', pro.id)!;
     mockSegment.mockResolvedValue(found());
 
     await render(<AssistantScreen onDone={() => {}} />);
     await answer(null);
     await type(UPDATE);
 
-    await fireEvent.press(await screen.findByLabelText('That is right'));
+    // Tapped rather than said, in the order the form offers them.
     await fireEvent.press(await screen.findByLabelText('Category Professional'));
     await fireEvent.press(await screen.findByLabelText('Tag Work'));
-
-    const file = await screen.findByLabelText('File all of it');
-    expect(file).toBeOnTheScreen();
-    await fireEvent.press(file);
+    await fireEvent.press(screen.getByLabelText('That is right'));
 
     await waitFor(() => expect(getState().meetings).toHaveLength(1));
     expect(getState().tasks).toHaveLength(1);
+    expect(getState().meetings[0].tagIds).toEqual([pro.id, work.id]);
+  });
+
+  it('files a list nobody filed, filed under nothing', async () => {
+    mockSegment.mockResolvedValue(found());
+
+    await render(<AssistantScreen onDone={() => {}} />);
+    await answer(null);
+    await type(UPDATE);
+    await answer('yes');
+
+    await waitFor(() => expect(getState().meetings).toHaveLength(1));
   });
 
   it('ends the batch when the last row is taken out of it', async () => {
@@ -450,18 +458,19 @@ describe('the slash menu', () => {
     expect(screen.queryByLabelText(/^Task\./)).not.toBeOnTheScreen();
   });
 
-  it('offers the filing only once something is being filed', async () => {
+  it('offers no filing command, and no kinds once something is being taken down', async () => {
     await render(<AssistantScreen onDone={() => {}} />);
     await answer(null);
-    await typing('/');
-    expect(screen.queryByLabelText(/^Category\./)).not.toBeOnTheScreen();
 
     await typing('/idea');
     await fireEvent.press(await screen.findByLabelText(/^Idea\./));
     await answer('A shared deck template');
     await typing('/');
 
-    expect(await screen.findByLabelText(/^Category\./)).toBeOnTheScreen();
+    // The filing is the picker on screen, not a question a command jumps to.
+    expect(await screen.findByLabelText(/^Drop it\./)).toBeOnTheScreen();
+    expect(screen.queryByLabelText(/^Category\./)).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText(/^Tags\./)).not.toBeOnTheScreen();
     // And the kinds are gone, because starting one now would throw this away.
     expect(screen.queryByLabelText(/^Meeting\./)).not.toBeOnTheScreen();
   });
@@ -469,19 +478,20 @@ describe('the slash menu', () => {
   it('jumps straight to a question, including one already answered', async () => {
     await render(<AssistantScreen onDone={() => {}} />);
     await answer(null);
-    await typing('/task');
-    await fireEvent.press(await screen.findByLabelText(/^Task\./));
-    await answer('Call the dentist');
+    await typing('/idea');
+    await fireEvent.press(await screen.findByLabelText(/^Idea\./));
+    await answer('A shared deck template');
+    await answer('so nobody rebuilds it');
     await answer('tomorrow');
 
-    expect(await screen.findByText('Which category does it go under?')).toBeOnTheScreen();
+    expect(await screen.findByText('Anything to do about it yet?')).toBeOnTheScreen();
 
     await typing('/deadline');
     await fireEvent.press(await screen.findByLabelText(/^Deadline\./));
 
     // Back to a question that was answered — the person named it. Asked a
     // second time, so the transcript holds it twice.
-    await waitFor(() => expect(screen.getAllByText('When is it owed?')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText('Anything owed on it?')).toHaveLength(2));
     expect(screen.getByLabelText('Next week')).toBeOnTheScreen();
   });
 
@@ -509,18 +519,15 @@ describe('what it does with what it is told', () => {
     await answer(null);
     await type('remind me to call the dentist');
 
-    // It heard the words and wrote nothing. A task with no heading and no
-    // label is a line of text in a list nobody can filter.
+    // It heard the words and wrote nothing yet: there is still a question.
     expect(await screen.findByText('When is it owed?')).toBeOnTheScreen();
     expect(getState().tasks).toHaveLength(0);
 
+    // The filing is picked on the picker above the question, not asked after it.
+    await fireEvent.press(screen.getByLabelText('Category Work'));
+    await fireEvent.press(screen.getByLabelText('Tag Pricing'));
     await answer('tomorrow');
-    expect(await screen.findByText('Which category does it go under?')).toBeOnTheScreen();
-    expect(getState().tasks).toHaveLength(0);
-
-    await answer('work');
-    expect(await screen.findByText('And which tags?')).toBeOnTheScreen();
-    await answer('pricing');
+    expect(screen.queryByText('Which category does it go under?')).not.toBeOnTheScreen();
 
     await waitFor(() => expect(getState().tasks).toHaveLength(1));
     expect(getState().tasks[0]).toMatchObject({
@@ -542,6 +549,8 @@ describe('what it does with what it is told', () => {
     await type('log a meeting');
 
     expect(await screen.findByText('What was the meeting about?')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('Category Work'));
+    await fireEvent.press(screen.getByLabelText('Tag Pricing'));
     await answer('Q4 pricing');
     expect(await screen.findByText('Who was it with?')).toBeOnTheScreen();
     await answer('Priya and Ravi');
@@ -549,8 +558,6 @@ describe('what it does with what it is told', () => {
     await answer('work');
     expect(await screen.findByText('Anything to do off the back of it?')).toBeOnTheScreen();
     await answer('send the deck, then book the follow-up');
-    await answer('work');
-    await answer('pricing');
 
     await waitFor(() => expect(getState().meetings).toHaveLength(1));
     expect(getState().meetings[0]).toMatchObject({
@@ -566,30 +573,7 @@ describe('what it does with what it is told', () => {
     expect(getState().tasks.every((task) => task.tagIds?.[0] === work.id)).toBe(true);
   });
 
-  it('offers to make a label it was told about and does not have', async () => {
-    actions.addTag('Work', 'box', '#111');
-
-    await render(<AssistantScreen onDone={() => {}} />);
-    await answer(null);
-    await type('make a new entry');
-
-    await answer('Ravi is moving to Leeds');
-    await answer('work');
-    expect(await screen.findByText('And which tags?')).toBeOnTheScreen();
-    await answer('relocations');
-
-    // Offered rather than made: a misheard word becoming a permanent tag that
-    // nobody ever saw is how a vocabulary fills with rubbish.
-    const offer = await screen.findByLabelText('Make the tag relocations and add it');
-    expect(getState().tags).toHaveLength(1);
-
-    await fireEvent.press(offer);
-    await waitFor(() => expect(getState().tags).toHaveLength(2));
-    // Made under the heading it is being filed against, in its colour.
-    expect(getState().tags[1]).toMatchObject({ label: 'relocations', kind: 'tag' });
-  });
-
-  it('will not file an entry that has not been filed anywhere', async () => {
+  it('files an entry nobody filed, without asking where it goes', async () => {
     actions.addTag('Work', 'box', '#111');
 
     await render(<AssistantScreen onDone={() => {}} />);
@@ -597,13 +581,10 @@ describe('what it does with what it is told', () => {
     await type('make a new entry');
     await answer('Ravi is moving to Leeds');
 
-    // The category question, asked and not answered with a category.
-    expect(await screen.findByText('Which category does it go under?')).toBeOnTheScreen();
-    await answer('the usual one');
-
-    // Asked again rather than guessed at, and still nothing written.
-    expect(await screen.findByText(/It needs a category/)).toBeOnTheScreen();
-    expect(getState().ideas).toHaveLength(0);
+    // Filed under nothing, as the composer would: the picker was there to use
+    // for the whole run, and asking again at the end was asking twice.
+    await waitFor(() => expect(getState().ideas).toHaveLength(1));
+    expect(screen.queryByText('Which category does it go under?')).not.toBeOnTheScreen();
   });
 
   it('drops a half-answered entry rather than filing part of one', async () => {
@@ -688,18 +669,16 @@ describe('choosing what to log by tapping', () => {
  * nothing in the journal could be filtered by a name.
  */
 describe('tagging the people it was told about', () => {
-  /** A meeting taken down as far as the filing, with somebody named. */
+  /** A meeting taken down as far as who it was with. */
   const meetingWith = async (who: string) => {
     actions.addTag('Professional', 'box', '#111');
     await render(<AssistantScreen onDone={() => {}} />);
     await fireEvent.press(await screen.findByLabelText('Log a meeting'));
     await type('Web app changes');
     await type(who);
-    await type('work');
-    await type('no');
   };
 
-  it('offers the name at the filing question', async () => {
+  it('offers the name beside the filing picker', async () => {
     await meetingWith('mohith kumar');
 
     // Bare and lower-case off a transcript, said back as a name.
@@ -753,7 +732,7 @@ describe('tagging the people it was told about', () => {
 describe('running a saved flow from the assistant', () => {
   /** A template with its questions already written into it. */
   const template = (label: string, questions: string[]) => {
-    const made = actions.addTemplate(label, 'idea', 'nova')!;
+    const made = actions.addTemplate(label)!;
     for (const question of questions) actions.addTemplateQuestion(made.id, question);
     return made;
   };

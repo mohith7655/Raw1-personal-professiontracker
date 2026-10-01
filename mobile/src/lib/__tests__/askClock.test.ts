@@ -27,9 +27,24 @@ beforeEach(() => {
 
 const at = (hhmm: string) => new Date(`2026-09-07T${hhmm}:00`);
 
-/** Whether the clock-driven queue would raise this question by 23:59. */
+/**
+ * Whether the clock raises this question by 23:59 — the clock, not a block.
+ *
+ * The check-in queue holds both, and one question reaches it once either way,
+ * so it is told apart by what the prompt says brought it. This used to count
+ * any prompt at all, and passed on a routine question only because the block
+ * never raised it either — the silence `blocksRaising` fixed.
+ */
 const raisedByClock = (id: string) =>
-  pendingPrompts(getState(), at('23:59')).some((p) => p.id === `ask:${id}`);
+  pendingPrompts(getState(), at('23:59')).some(
+    (p) => p.id === `ask:${id}` && (p.hint ?? '').startsWith('You asked to be asked at'),
+  );
+
+/** Whether a block of a routine raises it by 23:59. */
+const raisedByBlock = (id: string) =>
+  pendingPrompts(getState(), at('23:59')).some(
+    (p) => p.id === `ask:${id}` && (p.hint ?? '').startsWith('Raised by'),
+  );
 
 describe('a question moved onto a routine', () => {
   it('stops being raised by the clock', () => {
@@ -48,6 +63,9 @@ describe('a question moved onto a routine', () => {
     expect(getState().asks[0].noClock).toBe(true);
     expect(raisedByClock(ask.id)).toBe(false);
     expect(clockRaised(getState().asks[0])).toBe(false);
+    // And the block really does raise it, though nothing wrote it onto the
+    // block: a routine none of whose blocks lists a question is on all of them.
+    expect(raisedByBlock(ask.id)).toBe(true);
   });
 
   it('keeps a clock time the reader actually chose', () => {

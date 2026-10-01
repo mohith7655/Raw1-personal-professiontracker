@@ -43,6 +43,18 @@
         flex: 1;
       }
     </style>
+    <style id="root-clip">
+      /* One element wider than the phone, anywhere on the page, and mobile
+         Chrome widens the layout viewport to fit it — scaling its height by the
+         same factor. Every popup is a fixed Modal laid out against that wider
+         box, so the sheet ran off the right edge and its Save row off the
+         bottom. `body { overflow: hidden }` above does not stop it; clipping
+         the root does. `clip` rather than `hidden`, so the root does not
+         become a scroll container on the other axis. */
+      #root {
+        overflow-x: clip;
+      }
+    </style>
 
     <style id="boot-style">
       /* Over the app rather than inside #root: what React does with the

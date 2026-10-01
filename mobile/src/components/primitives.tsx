@@ -1,5 +1,5 @@
 import React from 'react';
-import { Animated, StyleSheet, Text, View, ViewProps, ViewStyle } from 'react-native';
+import { StyleSheet, Text, View, ViewProps, ViewStyle } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { color, hairline, radius, type } from '../theme';
 
@@ -48,7 +48,8 @@ export function Chevron({
  * exactly what the reader sees when the app looks like several apps.
  *
  * One definition now, matching the system's documented card, so a row on the
- * Timeline and a row on Health are the same object.
+ * Timeline and a row on Health are the same object. `ui.tsx` grew a second,
+ * identical copy afterwards; it is gone, and this is the only `Card`.
  */
 export function Card({ style, children, ...rest }: ViewProps) {
   return (
@@ -92,24 +93,6 @@ export function EmptyState({ children }: { children: React.ReactNode }) {
   return <Text style={styles.empty}>{children}</Text>;
 }
 
-/** Skeleton rectangles with 1px borders, slow-pulsing between 0.5 and 1.0. */
-export function Skeleton({ height, style }: { height: number; style?: ViewStyle }) {
-  const pulse = React.useRef(new Animated.Value(1)).current;
-
-  React.useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 0.5, duration: 800, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 1, duration: 800, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
-
-  return <Animated.View style={[styles.skeleton, { height, opacity: pulse }, style]} />;
-}
-
 const styles = StyleSheet.create({
   card: {
     backgroundColor: color.card,
@@ -131,11 +114,5 @@ const styles = StyleSheet.create({
   empty: {
     ...type.small,
     color: color.inkFaint,
-  },
-  // A card that has not arrived yet, so it is shaped like one.
-  skeleton: {
-    ...hairline,
-    borderRadius: radius.xl,
-    backgroundColor: color.sunken,
   },
 });

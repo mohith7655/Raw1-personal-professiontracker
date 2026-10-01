@@ -13,7 +13,7 @@ import {
   type State,
 } from '../types';
 import { SLOTS, SLOT_LABEL, dayParts, partLabel, type Slot } from './slots';
-import { askTimes, blockLagMinutes } from './asks';
+import { askTimes, asksOnBlock, blockLagMinutes, blocksRaising } from './asks';
 import { buildTimeline, type TimelineEvent } from './timeline';
 import { describe, triggerLive } from './triggers';
 import { clockRaised } from './askClock';
@@ -53,6 +53,16 @@ export type Prompt = {
   question: string;
   /** One line under the question, when the ask needs framing. */
   hint?: string;
+  /**
+   * The day and minute this question was asked for, where it has one.
+   *
+   * What a late answer is filed at unless the reader says otherwise — see
+   * `CheckIn`'s "When was this?". Breakfast answered at three in the afternoon
+   * was stamped three in the afternoon, and breakfast answered the next morning
+   * landed on the wrong day altogether. Absent where the moment is the asking
+   * itself: a trigger raises its question as you arrive.
+   */
+  due?: { date: string; time: string };
   domain: Domain;
   type: EntryType;
   /** Set on a follow-up: which person it is about. */
@@ -130,13 +140,57 @@ function askTags(state: State, ask: { categoryId?: string; tagIds?: string[] }):
 }
 
 /**
- * How many questions one check-in may ask before `ALWAYS` — a budget a due
- * follow-up draws from first.
+ * A question as the check-in puts it, before anything says what raised it.
  *
- * Two, not three, because `ALWAYS` adds two more on top of every check-in and
- * four questions is already the ceiling of what gets answered rather than
- * dismissed. Nothing is dropped by the cap, only deferred: what does not fit
- * is still missing at the next check-in, which is where it gets asked.
+ * The clock, a trigger, a block and a day being filled in each ask a question,
+ * and each used to spell out this object for itself — four copies of which
+ * fields a prompt carries, any one of which could forget a field and ask the
+ * same question a different way. They add only what they alone know on top: a
+ * hint, a trigger's or a routine's labels, the routine it came out of. The
+ * Questions screen's preview reads it too, so what it shows is what is asked.
+ *
+ * `date` is the day it is being asked on, which with the question's own hour
+ * is its `due` — a question the clock does not raise has no hour to give, and
+ * the block that does raise it supplies one.
+ */
+export function promptOf(state: State, ask: Ask, date: string = dayKey()): Prompt {
+  return {
+    id: askId(ask.id),
+    question: askTextAt(state, ask),
+    ...(clockRaised(ask)
+      ? { due: { date, time: askTimes(state)[ask.id] ?? ask.time } }
+      : {}),
+    domain: PERSONAL_TYPES.includes(ask.type) ? 'personal' : 'professional',
+    type: ask.type,
+    withEmotion: ask.withEmotion ?? ask.type === 'meal',
+    withEnergy: ask.withEnergy,
+    responseFormat: ask.responseFormat,
+    responseFormats: ask.responseFormats,
+    options: ask.options,
+    optionEmoji: ask.optionEmoji,
+    choiceMode: ask.choiceMode,
+    // Written in the builder, kept by the library, drawn by the check-in — and
+    // copied by none of the four, so the check-in never once showed one.
+    followUpYes: ask.followUpYes,
+    followUpNo: ask.followUpNo,
+    followUpMap: ask.followUpMap,
+    flowMode: ask.flowMode,
+    flowSteps: ask.flowSteps,
+    tagIds: askTags(state, ask),
+    routineId: ask.routineId,
+  };
+}
+
+/**
+ * How many questions one check-in may ask — a budget a due follow-up draws
+ * from first.
+ *
+ * Two, because four questions is the ceiling of what gets answered rather than
+ * dismissed, and a pair of standing ones used to be added on top of every
+ * check-in. Those are gone: the app has no questions of its own any more, so
+ * this is the whole page rather than the half of it that varied. Nothing is
+ * dropped by the cap, only deferred — what does not fit is still missing at the
+ * next check-in, which is where it gets asked.
  */
 export const MAX_SLOT_PROMPTS = 2;
 
@@ -229,6 +283,17 @@ export const DISMISSED_ID = 'check-in:dismissed';
 /** Prompt id for one of the user's own timed questions. */
 export const askId = (id: string) => `ask:${id}`;
 
+/**
+ * The prompt a question's point on the rail asks, by id.
+ *
+ * A point's key is the question's own id, except on a question riding several
+ * blocks, which draws a point per block keyed `ask:<id>@<block>` — and a
+ * prompt is the question, whichever block raised it. Handed the key as it
+ * was, the check-in found nothing to put first and opened on whatever else
+ * the hour had queued.
+ */
+export const pointPromptId = (key: string) => key.split('@')[0];
+
 
 /**
  * Every marker that keeps the check-in down today — what turning it back on
@@ -240,9 +305,9 @@ export const silencingIds = (): string[] => [DISMISSED_ID, ...SLOTS.map(slotSeen
  * Marker for a question waved past on purpose.
  *
  * Kept apart from the plain "answered" mark because the two mean different
- * things to `ALWAYS`. Answering "Did you meet someone today?" is not a reason
- * to stop asking — a second meeting is a second record — so those two questions
- * come round again all day. Tapping Skip is the opposite: it is the user saying
+ * things to a question that comes round again. Answering "Did you meet someone
+ * today?" is not a reason to stop asking — a second meeting is a second
+ * record. Tapping Skip is the opposite: it is the user saying
  * not today, and it was being written to the same list as an answer, where the
  * one reader that had to tell them apart could not. Hence a mark of its own.
  *
@@ -266,15 +331,22 @@ export function isAnswerMark(mark: string): boolean {
  * The questions worth asking right now.
  *
  * Priority, highest first: the user's own questions whose time has come, then
- * due follow-ups, then whatever this slot would ask. They share one budget of
- * `MAX_SLOT_PROMPTS`, so the page is the same length however busy the day is —
- * what does not fit is not dropped, it is still due at the next check-in.
- * `ALWAYS` closes every check-in whether or not it has been answered — so the
- * queue is never empty, and a day already filled in still gets asked those two.
- * A skip is the one thing that stops them: answering is not a reason to stop
- * asking, but being told not today is.
+ * the ones a routine's blocks raise, then due follow-ups. They share one budget
+ * of `MAX_SLOT_PROMPTS`, so the page is the same length however busy the day is
+ * — what does not fit is not dropped, it is still due at the next check-in.
+ *
+ * It can come back empty, and that is a real answer rather than a fault: every
+ * question here is one the user wrote, so a journal with none due at this hour
+ * has nothing to ask. Two standing questions used to close every check-in and
+ * kept the queue full; without them, a caller that opens a sheet on the
+ * strength of this has to check it got something first. The bell learned that
+ * the hard way — see `inbox`.
  */
-export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
+export function pendingPrompts(
+  state: State,
+  now: Date = new Date(),
+  focusPromptId?: string,
+): Prompt[] {
   const slot = slotOf(now, state);
   const date = dayKey(now);
   // Read against the day being asked about, not today: a slot reopened from
@@ -301,22 +373,8 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
         minutesOfDay(times[ask.id] ?? ask.time) <= clock,
     )
     .map((ask) => ({
-      id: askId(ask.id),
-      question: askTextAt(state, ask),
+      ...promptOf(state, ask, date),
       hint: `You asked to be asked at ${times[ask.id] ?? ask.time}.`,
-      domain: PERSONAL_TYPES.includes(ask.type) ? ('personal' as Domain) : ('professional' as Domain),
-      type: ask.type,
-      withEmotion: ask.withEmotion ?? ask.type === 'meal',
-      withEnergy: ask.withEnergy,
-      responseFormat: ask.responseFormat,
-      responseFormats: ask.responseFormats,
-      options: ask.options,
-      optionEmoji: ask.optionEmoji,
-      choiceMode: ask.choiceMode,
-      flowMode: ask.flowMode,
-      flowSteps: ask.flowSteps,
-      tagIds: askTags(state, ask),
-      routineId: ask.routineId,
     }))
     .filter((p) => !skipped.has(p.id));
 
@@ -335,9 +393,8 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
     blockPrompts(state, slot.id, now),
   );
 
-  const followUps: Prompt[] = dueFollowUps(state, now.getTime())
+  const allFollowUps: Prompt[] = dueFollowUps(state, now.getTime())
     .filter((person) => !skipped.has(`follow-up:${person.id}`))
-    .slice(0, MAX_FOLLOW_UP_PROMPTS)
     .map((person) => ({
       id: `follow-up:${person.id}`,
       question: `Did you follow up with ${person.name}?`,
@@ -346,6 +403,10 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
       type: 'person' as EntryType,
       personId: person.id,
     }));
+  const focusedFollowUp = allFollowUps.find((prompt) => prompt.id === focusPromptId);
+  const followUps = focusedFollowUp
+    ? [focusedFollowUp]
+    : allFollowUps.slice(0, MAX_FOLLOW_UP_PROMPTS);
 
   // One budget, spent in priority order. Slicing the joined list rather than
   // each part keeps the total fixed however the day is made up. A question can
@@ -353,9 +414,11 @@ export function pendingPrompts(state: State, now: Date = new Date()): Prompt[] {
   // one question either way.
   const queue = [...timed, ...fromBlocks, ...followUps];
   const seen = new Set<string>();
-  return queue
-    .filter((prompt) => !seen.has(prompt.id) && seen.add(prompt.id))
-    .slice(0, MAX_SLOT_PROMPTS);
+  const unique = queue.filter((prompt) => !seen.has(prompt.id) && seen.add(prompt.id));
+  const focused = unique.find((prompt) => prompt.id === focusPromptId);
+  return focused
+    ? [focused, ...unique.filter((prompt) => prompt.id !== focusPromptId).slice(0, MAX_SLOT_PROMPTS - 1)]
+    : unique.slice(0, MAX_SLOT_PROMPTS);
 }
 
 
@@ -599,10 +662,10 @@ export function checkPoints(
 
       // A block whose routine is off today raises nothing, and a rail drawn
       // for a Saturday should not promise a weekday's questions.
-      const riding = state.breaks.slots.filter(
-        (slot) =>
-          (slot.askIds ?? []).includes(ask.id) &&
-          !routineSilences(state, date, slot.routineId),
+      // Every block that raises it, which on a routine none of whose blocks
+      // lists it is all of them — see `blocksRaising`.
+      const riding = blocksRaising(state, ask).filter(
+        (slot) => !routineSilences(state, date, slot.routineId),
       );
 
       return riding.map((slot) =>
@@ -662,22 +725,10 @@ export function triggerPrompts(
       if (ask) {
         if (!ask.enabled) return null;
         return {
-          id: askId(ask.id),
-          question: askTextAt(state, ask),
+          ...promptOf(state, ask),
+          // Asked as you arrive, so the arrival is the moment: no hour to offer.
+          due: undefined,
           hint: raised,
-          domain: PERSONAL_TYPES.includes(ask.type)
-            ? ('personal' as Domain)
-            : ('professional' as Domain),
-          type: ask.type,
-          withEmotion: ask.withEmotion ?? ask.type === 'meal',
-          withEnergy: ask.withEnergy,
-          responseFormat: ask.responseFormat,
-          responseFormats: ask.responseFormats,
-          options: ask.options,
-          optionEmoji: ask.optionEmoji,
-          choiceMode: ask.choiceMode,
-          flowMode: ask.flowMode,
-          flowSteps: ask.flowSteps,
           tagIds: answerTags(state, askTags(state, ask), trigger.tagIds, fromRoutine),
           // The trigger's routine first: a question assigned to one routine
           // but raised by a trigger in another came out of the trigger's, and
@@ -717,7 +768,11 @@ export function triggerPrompts(
  */
 export function blockPrompts(state: State, slotId: string, now: Date = new Date()): Prompt[] {
   const slot = state.breaks.slots.find((s) => s.id === slotId);
-  if (!slot?.askIds?.length) return [];
+  if (!slot) return [];
+  // What it lists, and what its routine is owed without listing — see
+  // `asksOnBlock`. Reading `slot.askIds` alone left those never asked.
+  const ids = asksOnBlock(state, slot);
+  if (ids.length === 0) return [];
 
   const date = dayKey(now);
   if (routineSilences(state, date, slot.routineId)) return [];
@@ -739,7 +794,7 @@ export function blockPrompts(state: State, slotId: string, now: Date = new Date(
     ? state.routines.find((r) => r.id === slot.routineId)?.tagIds
     : undefined;
 
-  return slot.askIds
+  return ids
     .map((id): Prompt | null => {
       const ask = state.asks.find((a) => a.id === id);
       if (ask) {
@@ -753,12 +808,17 @@ export function blockPrompts(state: State, slotId: string, now: Date = new Date(
          * — so it opens *earlier* than the block rather than later, and the
          * same one test serves both: the question appears once the clock has
          * passed its own minute, whichever side of the block that falls.
+         *
+         * No lag is no exception. It was skipped here, as if "with the block"
+         * meant "whenever", so a lunch question sat in a check-in opened at a
+         * quarter to nine — four hours before the block it asks about.
          */
         const lag = ask.blockAfter ?? 0;
-        if (lag !== 0 && clock < blockLagMinutes(slot, lag)) return null;
+        if (clock < blockLagMinutes(slot, lag)) return null;
         return {
-          id: askId(ask.id),
-          question: askTextAt(state, ask),
+          ...promptOf(state, ask, date),
+          // The block's own minute, lag and all — its clock time is a fallback.
+          due: { date, time: fromMinutes(blockLagMinutes(slot, lag)) },
           hint:
             lag > 0
               ? // "In" is only true of a moment stretched out. On a block with
@@ -769,19 +829,6 @@ export function blockPrompts(state: State, slotId: string, now: Date = new Date(
               : lag < 0
                 ? `${raised} ${-lag} min before.`
                 : raised,
-          domain: PERSONAL_TYPES.includes(ask.type)
-            ? ('personal' as Domain)
-            : ('professional' as Domain),
-          type: ask.type,
-          withEmotion: ask.withEmotion ?? ask.type === 'meal',
-          withEnergy: ask.withEnergy,
-          responseFormat: ask.responseFormat,
-          responseFormats: ask.responseFormats,
-          options: ask.options,
-          optionEmoji: ask.optionEmoji,
-          choiceMode: ask.choiceMode,
-          flowMode: ask.flowMode,
-          flowSteps: ask.flowSteps,
           tagIds: answerTags(state, askTags(state, ask), fromRoutine),
           routineId: slot.routineId ?? ask.routineId,
         };
@@ -949,25 +996,7 @@ export function promptsFor(state: State, date: string): Prompt[] {
   return state.asks
     .filter((ask) => ask.enabled !== false)
     .filter((ask) => runsOn(ask.days, new Date(`${date}T12:00:00`)))
-    .map((ask): Prompt => ({
-      id: askId(ask.id),
-      question: askTextAt(state, ask),
-      domain: PERSONAL_TYPES.includes(ask.type)
-        ? ('personal' as Domain)
-        : ('professional' as Domain),
-      type: ask.type,
-      withEmotion: ask.withEmotion ?? ask.type === 'meal',
-      withEnergy: ask.withEnergy,
-      responseFormat: ask.responseFormat,
-      responseFormats: ask.responseFormats,
-      options: ask.options,
-      optionEmoji: ask.optionEmoji,
-      choiceMode: ask.choiceMode,
-      flowMode: ask.flowMode,
-      flowSteps: ask.flowSteps,
-      tagIds: askTags(state, ask),
-      routineId: ask.routineId,
-    }))
+    .map((ask) => promptOf(state, ask, date))
     .filter((p) => !skipped.has(p.id))
     .filter((p) => !routineSilences(state, date, p.routineId));
 }

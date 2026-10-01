@@ -1,3 +1,5 @@
+import { AfterFiling } from './AfterFiling';
+import { EntryFiling } from './EntryFiling';
 import React from 'react';
 import {
   Animated,
@@ -9,48 +11,67 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { dayAt, dayKey, rowDate, todayLabel } from '../lib/date';
+import { BottomSheet } from './BottomSheet';
+import { PullToClose } from './PullToClose';
+import { sleepSaid } from '../lib/assistant';
+import { useKeyboardHeight } from './useKeyboardHeight';
+import { CHECK_IN_STATUS_ICON } from '../lib/checkInStatus';
+import { dayAt, dayKey, minutesOfDay, rowDate, todayLabel } from '../lib/date';
 import { NewPlace } from './NewPlace';
 import { PLACES_SUPPORTED } from '../places';
 import { Prompt, promptsFor, skippedId, SLOT_GREETING, slotOf } from '../lib/prompts';
-import { armFollowUp, cancelFollowUp } from '../notify';
-import { actions, feelFor, getState, useStore } from '../store';
-import { color, font, hairline, radius, TRANSITION_MS, type } from '../theme';
+import { cancelFollowUp } from '../notify';
+import { actions, feelFor, useStore } from '../store';
+import { color, font, hairline, layout, radius, space, TRANSITION_MS, type } from '../theme';
+import { WhenWasThis, type Moment } from './WhenWasThis';
 import {
-  tagsIn,
   ENERGY_FACES,
   ENERGY_WORDS,
   MOOD_FACES,
   MOOD_WORDS,
-  TAG_COLORS,
-  categoriesOf,
   type DayFeel,
   type AskResponseFormat,
   type EntryType,
-  type State,
-  type Tag,
 } from '../types';
-import { joinDraft } from '../voice';
+import { ActionPill } from './ActionPill';
 import { FeelScale } from './FeelScale';
-import { FilingPicker } from './FilingPicker';
-import { TagRow } from './TagRow';
-import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
 import { ENERGY_ANSWER_FACES, energyAnswer } from '../lib/energy';
 import { ConnectHealth } from './ConnectHealth';
 import { fileEntry as file } from '../lib/fileEntry';
-import { MicButton } from './MicButton';
+import { isFiled } from '../lib/filing';
+import { PillRow } from './PillRow';
+import { TickGlyph } from './TickGlyph';
+import { VoiceField } from './VoiceField';
 
 type Props = {
   prompts: Prompt[];
+  /** Inbox row the reader chose, brought open above the rest. */
+  focusPromptId?: string;
   /** Done: the answers are filed, and this slot's check-in has run. */
   onDone: () => void;
   /** Not now, and the hardware back button: nothing more today. */
   onDismiss: () => void;
-  /** Stop asking: no check-in opens on its own again until Account says so. */
-  onStopAsking: () => void;
+  /**
+   * Stop asking: no check-in opens on its own again until Account says so.
+   * Absent where there is nothing to stop — a preview.
+   */
+  onStopAsking?: () => void;
+  /**
+   * Asks without keeping anything — the Questions screen's preview.
+   *
+   * The page itself, not a picture of it, so what the writer sees is what the
+   * reader will be asked: the same answer shapes, the same follow-ups opening
+   * on Yes, the same steps. Everything that would write is held on the page
+   * instead — the scales move on a copy of the day's feel, Done files nothing,
+   * and the day arrows go, since other days are the journal's real questions
+   * rather than this one. The "save where I am" aside goes too: it would make a
+   * real place, and a preview promises to leave the journal as it was.
+   */
+  preview?: boolean;
 };
 
 /** One question's working answer, held by the page until it is filed. */
@@ -58,7 +79,7 @@ type Draft = {
   text: string;
   total: string;
   deep: string;
-  /** Legacy mood words. Nothing writes these now â€” see `EMOTIONS`. */
+  /** Legacy mood words. Nothing writes these now — see `EMOTIONS`. */
   tags: string[];
   /** Ids from `state.tags`, chosen for this answer. */
   tagIds: string[];
@@ -67,9 +88,37 @@ type Draft = {
   rating?: number;
   yesno?: 'yes' | 'no';
   chosenOptions?: string[];
+  /** When the answer is filed at, once the reader has said — see `missedAt`. */
+  when?: Moment;
 };
 
 const EMPTY: Draft = { text: '', total: '', deep: '', tags: [], tagIds: [] };
+
+/**
+ * The moment a missed question was asked for, or null for one that is not.
+ *
+ * Missed the way the day rail means it: its minute has come and gone — any
+ * minute on a day before today. That is the question somebody answers late,
+ * and the one whose answer used to be stamped with the late hour instead of
+ * the hour it is about: breakfast, answered at three, filed at three.
+ *
+ * Only an answer the question files as its own record. A night files on the
+ * night, a mood on the day's feel, and a follow-up resolves a person — none of
+ * them has a moment of its own to be asked about.
+ */
+function missedAt(prompt: Prompt, now: Date = new Date()): Moment | null {
+  if (!prompt.due || filingOf(prompt) !== 'asked') return null;
+  const today = dayKey(now);
+  const gone =
+    prompt.due.date < today ||
+    (prompt.due.date === today &&
+      minutesOfDay(prompt.due.time) <= now.getHours() * 60 + now.getMinutes());
+  return gone ? prompt.due : null;
+}
+
+/** The moment an answer files at: the one chosen, or the one it was asked for. */
+const momentOf = (prompt: Prompt, draft: Draft): Moment | null =>
+  draft.when ?? missedAt(prompt);
 
 /**
  * A draft that opens on the filing the question already carries.
@@ -104,17 +153,15 @@ const formatsOf = (prompt: {
     : [prompt.responseFormat ?? 'text'];
 
 /**
- * The check-in â€” what the app asks when you open it.
+ * The check-in — what the app asks when you open it.
  *
- * Every question on one page, stacked and scrollable, rather than a stack of
- * sheets to tap through. The check-in asks for four things at most, which fits
- * a page; paging them one at a time turned four questions into four dismissals
- * and hid how much was left.
+ * One question at a time, with the answer held as a draft while the reader
+ * moves through the queue. The check advances; Previous returns to the last
+ * question. Optional mood and energy follow-ups are separate steps too, so a
+ * second question never appears under the first one.
  *
- * Answers are drafted on the page and filed together by Done at the bottom.
- * There are three ways out, and they differ in how long they last. Done files
- * the answers and counts a blank as a skip â€” refusing a question is respected
- * for the rest of the day rather than re-asked at the next launch. Not now
+ * Answers are drafted and filed together by Done at the bottom. A blank stays
+ * unanswered; Skip refuses the current question for the rest of the day. Not now
  * walks away and takes the rest of the day with it. Stop asking turns the
  * automatic check-in off entirely, for the user who does not want to be asked
  * at all; the dashboard button still opens it, so nothing is lost by tapping.
@@ -122,30 +169,61 @@ const formatsOf = (prompt: {
  * Follow-ups are the exception to the drafting: their three outcomes are
  * decisions rather than drafts, so they resolve where they are tapped.
  */
-export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
+export function CheckIn({
+  prompts,
+  focusPromptId,
+  onDone,
+  onDismiss,
+  onStopAsking,
+  preview = false,
+}: Props) {
   const insets = useSafeAreaInsets();
+  /**
+   * The tallest the sheet may grow: the screen, less the status bar, less
+   * what it sits above — the keyboard when it is up, the gesture bar when not.
+   *
+   * The owner's call, made more than once: a small popup first, growing as
+   * the answer fills in, and full screen only when what is in it needs the
+   * room. It was a full-screen page from the first question, which put one
+   * line of question and one line of answer at the top of an empty screen.
+   * Past this the sheet stops and its middle scrolls.
+   */
+  const { height: viewportHeight } = useWindowDimensions();
+  const keyboard = useKeyboardHeight();
+  const below = keyboard || insets.bottom;
+  const tallest = Math.max(viewportHeight - below - insets.top - space(1.5), 240);
   const state = useStore();
   const [drafts, setDrafts] = React.useState<Record<string, Draft>>({});
+  /** The day's feel as a preview moves it — never the journal's. See `preview`. */
+  const [previewFeel, setPreviewFeel] = React.useState<DayFeel>({});
   // Follow-ups act on tap. Their id lands here and the row collapses to what
   // was chosen, so the page shows the decision rather than re-offering it.
   const [resolved, setResolved] = React.useState<Record<string, string>>({});
   /**
-   * Which question is open for answering. The first one, to begin with.
-   *
-   * The page used to show every question with its whole apparatus underneath â€”
-   * a text field, a microphone, and for most of them a grid of ten moods. Four
-   * questions like that is a wall, and the thing being asked gets lost among
-   * the controls for answering it. Now the page is the questions; the controls
-   * belong to whichever one you are actually on.
+   * Which one question the page is asking now. The first one, to begin with;
+   * the rest wait off-screen until this answer is finished or skipped.
    */
-  const [openId, setOpenId] = React.useState<string | null>(prompts[0]?.id ?? null);
+  const [openId, setOpenId] = React.useState<string | null>(() =>
+    focusPromptId && prompts.some((prompt) => prompt.id === focusPromptId)
+      ? focusPromptId
+      : prompts[0]?.id ?? null,
+  );
+  const [subQuestion, setSubQuestion] = React.useState<string | null>(null);
+  /** The nil answer on offer ("Nothing", "Nobody"), drawn on the nav row — see `Answer`'s `onNothing`. */
+  const [nothing, setNothing] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (focusPromptId && prompts.some((prompt) => prompt.id === focusPromptId)) {
+      setOpenId(focusPromptId);
+      setSubQuestion(null);
+    }
+  }, [focusPromptId, prompts]);
   /**
    * How many days back the sheet is showing. 0 is today.
    *
    * A day away from the app used to be a day lost: its questions were never
    * asked again, because every one of them is derived from "is this missing
    * today". Swiping back re-opens yesterday and files what you write there
-   * under yesterday, which is the only version of this feature worth having â€”
+   * under yesterday, which is the only version of this feature worth having —
    * a back-filled answer landing on today would be a wrong record, not a
    * missing one.
    */
@@ -168,8 +246,8 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
   // there is no queue to preserve, and it should reflect the journal as it is.
   const shown = back === 0 ? prompts : promptsFor(state, date);
 
-  /** Only as far back as `markAnswered` keeps its record â€” see the store. */
-  const canGoBack = back < 6;
+  /** Only as far back as `markAnswered` keeps its record — see the store. */
+  const canGoBack = !preview && back < 6;
 
   const step = React.useCallback((by: number) => {
     setBack((current) => {
@@ -177,6 +255,7 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
       return next;
     });
     setOpenId(null);
+    setSubQuestion(null);
   }, []);
 
   // Horizontal drag moves between days. Claimed only once the gesture is
@@ -222,45 +301,66 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
   /**
    * Questions waved past on purpose.
    *
-   * A blank left at Done was already read as a skip, but only once the whole
-   * page was submitted, and only if you knew that. This is the same decision
-   * made deliberately and one question at a time: it collapses the block so
-   * the page stops asking, and `commit` records it â€” as a refusal rather than
-   * as an answer, which is the difference between the two questions in
-   * `ALWAYS` coming round again this afternoon and staying down for the day.
+   * Skip is an explicit refusal, distinct from a blank answer. It advances
+   * immediately; `commit` records the refusal so an `ALWAYS` question stays
+   * down for the day instead of returning later.
    *
    * Declared here rather than beside its first use further down, where it sat
-   * behind `if (prompts.length === 0) return null` â€” a hook after an early
+   * behind `if (prompts.length === 0) return null` — a hook after an early
    * return, which React counts and would have thrown over the first time the
    * queue went from empty to not.
    */
   const [skipped, setSkipped] = React.useState<Set<string>>(() => new Set());
   const skip = React.useCallback((id: string) => {
+    Keyboard.dismiss();
     setSkipped((prev) => new Set(prev).add(id));
-    setOpenId((current) => (current === id ? null : current));
+    setSubQuestion(null);
+    const index = shown.findIndex((prompt) => prompt.id === id);
+    const next = shown[index + 1];
+    if (next) setOpenId(next.id);
+  }, [shown]);
+
+  const unskip = React.useCallback((id: string) => {
+    setSkipped((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
   }, []);
 
   /**
    * Files every drafted answer, then closes.
    *
-   * Each question is marked answered whether or not it was filled in: the page
-   * asked it, and a blank left behind is the same refusal the old per-question
-   * Skip recorded. Follow-ups are skipped here â€” tapping one already committed
+   * A question is marked answered when it produced something, or when it was
+   * refused with Skip. Not otherwise.
+   *
+   * A blank is not a refusal: it stays waiting. Skip is how the reader says
+   * no for today.
+   * Follow-ups are skipped here — tapping one already committed
    * it, and leaving one untouched should let it come due again.
    */
   /** Undefined on today, so every existing call site keeps its old behaviour. */
   const on = back === 0 ? undefined : date;
 
   const commit = React.useCallback(() => {
+    if (preview) {
+      leave(onDone);
+      return;
+    }
     for (const prompt of shown) {
       if (prompt.personId) continue;
 
       const draft = draftFor(prompt, drafts);
+      /** Whether this question got an answer, rather than merely being shown. */
+      let answered = false;
 
       if (prompt.type === 'sleep') {
         const hours = Number(draft.total);
         if (Number.isFinite(hours) && hours > 0) {
           actions.logSleep(hours, Math.min(Number(draft.deep) || 0, hours), on);
+          // Whatever was typed or said about it, kept on the night itself.
+          if (draft.text.trim()) actions.setNightAside(on ?? dayKey(), draft.text.trim());
+          answered = true;
         }
       } else {
         const parts: string[] = [];
@@ -291,12 +391,15 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
           parts.push(trimmedText);
         }
 
-        const finalContent = parts.join(' Â· ');
+        const finalContent = parts.join(' · ');
         if (finalContent || draft.mood !== undefined || draft.energy !== undefined) {
+          answered = true;
+          // A late answer files at the moment it is about — see `missedAt`.
+          const at = momentOf(prompt, draft);
           fileEntry(
             prompt,
             finalContent || (draft.mood !== undefined ? `Mood: ${draft.mood}/5` : 'Answered'),
-            on,
+            at ? `${at.date}T${at.time}` : on,
             // What the picker shows, and only that. It opens on the
             // question's own labels, so merging them in again here would mean
             // a label taken off on screen came back on the record.
@@ -310,24 +413,68 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
           ...(draft.mood !== undefined ? { mood: draft.mood } : {}),
           ...(draft.energy !== undefined ? { energy: draft.energy } : {}),
         });
+        answered = true;
       }
 
-      if (draft.tags.length) actions.addEmotions(draft.tags, on);
+      if (draft.tags.length) {
+        actions.addEmotions(draft.tags, on);
+        answered = true;
+      }
+
+      /*
+       * The mood question answers itself into the day, not into a draft.
+       *
+       * Its scales and its labels write straight to the day's feel the moment
+       * they are touched — see `toggleFeelTag` — so there is nothing in the
+       * draft to prove it was answered, and reading only the draft would
+       * leave it outstanding however many times it was filled in.
+       */
+      if (prompt.type === 'emotion') {
+        const felt = feelFor(state, date);
+        if (
+          felt.mood !== undefined ||
+          felt.energy !== undefined ||
+          (felt.tagIds?.length ?? 0) > 0
+        ) {
+          answered = true;
+        }
+      }
+
+      // A question nobody answered and nobody refused is still waiting.
+      const refused = skipped.has(prompt.id);
+      if (!answered && !refused) continue;
       // Both marks, not one: the plain id is what everything asking "was this
       // dealt with" reads, and the skip mark is the extra thing `ALWAYS` needs
       // to tell a refusal from an answer. See `skippedId`.
+      //
+      // On the question's own day. Yesterday's breakfast opened from the rail
+      // and answered this morning was marked on today, and yesterday went on
+      // saying it was never answered.
       actions.markAnsweredOn(
-        date,
+        prompt.due?.date ?? date,
         prompt.id,
-        ...(skipped.has(prompt.id) ? [skippedId(prompt.id)] : []),
+        ...(refused ? [skippedId(prompt.id)] : []),
       );
     }
     leave(onDone);
-  }, [date, drafts, leave, on, onDone, shown, skipped]);
+  }, [date, drafts, leave, on, onDone, preview, shown, skipped, state]);
+
+  /** One question is on screen; the check keeps its draft and opens the next. */
+  const advance = React.useCallback((id: string) => {
+    Keyboard.dismiss();
+    const index = shown.findIndex((prompt) => prompt.id === id);
+    const next = shown[index + 1];
+    setSubQuestion(null);
+    if (next) setOpenId(next.id);
+    else commit();
+  }, [commit, shown]);
 
   if (prompts.length === 0) return null;
 
-  const feel = feelFor(state, date);
+  const feel = preview ? previewFeel : feelFor(state, date);
+  /** Where a scale's answer goes: onto the day, or in a preview onto the page's copy. */
+  const setFeel = (part: DayFeel) =>
+    preview ? setPreviewFeel((had) => ({ ...had, ...part })) : actions.setFeel(date, part);
 
   const answeredIds = new Set(
     shown
@@ -335,7 +482,7 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
         p.personId
           ? resolved[p.id] !== undefined
           : // The scales write to the day rather than to a draft, so a mood
-            // question is answered when the day has an answer â€” not when this
+            // question is answered when the day has an answer — not when this
             // page is holding one.
             p.type === 'emotion'
             ? feel.mood !== undefined || feel.energy !== undefined
@@ -344,60 +491,94 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
       .map((p) => p.id),
   );
   const answered = answeredIds.size;
+  const activeIndex = Math.max(0, shown.findIndex((prompt) => prompt.id === openId));
+  const activePrompt = shown[activeIndex];
+  /**
+   * The day the question on screen files on, where "When was this?" put it
+   * somewhere other than the page's own day — yesterday's breakfast, opened
+   * from the rail this morning. The header names the day answers land on, and
+   * was naming today over an answer about to be filed on yesterday.
+   */
+  const landsOn = activePrompt ? momentOf(activePrompt, draftFor(activePrompt, drafts))?.date : undefined;
+  const elsewhere = landsOn && landsOn !== date ? landsOn : undefined;
 
   return (
-    <Animated.View
-      style={[
-        styles.root,
-        {
-          opacity: enter,
-          transform: [
-            { translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) },
-          ],
-        },
-      ]}
+    <BottomSheet
+      embedded
+      showScrim
+      layer={60}
+      // A pull on the grip or a tap outside closes it, as Not now does — the
+      // owner's call, 30 Sep: a sheet that looks pullable has to be.
+      onClose={() => leave(onDismiss)}
+      sheetStyle={{
+        maxHeight: tallest,
+        marginBottom: below,
+        opacity: enter,
+        transform: [
+          { translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) },
+        ],
+      }}
     >
-      <View style={[styles.head, { paddingTop: insets.top + 20 }]}>
+      {/* The header pulls the sheet away too, not only the grip above it:
+          a thumb reaching to swipe down lands on this strip. */}
+      <PullToClose onClose={() => leave(onDismiss)}>
+      <View style={styles.head}>
         {/* The greeting says when you are being asked; the date says which day
             the answers land on. Without it "How did you sleep?" at 00:30 and
             the same question at 08:00 are indistinguishable, and both file to
             a day the sheet never named. */}
         <View style={styles.when}>
-          <Pressable
-            onPress={() => step(1)}
-            disabled={!canGoBack}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="The day before"
-          >
-            <Text style={[styles.stepArrow, !canGoBack && styles.stepArrowOff]}>â€¹</Text>
-          </Pressable>
+          {!preview && (
+            <Pressable
+              onPress={() => step(1)}
+              disabled={!canGoBack}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="The day before"
+            >
+              <Text style={[styles.stepArrow, !canGoBack && styles.stepArrowOff]}>‹</Text>
+            </Pressable>
+          )}
           <Text style={[type.eyebrow, styles.greeting]}>
-            {back === 0 ? `${SLOT_GREETING[slot]} Â· ${todayLabel()}` : `Filling in Â· ${rowDate(date)}`}
+            {preview
+              ? 'Preview · nothing is kept'
+              : elsewhere
+                ? `Filling in · ${rowDate(elsewhere)}`
+                : back === 0
+                  ? `${SLOT_GREETING[slot]} · ${todayLabel()}`
+                  : `Filling in · ${rowDate(date)}`}
           </Text>
-          <Pressable
-            onPress={() => step(-1)}
-            disabled={back === 0}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="The day after"
-          >
-            <Text style={[styles.stepArrow, back === 0 && styles.stepArrowOff]}>â€º</Text>
-          </Pressable>
+          {!preview && (
+            <Pressable
+              onPress={() => step(-1)}
+              disabled={back === 0}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="The day after"
+            >
+              <Text style={[styles.stepArrow, back === 0 && styles.stepArrowOff]}>›</Text>
+            </Pressable>
+          )}
         </View>
+        {/* In a preview this is only a way out: "Not now" also means nothing
+            more today, which a preview has no business deciding. */}
         <Pressable
           onPress={() => leave(onDismiss)}
           hitSlop={12}
           accessibilityRole="button"
-          accessibilityLabel="Not now"
-          accessibilityHint="Closes the check-in and stops it opening again today"
+          accessibilityLabel={preview ? 'Close the preview' : 'Not now'}
+          accessibilityHint={
+            preview ? undefined : 'Closes the check-in and stops it opening again today'
+          }
         >
-          <Text style={styles.dismiss}>Not now</Text>
+          <Text style={styles.dismiss}>{preview ? 'Close' : 'Not now'}</Text>
         </Pressable>
       </View>
+      </PullToClose>
 
       <ScrollView
-        {...swipe.panHandlers}
+        {...(preview ? {} : swipe.panHandlers)}
+        testID="check-in-body"
         style={styles.scroll}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
@@ -408,79 +589,169 @@ export function CheckIn({ prompts, onDone, onDismiss, onStopAsking }: Props) {
           <Text style={styles.caughtUp}>Nothing left unanswered on this day.</Text>
         )}
 
-        {shown.map((prompt, i) => {
-          const open = prompt.id === openId;
+        {activePrompt && (() => {
+          const prompt = activePrompt;
+          const filing = filingOf(prompt);
+          const advanceLabel = activeIndex < shown.length - 1 ? 'Next question' : 'Save answer';
           return (
-            <View key={prompt.id} style={[styles.block, i > 0 && styles.blockRule]}>
-              <Pressable
-                onPress={() => setOpenId(open ? null : prompt.id)}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: open }}
-                accessibilityHint={open ? undefined : 'Opens this question to answer it'}
-              >
-                <Text style={[styles.question, !open && styles.questionClosed]}>
-                  {prompt.question}
-                </Text>
-              </Pressable>
-
-              {open && (
-                <>
-                  {prompt.hint && (
-                    <Text style={styles.hint} numberOfLines={3}>
-                      {prompt.hint}
-                    </Text>
-                  )}
-                  <Answer
-                    prompt={prompt}
-                    state={state}
-                    draft={draftFor(prompt, drafts)}
-                    onChange={(part) => patch(prompt, part)}
-                    resolution={resolved[prompt.id]}
-                    onResolve={(label) => setResolved((prev) => ({ ...prev, [prompt.id]: label }))}
-                    onSkip={() => skip(prompt.id)}
-                    date={date}
-                    feel={feel}
-                  />
-                </>
+            <View key={prompt.id} style={styles.block}>
+              {/* The open question's filing, above the question itself. A mood
+                  is filed here, on the day; anything else arrives filed the way
+                  its question is, and is shown rather than chosen. */}
+              {filing === 'feel' && (
+                <EntryFiling tagIds={feel.tagIds ?? []} onChange={(tagIds) => setFeel({ tagIds })} />
+              )}
+              {filing === 'asked' && (
+                <EntryFiling
+                  tagIds={draftFor(prompt, drafts).tagIds}
+                  editing={false}
+                  onChange={(tagIds) => patch(prompt, { tagIds })}
+                />
               )}
 
-              {/* A closed question that already has something in it still has to
-                  show that it does, or the page reads as untouched. */}
-              {!open && skipped.has(prompt.id) ? (
-                <Text style={styles.blockSkipped}>Skipped</Text>
-              ) : !open && answeredIds.has(prompt.id) ? (
-                <Text style={styles.blockAnswered}>Answered</Text>
-              ) : null}
+              {/* Faded until it is filed — only where there is filing to do. */}
+              <AfterFiling filed={filing !== 'feel' || isFiled(state, feel.tagIds ?? [])}>
+              <Text style={styles.question}>{subQuestion ?? prompt.question}</Text>
+
+              {prompt.hint && (
+                <Text style={styles.hint} numberOfLines={3}>
+                  {prompt.hint}
+                </Text>
+              )}
+
+              {!skipped.has(prompt.id) && (() => {
+                const asked = missedAt(prompt);
+                return asked ? (
+                  <WhenWasThis
+                    asked={asked}
+                    value={momentOf(prompt, draftFor(prompt, drafts)) ?? asked}
+                    onChange={(when) => patch(prompt, { when })}
+                  />
+                ) : null;
+              })()}
+
+              {!skipped.has(prompt.id) ? (
+                <Answer
+                  prompt={prompt}
+                  state={state}
+                  draft={draftFor(prompt, drafts)}
+                  onChange={(part) => patch(prompt, part)}
+                  resolution={resolved[prompt.id]}
+                  onResolve={(label) => setResolved((prev) => ({ ...prev, [prompt.id]: label }))}
+                  onAdvance={() => advance(prompt.id)}
+                  advanceLabel={advanceLabel}
+                  onStageChange={setSubQuestion}
+                  onNothing={setNothing}
+                  feel={feel}
+                  onFeel={setFeel}
+                  preview={preview}
+                />
+              ) : (
+                <Text style={styles.blockSkipped}>Skipped for today</Text>
+              )}
+              <View style={styles.questionNav}>
+                {activeIndex > 0 ? (
+                  <Pressable
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setSubQuestion(null);
+                      setOpenId(shown[activeIndex - 1].id);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous question"
+                    style={({ pressed }) => [styles.navTextButton, pressed && styles.skipPressed]}
+                  >
+                    <Text style={styles.navText}>Previous</Text>
+                  </Pressable>
+                ) : <View style={styles.navSpacer} />}
+                <View style={styles.navEnd}>
+                  {/* An answer, not a skip. It writes the word into the draft,
+                      which is what makes it count in the footer and get filed
+                      at Done — wired to onSkip it was a second Skip button
+                      wearing the word Nothing. On this line rather than one of
+                      its own: three rows of small controls under one answer
+                      was the owner's "too much space", 30 Sep. */}
+                  {nothing && !skipped.has(prompt.id) && (
+                    <Pressable
+                      onPress={() => patch(prompt, { text: nothing })}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Answer: ${nothing}`}
+                      hitSlop={8}
+                      style={({ pressed }) => [styles.none, pressed && styles.skipPressed]}
+                    >
+                      <Text style={styles.noneText}>{nothing}</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    onPress={() => skipped.has(prompt.id) ? unskip(prompt.id) : skip(prompt.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={skipped.has(prompt.id) ? 'Return to this question' : 'Skip this question for today'}
+                    style={({ pressed }) => [styles.navTextButton, pressed && styles.skipPressed]}
+                  >
+                    <Text style={styles.navText}>{skipped.has(prompt.id) ? 'Answer' : 'Skip'}</Text>
+                  </Pressable>
+                </View>
+              </View>
+              </AfterFiling>
             </View>
           );
-        })}
+        })()}
       </ScrollView>
 
-      <View style={[styles.foot, { paddingBottom: insets.bottom + 20 }]}>
-        <Text style={styles.footNote}>
-          {answered} of {prompts.length} answered
-        </Text>
-        <Pressable style={styles.primary} onPress={commit}>
-          <Text style={styles.primaryText}>Done</Text>
-        </Pressable>
-        {/* The way out for someone who does not want a check-in at all, rather
-            than not this one. Plainly labelled and plainly reversible â€” the
-            toast on the way out says where it lives now. */}
-        <Pressable
-          style={styles.stop}
-          onPress={() => leave(onStopAsking)}
-          accessibilityRole="button"
-          accessibilityLabel="Stop asking me these questions"
-          accessibilityHint="Turns off the automatic check-in. You can turn it back on in Account"
+      <View style={styles.foot}>
+        <View
+          accessibilityRole="progressbar"
+          accessibilityLabel="Check-in progress"
+          accessibilityValue={{ min: 0, max: shown.length, now: answered }}
+          style={styles.progressTrack}
         >
-          <Text style={styles.stopText}>Stop asking me these</Text>
-        </Pressable>
+          <View
+            style={[
+              styles.progressFill,
+              { width: `${shown.length ? Math.round((answered / shown.length) * 100) : 0}%` },
+            ]}
+          />
+        </View>
+        <Text style={styles.footNote}>
+          {CHECK_IN_STATUS_ICON.answered} {activePrompt ? activeIndex + 1 : 0} of {shown.length} · {answered} answered
+        </Text>
+        {/* The same solid tick every sheet finishes on — see `ActionPill`. */}
+        <PillRow style={styles.footPills}>
+          <ActionPill onPress={commit} accessibilityLabel="Done" />
+        </PillRow>
+        {/* The way out for someone who does not want a check-in at all, rather
+            than not this one. Plainly labelled and plainly reversible — the
+            toast on the way out says where it lives now. */}
+        {onStopAsking && (
+          <Pressable
+            style={styles.stop}
+            onPress={() => leave(onStopAsking)}
+            accessibilityRole="button"
+            accessibilityLabel="Stop asking me these questions"
+            accessibilityHint="Turns off the automatic check-in. You can turn it back on in Account"
+          >
+            <Text style={styles.stopText}>Stop asking me these</Text>
+          </Pressable>
+        )}
       </View>
-    </Animated.View>
+    </BottomSheet>
   );
 }
 
-/** Whether a draft holds anything worth filing â€” drives the footer count. */
+/**
+ * What filing an open question shows above itself.
+ *
+ * `feel` is a mood, filed on the day and chosen here; `asked` is any other
+ * answer, which files the way its question does and only shows it. A due
+ * follow-up and a night file nothing of their own, so they show none.
+ */
+function filingOf(prompt: Prompt): 'feel' | 'asked' | null {
+  if (prompt.type === 'emotion') return 'feel';
+  if (prompt.type === 'sleep' || (prompt.type === 'person' && prompt.personId)) return null;
+  return 'asked';
+}
+
+/** Whether a draft holds anything worth filing — drives the footer count. */
 function hasAnswer(prompt: Prompt, draft: Draft): boolean {
   if (draft.tags.length > 0) return true;
   if (prompt.type === 'sleep') return Number(draft.total) > 0;
@@ -491,7 +762,62 @@ function hasAnswer(prompt: Prompt, draft: Draft): boolean {
   return draft.text.trim().length > 0;
 }
 
-/** The input for one question. Everything it collects lives in the page's draft. */
+/**
+ * The answer in words: a status circle, the field with its microphone, and
+ * the check that keeps it and moves on — typed and said at once (RULES §2,
+ * "Ask one question at a time"). Every question that takes words uses it,
+ * the sleep question included.
+ */
+function WordsRow({
+  value,
+  answered,
+  placeholder,
+  onChange,
+  advanceLabel,
+  onAdvance,
+}: {
+  value: string;
+  /** Whether the question has an answer yet, for the circle. */
+  answered: boolean;
+  placeholder: string;
+  onChange: (text: string) => void;
+  advanceLabel: string;
+  onAdvance: () => void;
+}) {
+  return (
+    <View style={styles.inputRow}>
+      <View style={[styles.inputMarker, answered && styles.inputMarkerOn]}>
+        {answered && <TickGlyph size={14} tint={color.onAccent} weight={2.5} />}
+      </View>
+      <VoiceField
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        placeholderTextColor={color.inkSoft}
+        multiline
+        style={[styles.input, styles.inputField]}
+        rowStyle={styles.answerVoiceField}
+      />
+      <AdvanceButton label={advanceLabel} onPress={onAdvance} />
+    </View>
+  );
+}
+
+/** A compact keep-and-continue control, beside the answer it belongs to. */
+function AdvanceButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [styles.advanceButton, pressed && styles.skipPressed]}
+    >
+      <TickGlyph tint={color.onAccent} />
+    </Pressable>
+  );
+}
+
+/** The answer to the one question currently on screen. */
 function Answer({
   prompt,
   state,
@@ -499,9 +825,13 @@ function Answer({
   onChange,
   resolution,
   onResolve,
-  onSkip,
-  date,
+  onAdvance,
+  advanceLabel,
+  onStageChange,
+  onNothing,
   feel,
+  onFeel,
+  preview,
 }: {
   prompt: Prompt;
   state: ReturnType<typeof useStore>;
@@ -509,14 +839,53 @@ function Answer({
   onChange: (part: Partial<Draft>) => void;
   resolution?: string;
   onResolve: (label: string) => void;
-  onSkip: () => void;
-  /** The day being filled in â€” the scales write straight to it. */
-  date: string;
+  onAdvance: () => void;
+  advanceLabel: string;
+  onStageChange: (question: string | null) => void;
+  /**
+   * The nil answer this question offers while its words are still empty, or
+   * null — for the page to draw on its nav row beside Skip.
+   */
+  onNothing: (word: string | null) => void;
   feel: DayFeel;
+  /** The scales write straight to the day being filled in — or a preview's copy. */
+  onFeel: (part: DayFeel) => void;
+  /** Asking without keeping — see `CheckIn`'s `preview`. */
+  preview: boolean;
 }) {
-  const speak = (spoken: string) => onChange({ text: joinDraft(draft.text, spoken) });
   /** Which step of a question flow is being answered now. */
   const [activeFlowIdx, setActiveFlowIdx] = React.useState(0);
+  type AnswerStage = 'answer' | 'mood' | 'energy' | 'rested';
+  const stages: AnswerStage[] = prompt.type === 'emotion'
+    ? ['mood', 'energy']
+    : prompt.type === 'sleep'
+      ? ['answer', ...(prompt.withEmotion ? ['rested' as const] : [])]
+      : ['answer', ...(prompt.withEmotion ? ['mood' as const] : []), ...(prompt.withEnergy ? ['energy' as const] : [])];
+  const [activeStageIndex, setActiveStageIndex] = React.useState(0);
+  const activeStage = stages[activeStageIndex] ?? stages[0];
+  const stageTitle = activeStage === 'mood'
+    ? prompt.type === 'emotion' ? null : 'And how did it sit?'
+    : activeStage === 'energy' ? 'Energy level'
+      : activeStage === 'rested' ? 'And how rested?'
+        : null;
+  React.useEffect(() => onStageChange(stageTitle), [onStageChange, stageTitle]);
+  const continueAnswer = () => {
+    Keyboard.dismiss();
+    if (activeStageIndex < stages.length - 1) setActiveStageIndex((index) => index + 1);
+    else onAdvance();
+  };
+  const stepLabel = activeStageIndex < stages.length - 1 ? 'Next question' : advanceLabel;
+
+  // Offered only on the words step of an ordinary question: a due follow-up
+  // answers with its three outcomes, and a scale step with its faces.
+  const nothing =
+    activeStage === 'answer' && !(prompt.type === 'person' && prompt.personId) && !draft.text.trim()
+      ? NO_ANSWER[prompt.type] ?? null
+      : null;
+  React.useEffect(() => {
+    onNothing(nothing);
+    return () => onNothing(null);
+  }, [onNothing, nothing]);
 
   // â”€â”€ a due follow-up: three plain outcomes, committed on tap â”€â”€
   if (prompt.type === 'person' && prompt.personId) {
@@ -524,17 +893,21 @@ function Answer({
       return (
         <View style={styles.answer}>
           <Text style={styles.resolved}>{resolution}</Text>
+          <View style={styles.answerAdvance}><AdvanceButton label={advanceLabel} onPress={onAdvance} /></View>
         </View>
       );
     }
 
     const person = state.people.find((p) => p.id === prompt.personId);
+    // A preview shows the outcome and keeps it on the page, like every other answer.
     const close = (followedUp: boolean, label: string) => {
-      if (person) {
-        void cancelFollowUp(person.reminderId);
-        actions.closeFollowUp(person.id, followedUp);
+      if (!preview) {
+        if (person) {
+          void cancelFollowUp(person.reminderId);
+          actions.closeFollowUp(person.id, followedUp);
+        }
+        actions.markAnswered(prompt.id);
       }
-      actions.markAnswered(prompt.id);
       onResolve(label);
     };
 
@@ -547,11 +920,13 @@ function Answer({
           <Pressable
             style={styles.ghost}
             onPress={() => {
-              if (person) {
-                void cancelFollowUp(person.reminderId);
-                actions.snoozeFollowUp(person.id);
+              if (!preview) {
+                if (person) {
+                  void cancelFollowUp(person.reminderId);
+                  actions.snoozeFollowUp(person.id);
+                }
+                actions.markAnswered(prompt.id);
               }
-              actions.markAnswered(prompt.id);
               onResolve('Reminding you later');
             }}
           >
@@ -561,12 +936,30 @@ function Answer({
             <Text style={styles.ghostText}>Let it go</Text>
           </Pressable>
         </View>
+        <View style={styles.answerAdvance}><AdvanceButton label={advanceLabel} onPress={onAdvance} /></View>
       </View>
     );
   }
 
   // â”€â”€ sleep: two numbers, the same fields the capture sheet uses â”€â”€
   if (prompt.type === 'sleep') {
+    if (activeStage === 'rested') {
+      return (
+        <View style={styles.answer}>
+          <FeelScale
+            label="Energy"
+            faces={ENERGY_FACES}
+            words={ENERGY_WORDS}
+            value={draft.energy ?? feel.energy}
+            onChange={(energy) => {
+              onChange({ energy });
+              onFeel({ energy });
+            }}
+          />
+          <View style={styles.answerAdvance}><AdvanceButton label={stepLabel} onPress={continueAnswer} /></View>
+        </View>
+      );
+    }
     return (
       <View style={styles.answer}>
         {/* Offered here because this is the question the watch already
@@ -582,7 +975,6 @@ function Answer({
             onChange={(total) => onChange({ total })}
             placeholder="7.5"
           />
-          <View style={styles.numDivider} />
           <NumField
             label="Deep"
             value={draft.deep}
@@ -590,20 +982,25 @@ function Answer({
             placeholder="2.0"
           />
         </View>
-        {prompt.withEmotion && (
-          <Aside label="And how rested?">
-            <FeelScale
-              label="Energy"
-              faces={ENERGY_FACES}
-              words={ENERGY_WORDS}
-              value={draft.energy ?? feel.energy}
-              onChange={(energy) => {
-                onChange({ energy });
-                actions.setFeel(date, { energy });
-              }}
-            />
-          </Aside>
-        )}
+        {/* Typed or said, both at once: the words row has its microphone, and
+            a night said in words — "seven and a half hours, two deep" — fills
+            whichever box is still empty. A number typed in a box is never
+            overwritten by what was said. */}
+        <WordsRow
+          value={draft.text}
+          answered={hasAnswer(prompt, draft)}
+          placeholder="Or say it: 7½ hours, 2 deep…"
+          onChange={(text) => {
+            const said = sleepSaid(text);
+            onChange({
+              text,
+              ...(!draft.total.trim() && said.total !== undefined ? { total: String(said.total) } : {}),
+              ...(!draft.deep.trim() && said.deep !== undefined ? { deep: String(said.deep) } : {}),
+            });
+          }}
+          advanceLabel={stepLabel}
+          onAdvance={continueAnswer}
+        />
       </View>
     );
   }
@@ -611,7 +1008,38 @@ function Answer({
   // â”€â”€ mood: two scales of five â”€â”€
   if (prompt.type === 'emotion') {
     return (
-      <View style={[styles.answer, styles.scales]}>
+      <View style={styles.answer}>
+        {activeStage === 'mood' ? (
+          <FeelScale
+            label="Mood"
+            faces={MOOD_FACES}
+            words={MOOD_WORDS}
+            value={draft.mood ?? feel.mood}
+            onChange={(mood) => {
+              onChange({ mood });
+              onFeel({ mood });
+            }}
+          />
+        ) : (
+          <FeelScale
+            label="Energy"
+            faces={ENERGY_FACES}
+            words={ENERGY_WORDS}
+            value={draft.energy ?? feel.energy}
+            onChange={(energy) => {
+              onChange({ energy });
+              onFeel({ energy });
+            }}
+          />
+        )}
+        <View style={styles.answerAdvance}><AdvanceButton label={stepLabel} onPress={continueAnswer} /></View>
+      </View>
+    );
+  }
+
+  if (activeStage === 'mood') {
+    return (
+      <View style={styles.answer}>
         <FeelScale
           label="Mood"
           faces={MOOD_FACES}
@@ -619,9 +1047,16 @@ function Answer({
           value={draft.mood ?? feel.mood}
           onChange={(mood) => {
             onChange({ mood });
-            actions.setFeel(date, { mood });
+            onFeel({ mood });
           }}
         />
+        <View style={styles.answerAdvance}><AdvanceButton label={stepLabel} onPress={continueAnswer} /></View>
+      </View>
+    );
+  }
+  if (activeStage === 'energy') {
+    return (
+      <View style={styles.answer}>
         <FeelScale
           label="Energy"
           faces={ENERGY_FACES}
@@ -629,19 +1064,14 @@ function Answer({
           value={draft.energy ?? feel.energy}
           onChange={(energy) => {
             onChange({ energy });
-            actions.setFeel(date, { energy });
+            onFeel({ energy });
           }}
         />
-        <TagRow
-          tags={tagsIn(state.tags, 'question')}
-          chosen={feel.tagIds ?? []}
-          onToggle={(tagId) => actions.toggleFeelTag(date, tagId)}
-        />
+        <View style={styles.answerAdvance}><AdvanceButton label={stepLabel} onPress={continueAnswer} /></View>
       </View>
     );
   }
 
-  const none = NO_ANSWER[prompt.type];
   const formats = formatsOf(prompt);
   const customOptions = prompt.options ?? [];
 
@@ -657,6 +1087,17 @@ function Answer({
    * question written before the setting existed.
    */
   const onlyOne = prompt.choiceMode === 'one';
+  const flowSteps = prompt.flowMode === 'flow' ? prompt.flowSteps ?? [] : [];
+  const visibleFlowIndices = flowSteps.flatMap((step, index) => {
+    const condition = step.condition ?? 'always';
+    const visible = condition === 'always'
+      || (condition === 'if_yes' && draft.yesno === 'yes')
+      || (condition === 'if_no' && draft.yesno === 'no')
+      || !!draft.chosenOptions?.includes(condition);
+    return visible && step.question.trim() ? [index] : [];
+  });
+  const flowPosition = Math.min(activeFlowIdx, Math.max(0, visibleFlowIndices.length - 1));
+  const currentFlowIndex = visibleFlowIndices[flowPosition];
 
   return (
     <View style={styles.answer}>
@@ -755,7 +1196,7 @@ function Answer({
             value={draft.energy ?? feel.energy}
             onChange={(energy) => {
               onChange({ energy });
-              actions.setFeel(date, { energy });
+              onFeel({ energy });
             }}
           />
         </View>
@@ -823,10 +1264,10 @@ function Answer({
         </View>
       )}
 
-      {/* 4. Question Flow Stacked Sub-Questions (Condition-Based) */}
-      {prompt.flowMode === 'flow' && prompt.flowSteps && prompt.flowSteps.length > 0 && (
+      {/* One visible follow-up at a time; other steps stay out of the way. */}
+      {flowSteps.length > 0 && visibleFlowIndices.length > 0 && (
         <View style={{ gap: 10, marginBottom: 12 }}>
-          {prompt.flowSteps.map((step, idx) => {
+          {flowSteps.map((step, idx) => {
             const cond = step.condition ?? 'always';
             let shouldShow = false;
             if (cond === 'always') shouldShow = true;
@@ -834,14 +1275,14 @@ function Answer({
             else if (cond === 'if_no' && draft.yesno === 'no') shouldShow = true;
             else if (draft.chosenOptions?.includes(cond)) shouldShow = true;
 
-            if (!shouldShow || !step.question.trim()) return null;
+            if (!shouldShow || !step.question.trim() || idx !== currentFlowIndex) return null;
 
-            const isCurrent = activeFlowIdx === idx;
+            const isCurrent = true;
 
             return (
               <Pressable
                 key={step.id || String(idx)}
-                onPress={() => setActiveFlowIdx(idx)}
+                onPress={() => setActiveFlowIdx(flowPosition)}
                 style={{
                   padding: 12,
                   borderRadius: radius.md,
@@ -864,7 +1305,7 @@ function Answer({
                   <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
                     <Pressable
                       onPress={() => {
-                        setActiveFlowIdx(idx);
+                        setActiveFlowIdx(flowPosition);
                         const prev = draft.text ? draft.text + '\n' : '';
                         if (!draft.text.includes(step.question)) {
                           onChange({ text: `${prev}${step.question}: Yes` });
@@ -876,7 +1317,7 @@ function Answer({
                     </Pressable>
                     <Pressable
                       onPress={() => {
-                        setActiveFlowIdx(idx);
+                        setActiveFlowIdx(flowPosition);
                         const prev = draft.text ? draft.text + '\n' : '';
                         if (!draft.text.includes(step.question)) {
                           onChange({ text: `${prev}${step.question}: No` });
@@ -895,7 +1336,7 @@ function Answer({
                       <Pressable
                         key={star}
                         onPress={() => {
-                          setActiveFlowIdx(idx);
+                          setActiveFlowIdx(flowPosition);
                           const prev = draft.text ? draft.text + '\n' : '';
                           onChange({ text: `${prev}${step.question}: ${star}★` });
                         }}
@@ -918,7 +1359,7 @@ function Answer({
                       <Pressable
                         key={face}
                         onPress={() => {
-                          setActiveFlowIdx(idx);
+                          setActiveFlowIdx(flowPosition);
                           const prev = draft.text ? draft.text + '\n' : '';
                           onChange({ text: `${prev}${step.question}: ${energyAnswer(level + 1)}` });
                         }}
@@ -934,13 +1375,36 @@ function Answer({
               </Pressable>
             );
           })}
+          {visibleFlowIndices.length > 1 && (
+            <View style={styles.flowNav}>
+              <Pressable
+                onPress={() => setActiveFlowIdx(Math.max(0, flowPosition - 1))}
+                disabled={flowPosition === 0}
+                accessibilityRole="button"
+                accessibilityLabel="Previous follow-up"
+                style={({ pressed }) => [styles.navTextButton, pressed && styles.skipPressed]}
+              >
+                <Text style={[styles.navText, flowPosition === 0 && styles.flowNavOff]}>Previous</Text>
+              </Pressable>
+              <Text style={styles.flowCount}>{flowPosition + 1} of {visibleFlowIndices.length}</Text>
+              <Pressable
+                onPress={() => setActiveFlowIdx(Math.min(visibleFlowIndices.length - 1, flowPosition + 1))}
+                disabled={flowPosition >= visibleFlowIndices.length - 1}
+                accessibilityRole="button"
+                accessibilityLabel="Next follow-up"
+                style={({ pressed }) => [styles.navTextButton, pressed && styles.skipPressed]}
+              >
+                <Text style={[styles.navText, flowPosition >= visibleFlowIndices.length - 1 && styles.flowNavOff]}>Next</Text>
+              </Pressable>
+            </View>
+          )}
         </View>
       )}
 
       {/* Freeform text input */}
-      <TextInput
+      <WordsRow
         value={draft.text}
-        onChangeText={(text) => onChange({ text })}
+        answered={hasAnswer(prompt, draft)}
         placeholder={
           hasYesNo
             ? 'Add details (optional)...'
@@ -948,112 +1412,12 @@ function Answer({
               ? 'Notes about this rating...'
               : 'Write or speak your answer...'
         }
-        placeholderTextColor={color.inkSoft}
-        multiline
-        style={styles.input}
+        onChange={(text) => onChange({ text })}
+        advanceLabel={stepLabel}
+        onAdvance={continueAnswer}
       />
 
-      {/* Where the answer files — shown, and settled.
-
-          It was live here: the whole rail of headings and every label under
-          them, open, under a question you are in the middle of answering. But
-          the filing is not a decision this page is making. It arrives already
-          made — from the question, from the trigger that raised it and from
-          the routine that trigger is in — and the one thing a live row adds is
-          the chance to undo that by brushing past it while reaching for the
-          answer box, silently, because the word your finger covers is the word
-          that moved.
-
-          So the two lines are read here rather than written. Where a question
-          files is a decision about the question, and it is made where the
-          question is — see `FilingPicker`, which already draws exactly this
-          when it is not being edited.
-
-          `editing` rather than `locked`: locked grows a lock of its own, which
-          is a way back in, and there is not meant to be one on this page. */}
-      <FilingPicker
-        categories={categoriesOf(tagsIn(state.tags, 'question'))}
-        tags={offeredTags(tagsIn(state.tags, 'question'))}
-        categoryId={chosenCategory(state, draft.tagIds)}
-        tagIds={draft.tagIds}
-        onCreateTag={(label) => makeLabel(label, chosenCategory(state, draft.tagIds))}
-        editing={false}
-        onCategory={(categoryId) =>
-          onChange({ tagIds: withCategory(state, draft.tagIds, categoryId) })
-        }
-        onToggleTag={(tagId) =>
-          onChange({
-            tagIds: draft.tagIds.includes(tagId)
-              ? draft.tagIds.filter((id) => id !== tagId)
-              : [...draft.tagIds, tagId],
-          })
-        }
-      />
-
-      <View style={styles.micRow}>
-        <MicButton onText={speak} />
-
-        {/* An answer, not a skip. It writes the word into the draft, which is
-            what makes it count in the footer and get filed at Done â€” wired to
-            onSkip it was a second Skip button wearing the word Nothing, and
-            saying "nothing happened today" left the page still counting the
-            question as unanswered. */}
-        {none && draft.text.trim().length === 0 && (
-          <Pressable
-            onPress={() => onChange({ text: none })}
-            accessibilityRole="button"
-            accessibilityLabel={`Answer: ${none}`}
-            hitSlop={8}
-            style={({ pressed }) => [styles.none, pressed && styles.skipPressed]}
-          >
-            <Text style={styles.noneText}>{none}</Text>
-          </Pressable>
-        )}
-
-        <Pressable
-          onPress={onSkip}
-          accessibilityRole="button"
-          accessibilityLabel="Skip this question for today"
-          hitSlop={8}
-          style={({ pressed }) => [styles.skip, pressed && styles.skipPressed]}
-        >
-          <Text style={styles.skipText}>Skip</Text>
-        </Pressable>
-      </View>
-
-      {/* Attached Mood Scale */}
-      {prompt.withEmotion && (
-        <Aside label="And how did it sit?">
-          <FeelScale
-            label="Mood"
-            faces={MOOD_FACES}
-            words={MOOD_WORDS}
-            value={draft.mood ?? feel.mood}
-            onChange={(mood) => {
-              onChange({ mood });
-              actions.setFeel(date, { mood });
-            }}
-          />
-        </Aside>
-      )}
-
-      {/* Attached Energy Scale */}
-      {prompt.withEnergy && (
-        <Aside label="Energy level">
-          <FeelScale
-            label="Energy"
-            faces={ENERGY_FACES}
-            words={ENERGY_WORDS}
-            value={draft.energy ?? feel.energy}
-            onChange={(energy) => {
-              onChange({ energy });
-              actions.setFeel(date, { energy });
-            }}
-          />
-        </Aside>
-      )}
-
-      <PlaceAside />
+      {!preview && <PlaceAside />}
     </View>
   );
 }
@@ -1117,7 +1481,7 @@ function PlaceAside() {
  * ones chosen while answering it.
  *
  * Deduplicated, because the two lists overlap the moment someone ticks a tag
- * that was already going to be applied â€” and a record wearing the same label
+ * that was already going to be applied — and a record wearing the same label
  * twice is a record that reads wrong everywhere it is counted.
  */
 /**
@@ -1150,18 +1514,6 @@ function fileEntry(prompt: Prompt, text: string, on?: string, tagIds?: string[])
   });
 }
 
-/** The eight canonical tags, multi-select. */
-
-/** A second, optional input under the question's main one. */
-function Aside({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <View style={styles.aside}>
-      <Text style={styles.asideLabel}>{label}</Text>
-      {children}
-    </View>
-  );
-}
-
 function NumField({
   label,
   value,
@@ -1180,8 +1532,10 @@ function NumField({
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor={color.inkSoft}
+        // Faint, so the example cannot be read as a value already entered.
+        placeholderTextColor={color.inkFaint}
         keyboardType="decimal-pad"
+        accessibilityLabel={`${label}, in hours`}
         style={styles.numInput}
       />
     </View>
@@ -1203,48 +1557,31 @@ const NO_ANSWER: Partial<Record<EntryType, string>> = {
 };
 
 const styles = StyleSheet.create({
-  root: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: color.surface,
-    zIndex: 60,
-  },
-
   head: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 16,
+    paddingHorizontal: layout.pageGutter,
+    paddingBottom: layout.controlGap,
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.line,
   },
   greeting: { color: color.inkSoft },
   dismiss: { ...type.eyebrow, color: color.inkSoft },
 
-  scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingBottom: 24 },
+  /**
+   * As tall as the question and its answer, and no taller — the sheet grows
+   * with it, and only once it reaches `tallest` does this give way and scroll.
+   */
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  content: { paddingHorizontal: layout.pageGutter, paddingBottom: layout.sectionGap },
 
-  // One question and its answer. The rule sits on top of every block but the
-  // first, so the page reads as a list rather than a run of boxes.
-  block: { paddingTop: 32, paddingBottom: 8 },
-  blockRule: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
+  block: { paddingTop: layout.sectionGap, paddingBottom: space(1) },
 
   when: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   stepArrow: { ...type.body, fontSize: 22, lineHeight: 24, color: color.inkSoft },
   stepArrowOff: { color: color.line },
   caughtUp: { ...type.small, color: color.inkFaint, paddingVertical: 24 },
-  questionClosed: { color: color.inkSoft },
-  blockAnswered: {
-    ...type.small,
-    fontSize: 12,
-    color: color.secondary,
-    fontFamily: font.semibold,
-  },
-  scales: { gap: 18 },
   blockSkipped: {
     ...type.small,
     fontSize: 12,
@@ -1252,23 +1589,55 @@ const styles = StyleSheet.create({
     fontFamily: font.semibold,
   },
   question: { ...type.h2 },
-  hint: { ...type.body, color: color.inkSoft, marginTop: 10 },
+  hint: { ...type.body, color: color.inkSoft, marginTop: layout.controlGap },
 
-  answer: { marginTop: 20 },
+  answer: { marginTop: layout.sectionGap },
   resolved: { ...type.eyebrow, color: color.inkSoft },
+  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 },
   input: {
-    fontSize: 20,
-    lineHeight: 28,
+    ...type.body,
     color: color.ink,
     padding: 0,
-    minHeight: 32,
-    textAlignVertical: 'top',
+    minHeight: 40,
+    textAlignVertical: 'center',
   },
-  micRow: { flexDirection: 'row', alignItems: 'center', marginTop: 16 },
-  // Pushed to the right with Skip, and reading as the firmer of the two: this
-  // one is an answer, so it gets ink rather than the faintest grey on screen.
+  inputField: { flex: 1, minWidth: 0 },
+  answerVoiceField: { flex: 1, minWidth: 0 },
+  inputMarker: {
+    width: 20,
+    height: 20,
+    borderRadius: radius.full,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.inkFaint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inputMarkerOn: { backgroundColor: color.primary, borderColor: color.primary },
+  advanceButton: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.full,
+    backgroundColor: color.primaryStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  answerAdvance: { alignItems: 'flex-end', marginTop: 16 },
+  questionNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: space(1),
+  },
+  /** Nothing and Skip, together at the end of the nav row. */
+  navEnd: { flexDirection: 'row', alignItems: 'center', gap: layout.controlGap },
+  flowNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  flowCount: { ...type.small, color: color.inkFaint },
+  flowNavOff: { color: color.inkFaint },
+  navTextButton: { paddingVertical: 8, paddingHorizontal: 4 },
+  navText: { ...type.small, fontFamily: font.semibold, color: color.primaryInk },
+  navSpacer: { width: 52 },
+  // An answer, so it gets ink rather than the faintest grey on screen.
   none: {
-    marginLeft: 'auto',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: radius.full,
@@ -1276,9 +1645,7 @@ const styles = StyleSheet.create({
     borderColor: color.line,
   },
   noneText: { ...type.small, fontFamily: font.semibold, color: color.inkSoft },
-  // Kept quiet on purpose: it is offered under every question, and anything
-  // louder would read as part of the question rather than as a way out to one
-  // side of it.
+  // Kept quiet: saving a place is secondary to the answer being written.
   placeAside: { marginTop: 4 },
   placeToggle: { alignSelf: 'flex-start', paddingVertical: 6 },
   placeToggleText: { ...type.small, fontFamily: font.semibold, color: color.inkFaint },
@@ -1291,18 +1658,27 @@ const styles = StyleSheet.create({
     backgroundColor: color.surface,
   },
 
-  skip: { paddingHorizontal: 10, paddingVertical: 6 },
   skipPressed: { opacity: 0.6 },
-  skipText: { ...type.small, fontFamily: font.semibold, color: color.inkFaint },
 
-  aside: { marginTop: 24 },
   asideLabel: { ...type.eyebrow, color: color.inkSoft, marginBottom: 12 },
 
-  numRow: { flexDirection: 'row', borderWidth: hairline.borderWidth, borderColor: color.line },
-  numDivider: { width: hairline.borderWidth, backgroundColor: color.line },
-  numField: { flex: 1, paddingHorizontal: 16, paddingVertical: 12 },
+  numRow: { flexDirection: 'row', gap: layout.controlGap, marginBottom: layout.controlGap },
+  /**
+   * Each number in a box of its own, on the sunken ground a field wears, so
+   * it reads as somewhere to type. They were two cells of one bordered table
+   * with the example in the ink of a value, and read as a night already
+   * filled in (30 Sep).
+   */
+  numField: {
+    flex: 1,
+    paddingHorizontal: space(3),
+    paddingVertical: space(2),
+    borderRadius: radius.lg,
+    ...hairline,
+    backgroundColor: color.sunken,
+  },
   numLabel: { ...type.eyebrow, color: color.inkSoft },
-  numInput: { ...type.metric, padding: 0, marginTop: 4 },
+  numInput: { ...type.metricSm, padding: 0, marginTop: space(1), color: color.ink },
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tag: {
@@ -1335,16 +1711,12 @@ const styles = StyleSheet.create({
   },
   ghostText: { ...type.button, color: color.ink },
 
-  stop: {
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.sm,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
+  /** The pills sit in the footer's own column, which already spaces them. */
+  footPills: { paddingTop: 0 },
+  stop: { alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 12 },
   // Quieter than Done: a way out that is easy to find and hard to hit by
   // accident, which is the whole difference between the two.
-  stopText: { ...type.button, color: color.inkSoft },
+  stopText: { ...type.small, color: color.inkSoft },
 
   yesNoRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
   yesNoBtn: {
@@ -1410,11 +1782,23 @@ const styles = StyleSheet.create({
   optionChipTextActive: { color: color.primaryInk, fontFamily: font.semibold },
 
   foot: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    gap: 12,
+    paddingHorizontal: layout.pageGutter,
+    paddingTop: layout.controlGap,
+    paddingBottom: layout.pageTop,
+    gap: layout.controlGap,
     borderTopWidth: hairline.borderWidth,
     borderTopColor: color.line,
+  },
+  progressTrack: {
+    height: space(1),
+    overflow: 'hidden',
+    borderRadius: radius.full,
+    backgroundColor: color.sunken,
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: radius.full,
+    backgroundColor: color.primary,
   },
   footNote: { ...type.small, color: color.inkSoft },
 });

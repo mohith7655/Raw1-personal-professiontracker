@@ -1,7 +1,8 @@
 import React from 'react';
 import { Text } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { FilingPicker } from '../FilingPicker';
+import { ScreenHeader } from '../ScreenHeader';
 import type { Tag } from '../../types';
 
 /**
@@ -33,18 +34,21 @@ const tag = (id: string, label: string, parentId: string): Tag => ({
 const HEALTH = cat('c1', 'Health');
 const SLEEP = tag('t1', 'Sleep', 'c1');
 const MOVEMENT = tag('t2', 'Movement', 'c1');
+/** A third, for the runs that need one left over after two are taken. */
+const MEAL = tag('t3', 'Meal', 'c1');
 
 /** The picker, driven as a caller drives it: state in, toggles back out. */
-function Harness({ start = [] as string[] }) {
+function Harness({ start = [] as string[], tags = [SLEEP, MOVEMENT], tagsBelow = false }) {
   const [tagIds, setTagIds] = React.useState<string[]>(start);
   const [categoryId, setCategoryId] = React.useState<string | undefined>(HEALTH.id);
   return (
     <FilingPicker
       categories={[HEALTH]}
-      tags={[SLEEP, MOVEMENT]}
+      tags={tags}
       categoryId={categoryId}
       tagIds={tagIds}
       locked={false}
+      tagsBelow={tagsBelow}
       onCategory={setCategoryId}
       onToggleTag={(id) =>
         setTagIds((on) => (on.includes(id) ? on.filter((t) => t !== id) : [...on, id]))
@@ -52,6 +56,65 @@ function Harness({ start = [] as string[] }) {
     />
   );
 }
+
+/**
+ * The category, then its tags beside it, on one row.
+ *
+ * It was two rows — Categories, and Tags under them — with every tag in the
+ * journal on offer before anything said which heading they were being read
+ * against. If this stopped holding, the second row would come back.
+ */
+describe('the category first, its tags beside it', () => {
+  function Fresh() {
+    const [tagIds, setTagIds] = React.useState<string[]>([]);
+    const [categoryId, setCategoryId] = React.useState<string | undefined>();
+    return (
+      <FilingPicker
+        categories={[HEALTH]}
+        tags={[SLEEP, MOVEMENT]}
+        categoryId={categoryId}
+        tagIds={tagIds}
+        locked={false}
+        onCategory={setCategoryId}
+        onToggleTag={(id) =>
+          setTagIds((on) => (on.includes(id) ? on.filter((t) => t !== id) : [...on, id]))
+        }
+      />
+    );
+  }
+
+  it('offers only the categories until one is picked', async () => {
+    await render(<Fresh />);
+
+    expect(screen.getByText('Categories')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Tag Sleep')).not.toBeOnTheScreen();
+    expect(screen.queryByText('Tags')).not.toBeOnTheScreen();
+  });
+
+  it('puts the tags on the category’s own row once it is', async () => {
+    await render(<Fresh />);
+
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    const lane = within(screen.getByTestId('filing-lane'));
+    expect(lane.getByLabelText('Clear the category Health')).toBeOnTheScreen();
+    expect(lane.getByLabelText('Tag Sleep')).toBeOnTheScreen();
+    expect(lane.getByLabelText('Tag Movement')).toBeOnTheScreen();
+    // The row's own label was the prompt for the choice, and it is made.
+    expect(screen.queryByText('Categories')).not.toBeOnTheScreen();
+  });
+
+  it('takes the tags away again with the category', async () => {
+    await render(<Fresh />);
+    await fireEvent.press(screen.getByLabelText('Category Health'));
+
+    await fireEvent.press(screen.getByLabelText('Clear the category Health'));
+
+    expect(screen.queryByLabelText('Tag Sleep')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+  });
+});
 
 describe('picking labels one at a time', () => {
   it('offers the whole list while nothing is filed', async () => {
@@ -74,7 +137,7 @@ describe('picking labels one at a time', () => {
   });
 
   it('opens it again on ＋, and takes a second label', async () => {
-    await render(<Harness />);
+    await render(<Harness tags={[SLEEP, MOVEMENT, MEAL]} />);
 
     await fireEvent.press(screen.getByLabelText('Tag Sleep'));
     await fireEvent.press(screen.getByLabelText('Add another tag'));
@@ -111,11 +174,19 @@ describe('picking labels one at a time', () => {
     expect(screen.queryByLabelText('Add another tag')).not.toBeOnTheScreen();
   });
 
-  it('refuses the ＋ when there is nothing left to add', async () => {
+  it('draws no ＋ when there is nothing left to add', async () => {
     await render(<Harness start={[SLEEP.id, MOVEMENT.id]} />);
 
-    expect(screen.getByLabelText('Add another tag')).toBeDisabled();
-    expect(screen.getByText('No other tags here')).toBeOnTheScreen();
+    // The ＋ carries no words now, so a dead one would explain nothing.
+    expect(screen.queryByLabelText('Add another tag')).not.toBeOnTheScreen();
+    expect(screen.queryByText('No other tags here')).not.toBeOnTheScreen();
+  });
+
+  it('is the ＋ alone, with its words on its label', async () => {
+    await render(<Harness start={[SLEEP.id]} />);
+
+    expect(screen.getByLabelText('Add another tag')).toBeOnTheScreen();
+    expect(screen.queryByText('Add another')).not.toBeOnTheScreen();
   });
 });
 
@@ -255,9 +326,8 @@ describe('making a label from the picker', () => {
     await render(<Making start={[SLEEP.id, MOVEMENT.id]} />);
 
     // The moment somebody most wants a new word is the moment the old ＋ went
-    // dead. It says what it now does, too.
+    // dead. Its label says what it now does.
     expect(screen.getByLabelText('Make a new tag')).toBeEnabled();
-    expect(screen.getByText('Make one')).toBeOnTheScreen();
   });
 
   it('goes straight to the field when the list has nothing in it', async () => {
@@ -419,7 +489,7 @@ describe('a category with no labels of its own', () => {
  * place. That control is two chips wide, and it was being sent to a line of
  * its own — a whole row spent saying "Add another", with the way to add a
  * second label further from the first than the first was from the heading.
- * The open list still needs its own line; the shut ＋ does not.
+ * Everything stays on the heading's one row now, open list included.
  */
 describe('the ＋ that adds another label', () => {
   it('sits on the same row as the labels it adds to', async () => {
@@ -442,25 +512,66 @@ describe('the ＋ that adds another label', () => {
     expect(laneOf(plus as never)).toBe(laneOf(chip as never));
   });
 
-  it('gives the list its own line once it is actually open', async () => {
+  it('opens the list in place of the ＋, on the same row', async () => {
     await render(<Harness start={[SLEEP.id]} />);
 
     await fireEvent.press(screen.getByLabelText('Add another tag'));
 
-    // A scroller of every remaining label cannot share the row with the chips:
-    // two of them leave it a few points wide, which is a control you can see
-    // and cannot use. So the open list drops below and the ＋ is gone.
-    expect(screen.getByLabelText('Tag Movement')).toBeOnTheScreen();
+    // The chips and the rest of the list scroll together along the heading's
+    // row, so the list is never squeezed into what the chips leave over.
+    const lane = within(screen.getByTestId('filing-lane'));
+    expect(lane.getByLabelText('Tag Movement')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Add another tag')).not.toBeOnTheScreen();
   });
 
   it('comes back inline once a label has been taken', async () => {
-    await render(<Harness start={[SLEEP.id]} />);
+    await render(<Harness start={[SLEEP.id]} tags={[SLEEP, MOVEMENT, MEAL]} />);
     await fireEvent.press(screen.getByLabelText('Add another tag'));
 
     await fireEvent.press(screen.getByLabelText('Tag Movement'));
 
     // Shut behind each pick, so a third label is a third deliberate press.
     expect(screen.getByLabelText('Add another tag')).toBeOnTheScreen();
+  });
+});
+
+/**
+ * Beside a title, the tags go on the line below.
+ *
+ * On the interview's title line the category fits and its tags do not: a
+ * third of a phone held two of them and the rest ran off the edge unseen. The
+ * owner's call, 30 Sep — so a picker asked for `tagsBelow` puts them on the
+ * header's own line under its row, the header's full width, and anywhere
+ * without a header, on a line under the category.
+ */
+describe('the tags below the category', () => {
+  it('puts them on the header’s line under the title, not beside the category', async () => {
+    await render(<ScreenHeader title="Meeting" onBack={() => {}} beside={<Harness tagsBelow />} />);
+
+    expect(screen.getAllByTestId('filing-tags-below')).toHaveLength(1);
+    expect(within(screen.getByTestId('filing-lane')).queryByLabelText('Tag Sleep')).not.toBeOnTheScreen();
+    expect(within(screen.getByTestId('filing-tags-below')).getByLabelText('Tag Sleep')).toBeOnTheScreen();
+  });
+
+  it('still takes a tag from there', async () => {
+    await render(<ScreenHeader title="Meeting" onBack={() => {}} beside={<Harness tagsBelow />} />);
+
+    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
+
+    expect(screen.getByLabelText('Tag Sleep')).toBeChecked();
+  });
+
+  it('puts them on a line under the category where no header holds it', async () => {
+    await render(<Harness tagsBelow />);
+
+    expect(within(screen.getByTestId('filing-lane')).queryByLabelText('Tag Sleep')).not.toBeOnTheScreen();
+    expect(within(screen.getByTestId('filing-tags-below')).getByLabelText('Tag Sleep')).toBeOnTheScreen();
+  });
+
+  it('leaves them beside the category everywhere else', async () => {
+    await render(<Harness />);
+
+    expect(screen.queryByTestId('filing-tags-below')).not.toBeOnTheScreen();
+    expect(within(screen.getByTestId('filing-lane')).getByLabelText('Tag Sleep')).toBeOnTheScreen();
   });
 });

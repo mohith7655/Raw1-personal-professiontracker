@@ -127,15 +127,14 @@ describe('what it asks, and what it does not', () => {
     // Who the meeting was with, and when the task is owed, were both said.
     // The intake would ask both; this asks neither.
     const looked = reviewed(UPDATE());
-    expect(asking(looked)).toEqual({ of: 'category' });
+    expect(asking(looked)).toBeNull();
   });
 
-  it('asks the filing once, for all of them together', () => {
-    let sorted = reviewed(UPDATE());
-    sorted = withCategory(sorted, 'c1');
-    expect(asking(sorted)).toEqual({ of: 'tags' });
-    sorted = withTags(sorted, ['t1']);
-    expect(asking(sorted)).toBeNull();
+  it('never asks where it files — the picker above the list is the answer', () => {
+    // It used to ask "Which category?" and "And which tags?" out loud with the
+    // picker for both already on screen. Filed or not, nothing is left to ask.
+    expect(asking(reviewed(UPDATE()))).toBeNull();
+    expect(asking(withTags(withCategory(reviewed(UPDATE()), 'c1'), ['t1']))).toBeNull();
   });
 
   it('asks about a deadline that was promised and not given', () => {
@@ -150,7 +149,7 @@ describe('what it asks, and what it does not', () => {
     // an ordinary thing.
     const sorted = reviewed(sortedOf([seg({ type: 'task', text: 'Read the spec' })]));
     expect(owedDeadlines(sorted)).toEqual([]);
-    expect(asking(sorted)).toEqual({ of: 'category' });
+    expect(asking(sorted)).toBeNull();
   });
 
   it('stops asking about a deadline once it has been answered either way', () => {
@@ -262,15 +261,15 @@ describe('reading a deadline out of a short answer', () => {
 });
 
 describe('what it will not file', () => {
-  it('refuses the whole batch without a category', () => {
-    expect(blocking(withTags(UPDATE(), ['t1']))).toMatch(/category/i);
+  it('refuses a batch emptied down to nothing', () => {
+    expect(blocking(sortedOf([]))).toMatch(/nothing/i);
   });
 
-  it('refuses it without a tag', () => {
-    expect(blocking(withCategory(UPDATE(), 'c1'))).toMatch(/tag/i);
+  it('lets it through filed under nothing, as the composer does', () => {
+    expect(blocking(UPDATE())).toBeNull();
   });
 
-  it('lets it through with both', () => {
+  it('lets it through with whatever the picker holds', () => {
     expect(blocking(withTags(withCategory(UPDATE(), 'c1'), ['t1']))).toBeNull();
   });
 });
@@ -424,11 +423,9 @@ describe('writing the whole update to the journal', () => {
     expect(getState().tasks.every((task) => task.fromId === undefined)).toBe(true);
   });
 
-  it('writes nothing at all when the filing is missing', () => {
-    expect(fileSorted(reviewed(UPDATE()), NOW)).toBeNull();
-    expect(getState().meetings).toHaveLength(0);
-    expect(getState().tasks).toHaveLength(0);
-    expect(getState().ideas).toHaveLength(0);
+  it('writes it all, filed under nothing, when nothing was picked', () => {
+    expect(fileSorted(reviewed(UPDATE()), NOW)).not.toBeNull();
+    expect(getState().meetings).toHaveLength(1);
   });
 });
 
@@ -447,8 +444,7 @@ describe('the filing the paragraph already gave', () => {
 
   it('takes a category and a tag straight out of what was said', () => {
     // "File both of these under the category of professional and tag would be
-    // work" answers the last two questions before they are asked. Asking
-    // anyway is the same failure as asking for a deadline they just gave.
+    // work" fills the picker before anybody touches it.
     const filing = filingSaid(
       'And also file both of these tasks under the category of professional and tag would be work.',
       CATEGORIES,
@@ -458,7 +454,7 @@ describe('the filing the paragraph already gave', () => {
     expect(filing.tagIds).toEqual(['t1']);
   });
 
-  it('leaves the questions standing when nothing was said about filing', () => {
+  it('leaves the picker empty when nothing was said about filing', () => {
     const filing = filingSaid('I had a meeting with the web dev about the font change.', CATEGORIES, TAGS);
     expect(filing.categoryId).toBeUndefined();
     expect(filing.tagIds).toEqual([]);

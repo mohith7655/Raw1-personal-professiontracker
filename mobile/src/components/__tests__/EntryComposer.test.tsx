@@ -16,6 +16,8 @@ jest.mock('../../notify', () => ({
 }));
 
 jest.mock('../../places', () => ({
+  PLACES_SUPPORTED: true,
+  CAN_LOCATE: true,
   hereNow: () => mockHereNow(),
   nameOf: (at: { latitude: number; longitude: number }) => mockNameOf(at),
 }));
@@ -33,22 +35,17 @@ jest.mock('../Listener', () => {
   };
 });
 
-jest.mock('../ConversationSheet', () => {
-  const React = jest.requireActual('react');
-  const { View } = jest.requireActual('react-native');
-  return { ConversationSheet: ({ children }: { children: React.ReactNode }) => React.createElement(View, null, children) };
-});
-
 import { EntryComposer } from '../EntryComposer';
 import { actions, getState, unloadStore } from '../../store';
 import { dueTone, splitDue } from '../../lib/deadline';
+import { opacity } from '../../theme';
 
 /**
  * The sheet that writes an entry down, with everything it might carry.
  *
  * What matters here is that nothing is decided for the person: a note with no
  * deadline files without one, an hour nobody chose is never invented, and the
- * kind it lands under is theirs to change to the last moment.
+ * kind comes from the action that opened the sheet.
  */
 
 beforeEach(async () => {
@@ -75,6 +72,25 @@ const inDueSheet = async (openLabel: string | RegExp, ...taps: (string | RegExp)
 };
 
 describe('writing something down', () => {
+  it('opens on the categories alone, above the title, with no kind tabs or task drawer', async () => {
+    actions.addTag('Work', 'box', '#111');
+    actions.addTag('Rota', 'tag', '#111');
+    await render(<EntryComposer onClose={() => {}} />);
+    expect(screen.getAllByLabelText('Category Work')).toHaveLength(1);
+    // The tags wait for the category they are read against.
+    expect(screen.queryByLabelText('Tag Rota')).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Category Work'));
+
+    expect(screen.getAllByLabelText('Tag Rota')).toHaveLength(1);
+    const tree = JSON.stringify(screen.toJSON());
+    expect(tree.indexOf('Category Work')).toBeLessThan(tree.indexOf('Tag Rota'));
+    expect(tree.indexOf('Tag Rota')).toBeLessThan(tree.indexOf('"Title"'));
+    expect(screen.queryByLabelText(/File as /)).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Add the tasks it leaves')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('What needs doing')).not.toBeOnTheScreen();
+  });
+
   it('files an idea with nothing but its words', async () => {
     await render(<EntryComposer onClose={() => {}} />);
 
@@ -122,17 +138,6 @@ describe('writing something down', () => {
 
     expect(getState().ideas).toHaveLength(0);
     expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it('lands in whichever bucket was chosen, changeable to the last moment', async () => {
-    await render(<EntryComposer onClose={() => {}} />);
-
-    await type('Title', 'Send the deck');
-    await fireEvent.press(screen.getByLabelText('File as Task'));
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    await waitFor(() => expect(getState().tasks[0]?.text).toBe('Send the deck'));
-    expect(getState().ideas).toHaveLength(0);
   });
 
   it('opens on the kind it was asked for', async () => {
@@ -184,7 +189,8 @@ describe('the two ways in', () => {
     await render(<EntryComposer onClose={() => {}} />);
 
     await type('Title', 'Coffee with Priya');
-    await fireEvent.press(screen.getByLabelText('Save current location'));
+    await fireEvent.press(screen.getByLabelText('Add a location'));
+    await fireEvent.press(screen.getByLabelText('Use your current location'));
     expect(await screen.findByText('1 MG Road, Bengaluru')).toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText('Save it'));
 
@@ -197,6 +203,24 @@ describe('the two ways in', () => {
     expect(getState().ideas[0].placeId).toBe(getState().places[0].id);
   });
 
+  it('files the entry at a saved place picked from its chip', async () => {
+    const gym = actions.addPlace('Gym', '', 12.97, 77.59, 150, 'gym');
+    await render(<EntryComposer onClose={() => {}} />);
+
+    await type('Title', 'Leg day');
+    await fireEvent.press(screen.getByLabelText('Add a location'));
+    await fireEvent.press(screen.getByLabelText('At Gym'));
+    // Taken, so the chips fold away and the line says where it is.
+    expect(screen.queryByLabelText('At Gym')).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('At Gym — pick another place on the map')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('Save it'));
+
+    await waitFor(() => expect(getState().ideas).toHaveLength(1));
+    expect(getState().ideas[0].placeId).toBe(gym.id);
+    // Chosen, not stood in: no second place is made for it.
+    expect(getState().places).toHaveLength(1);
+  });
+
   it('opens as a compact sheet with a way out', async () => {
     const onClose = jest.fn();
     await render(<EntryComposer onClose={onClose} />);
@@ -206,183 +230,24 @@ describe('the two ways in', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('writes the kinds that are words, and no others', async () => {
-    await render(<EntryComposer onClose={() => {}} />);
-
-    for (const kind of ['Idea', 'Task', 'Meeting', 'Meal', 'Person']) {
-      expect(screen.getByLabelText(`File as ${kind}`)).toBeOnTheScreen();
-    }
-    // Mood is a row of faces and sleep is a pair of hours off a watch; neither
-    // has a sentence in it, so neither belongs in a sheet of text fields.
-    expect(screen.queryByLabelText('File as Mood')).not.toBeOnTheScreen();
-    expect(screen.queryByLabelText('File as Sleep')).not.toBeOnTheScreen();
-  });
-
   it('files a meal where meals live', async () => {
-    await render(<EntryComposer onClose={() => {}} />);
+    await render(<EntryComposer kind="meal" onClose={() => {}} />);
 
     await type('Title', 'Grain bowl');
-    await fireEvent.press(screen.getByLabelText('File as Meal'));
     await fireEvent.press(screen.getByLabelText('Save it'));
 
     await waitFor(() => expect(getState().meals[0]?.text).toBe('Grain bowl'));
   });
 });
 
-describe('the tasks it leaves you owing', () => {
-  /** Opens the list and writes one row into it. */
-  const owe = async (words: string) => {
-    await fireEvent.press(screen.getByLabelText('Add the tasks it leaves'));
-    await fireEvent.press(await screen.findByLabelText('Add a task'));
-    const fields = screen.getAllByLabelText('What needs doing');
-    await fireEvent.changeText(fields[fields.length - 1], words);
-  };
-
-  it('writes them beside the entry, wearing its filing', async () => {
-    const work = actions.addTag('Work', 'box', '#111')!;
-    const rota = actions.addTag('Rota', 'tag', '#111', work.id)!;
-    await render(<EntryComposer kind="meeting" onClose={() => {}} />);
-
-    await type('Title', 'Rota review');
-    await fireEvent.press(await screen.findByLabelText('Category Work'));
-    await fireEvent.press(await screen.findByLabelText('Tag Rota'));
-
-    await owe('Send Priya the draft');
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    await waitFor(() => expect(getState().meetings[0]?.title).toBe('Rota review'));
-    // The only thing saying where the task came from is the filing it shares
-    // with the meeting above it — there is no column naming the parent.
-    expect(getState().tasks[0]).toMatchObject({
-      text: 'Send Priya the draft',
-      tagIds: [work.id, rota.id],
-    });
-  });
-
-  it('names the entry they came out of', async () => {
-    await render(<EntryComposer kind="meeting" onClose={() => {}} />);
-
-    await type('Title', 'Rota review');
-    await owe('Send Priya the draft');
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    // So the day can draw them together, rather than leaving a reader to infer
-    // it from a category two unrelated afternoons would share.
-    await waitFor(() => expect(getState().tasks).toHaveLength(1));
-    expect(getState().tasks[0].fromId).toBe(getState().meetings[0].id);
-  });
-
-  it('gives each one a deadline of its own, not the entry’s', async () => {
-    await render(<EntryComposer kind="idea" onClose={() => {}} />);
-
-    await type('Title', 'A shared deck template');
-    await owe('Draft it');
-    await inDueSheet('Set a deadline for this task', 'Due Tomorrow');
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    await waitFor(() => expect(getState().tasks[0]?.due).toBeDefined());
-    // A meeting on Tuesday can leave you owing something by Friday.
-    expect(dueTone(getState().tasks[0].due!)).toBe('soon');
-    expect(getState().ideas[0]).not.toHaveProperty('due');
-    expect(mockArmDeadline).toHaveBeenCalledWith(
-      expect.objectContaining({ text: 'Draft it' }),
-    );
-  });
-
-  it('opens the same deadline sheet the entry above it does', async () => {
-    await render(<EntryComposer kind="meeting" onClose={() => {}} />);
-
-    await type('Title', 'Rota review');
-    await owe('Call the agency');
-    await fireEvent.press(screen.getByLabelText('Set a deadline for this task'));
-    await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
-
-    // A task a meeting left you owing is as likely to want an hour, a head
-    // start and a repeat as any other, so it gets the whole control rather
-    // than the two chips it used to have. The rows below the day appear with
-    // the day, because there is no hour to be early to without one.
-    expect(await screen.findByLabelText('All day')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Does not repeat')).toBeOnTheScreen();
-  });
-
-  it('lands undated when no deadline was chosen for it', async () => {
-    await render(<EntryComposer kind="meeting" onClose={() => {}} />);
-
-    await type('Title', 'Rota review');
-    await owe('Call the agency');
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    // Nothing was chosen, so nothing was invented — a thing to do is not a
-    // thing owed by a date somebody never gave.
-    await waitFor(() => expect(getState().tasks).toHaveLength(1));
-    expect(getState().tasks[0]).not.toHaveProperty('due');
-  });
-
-  it('gives the deadline back when it is taken off again', async () => {
-    await render(<EntryComposer kind="idea" onClose={() => {}} />);
-
-    await type('Title', 'A shared deck template');
-    await owe('Draft it');
-    await inDueSheet('Set a deadline for this task', 'Due Tomorrow');
-    await inDueSheet(/^Due Tomorrow — change it/, /^Clear the deadline/);
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    await waitFor(() => expect(getState().tasks).toHaveLength(1));
-    expect(getState().tasks[0]).not.toHaveProperty('due');
-  });
-
-  it('leaves out the rows nobody typed in', async () => {
-    await render(<EntryComposer kind="idea" onClose={() => {}} />);
-
-    await type('Title', 'A shared deck template');
-    await fireEvent.press(screen.getByLabelText('Add the tasks it leaves'));
-    await fireEvent.press(await screen.findByLabelText('Add a task'));
-    await fireEvent.press(screen.getByLabelText('Add a task'));
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    // An empty row is a draft, not a task.
-    await waitFor(() => expect(getState().ideas).toHaveLength(1));
-    expect(getState().tasks).toHaveLength(0);
-  });
-
-  it('does not offer them on a task, which would be a project', async () => {
-    await render(<EntryComposer kind="task" onClose={() => {}} />);
-
-    expect(screen.queryByLabelText('Add the tasks it leaves')).not.toBeOnTheScreen();
-    // And it appears the moment the kind becomes one that can carry them.
-    await fireEvent.press(screen.getByLabelText('File as Meeting'));
-    expect(await screen.findByLabelText('Add the tasks it leaves')).toBeOnTheScreen();
-  });
-
-  it('says how many are attached, and opens the list again', async () => {
-    await render(<EntryComposer kind="person" onClose={() => {}} />);
-
-    await type('Title', 'Met Priya at the conference');
-    await owe('Send her the paper');
-    // Closed again, the count is the only thing still saying they exist.
-    await fireEvent.press(screen.getByLabelText('Add the tasks it leaves'));
-    await fireEvent.press(await screen.findByLabelText('1 task — open the list'));
-
-    expect(await screen.findByDisplayValue('Send her the paper')).toBeOnTheScreen();
-  });
-});
-
-/**
- * The toolbox says what it does.
- *
- * Under the fields is a row of controls, and the thing that said what they
- * were was a menu you had to know to summon by typing a slash — a label hidden
- * behind a keyboard shortcut, which is a label most people never read. The
- * shortcut is gone and the words are on the buttons.
- */
 describe('the toolbox', () => {
   it('names each of its controls on the control', async () => {
     await render(<EntryComposer kind="meeting" onClose={() => {}} />);
 
     expect(screen.getByText('When')).toBeOnTheScreen();
     expect(screen.queryByText('File')).not.toBeOnTheScreen();
-    expect(screen.getByLabelText('Save current location')).toBeOnTheScreen();
-    expect(screen.getByText('Tasks')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Add a location')).toBeOnTheScreen();
+    expect(screen.queryByText('Tasks')).not.toBeOnTheScreen();
   });
 
   it('leaves a slash in the title alone, because it is just a slash', async () => {
@@ -461,17 +326,16 @@ describe('what it can carry', () => {
     await waitFor(() => expect(getState().tasks[0]?.priority).toBe('high'));
   });
 
-  it('asks for the heading first, and offers the labels only once there is one', async () => {
+  it('offers the categories first, then the tags of the one picked, and saves both', async () => {
     const work = actions.addTag('Work', 'box', '#111')!;
     const rota = actions.addTag('Rota', 'tag', '#111', work.id)!;
     await render(<EntryComposer onClose={() => {}} />);
 
     await type('Title', 'The rota');
 
-    // It was one grid holding the headings and every label in the journal
-    // together, all the same shape. A tag means nothing until you know which
-    // heading you are reading it against — two people can both have "Sleep",
-    // one under Health and one under Work.
+    // A tag means nothing until you know which heading you are reading it
+    // against — two people can both have "Sleep", one under Health and one
+    // under Work — so none is offered before the heading is.
     expect(await screen.findByLabelText('Category Work')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Tag Rota')).not.toBeOnTheScreen();
 
@@ -498,12 +362,30 @@ describe('what it can carry', () => {
     // no second summary chip repeats what the always-visible picker says.
     await fireEvent.press(await screen.findByLabelText('Clear the category Work'));
 
-    // The labels go with it. This sheet asks for the heading first, so with
-    // none there are no labels drawn at all — see `requireCategoryForTags`.
+    // The labels go with it, and with no heading there are none on offer.
     expect(screen.queryByLabelText('Tag Rota')).not.toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText('Save it'));
     await waitFor(() => expect(getState().ideas[0]?.text).toBe('The rota'));
     expect(getState().ideas[0]).not.toHaveProperty('tagIds');
+  });
+
+  it('fades everything under the filing until a category and a tag are chosen', async () => {
+    const work = actions.addTag('Work', 'box', '#111')!;
+    actions.addTag('Rota', 'tag', '#111', work.id);
+    await render(<EntryComposer onClose={() => {}} />);
+    const rest = () => screen.getByTestId('after-filing');
+
+    expect(rest()).toHaveStyle({ opacity: opacity.waiting });
+    await fireEvent.press(screen.getByLabelText('Category Work'));
+    // A heading alone is half of it while it has a tag to give.
+    expect(rest()).toHaveStyle({ opacity: opacity.waiting });
+
+    await fireEvent.press(screen.getByLabelText('Tag Rota'));
+
+    expect(rest()).not.toHaveStyle({ opacity: opacity.waiting });
+    // Faded, never locked: an entry nobody filed is still an entry.
+    await type('Title', 'Typed before filing');
+    expect(screen.getByDisplayValue('Typed before filing')).toBeOnTheScreen();
   });
 
   it('keeps filing visible without a duplicate File control', async () => {

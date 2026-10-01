@@ -9,6 +9,7 @@ export type Destination =
   | 'questions'
   | 'triggers'
   | 'templates'
+  | 'library'
   | 'tags'
   | 'dial'
   | 'calendar'
@@ -53,9 +54,14 @@ export const DESTINATIONS: { key: Destination; label: string; hint: string }[] =
     hint: 'Short interviews the app reads out, for capturing one thing properly',
   },
   {
+    key: 'library',
+    label: 'Library',
+    hint: 'Your questions, templates and routines, and what everyone has shared',
+  },
+  {
     key: 'dial',
     label: 'Speak dial',
-    hint: 'The two rings you get for holding the microphone down',
+    hint: 'The seats you get for holding the microphone down',
   },
 ];
 

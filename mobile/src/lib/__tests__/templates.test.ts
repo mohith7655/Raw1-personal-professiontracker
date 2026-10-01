@@ -29,11 +29,12 @@ describe('making one', () => {
     expect(getState().templates).toHaveLength(0);
   });
 
-  it('files as an idea and speaks in the default voice until told otherwise', () => {
+  it('is a name and its questions, with no kind or voice of its own', () => {
+    // What a run becomes is read off the template's filing, and every run is
+    // read in the default voice — see `Template`.
     const made = actions.addTemplate('New idea')!;
 
-    expect(made.type).toBe('idea');
-    expect(made.voice).toBe('alloy');
+    expect(made).toEqual({ id: expect.any(String), label: 'New idea', questions: [] });
   });
 });
 
@@ -95,14 +96,6 @@ describe('the questions inside one', () => {
 });
 
 describe('changing and dropping one', () => {
-  it('takes a different kind and a different voice', () => {
-    const made = actions.addTemplate('Workout debrief')!;
-    actions.updateTemplate(made.id, { type: 'task', voice: 'nova' });
-
-    expect(only().type).toBe('task');
-    expect(only().voice).toBe('nova');
-  });
-
   it('drops it, and leaves the others alone', () => {
     const first = actions.addTemplate('New idea')!;
     actions.addTemplate('Workout debrief');

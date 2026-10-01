@@ -172,7 +172,7 @@ describe('sorting it without a model', () => {
 
   it('does not file the sentence that says where it all goes', () => {
     const found = sortLocally(UPDATE, NOW);
-    expect(found.every((item) => !/category of professional/i.test(item.text))).toBe(true);
+    expect(found.every((item) => !/\bcategory of professional\b/i.test(item.text))).toBe(true);
   });
 
   it('trims the preamble off a clause without rewriting it', () => {

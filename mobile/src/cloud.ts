@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { extraFrom, extraOf, journalOf } from './lib/cloudShape';
 import { fromMinutes, minutesOfDay } from './lib/date';
 import { supabase } from './supabase';
 import {
@@ -36,11 +37,16 @@ import {
  * holding entries will not converge, and the last one to push is the copy the
  * cloud keeps.
  *
- * ── What is not mirrored ─────────────────────────────────────────────────
+ * ── What is mirrored where ───────────────────────────────────────────────
  *
- * `answered` — this device's memory of which prompts it has already raised
- * today. It is UI state with a seven-day life, and syncing it would let one
- * phone's skip silence the question on another.
+ * Everything, since 30 Sep. The records the dashboard reads have tables with
+ * a column per field; each row's `extra` carries the fields without one, and
+ * one `journal_state` row carries every part of the journal without a table —
+ * categories and tags, templates, routines, places, rules and the rest. See
+ * `lib/cloudShape`.
+ *
+ * Not mirrored: this phone's own memory — which prompts it has already raised
+ * today, and whether it is watching for places. See `DEVICE_ONLY`.
  */
 
 // ── status, for the Account screen ───────────────────────────────────────
@@ -97,6 +103,7 @@ const nightRow = (n: Night) => ({
   deep_hours: n.deep,
   bed_time: n.bed,
   wake_time: n.wake,
+  extra: extraOf(n, ['date', 'total', 'deep', 'bed', 'wake']),
 });
 
 /**
@@ -132,6 +139,10 @@ const metricRow = (m: DayMetrics) =>
     hydration_ml: m.hydration === undefined ? undefined : Math.round(m.hydration),
     longest_still: m.longestStill,
     breaks: m.breaks ?? [],
+    extra: extraOf(m, [
+      'date', 'steps', 'distance', 'floors', 'activeCalories', 'totalCalories', 'exerciseMinutes',
+      'restingHr', 'avgHr', 'minHr', 'maxHr', 'hrv', 'spo2', 'hydration', 'longestStill', 'breaks',
+    ]),
   });
 
 /** Turns a nullable numeric column into an absent field, never a 0. */
@@ -140,6 +151,7 @@ const num = (value: unknown): number | undefined =>
 
 const toMetrics = (r: any): DayMetrics =>
   defined({
+    ...(extraFrom(r) as Partial<DayMetrics>),
     date: r.date,
     steps: num(r.steps),
     distance: num(r.distance_m),
@@ -263,9 +275,9 @@ export async function pushState(state: State): Promise<void> {
           id: m.id,
           date: m.date,
           time: m.time,
-          // `kind` has no column; the check-in's sitting is a local nicety and
-          // the text is the record.
           text: m.text,
+          // `kind`, filing and the rest have no column of their own.
+          extra: extraOf(m, ['id', 'date', 'time', 'text']),
         })),
         'id',
         { column: 'id', values: state.meals.map((m) => m.id) },
@@ -281,6 +293,8 @@ export async function pushState(state: State): Promise<void> {
           note: p.note,
           follow_up_at: p.followUpAt === null ? null : new Date(p.followUpAt).toISOString(),
           followed_up: p.followedUp,
+          // Not the reminder's id: it names a notification on this phone.
+          extra: extraOf(p, ['id', 'date', 'time', 'name', 'note', 'followUpAt', 'followedUp', 'reminderId']),
         })),
         'id',
         { column: 'id', values: state.people.map((p) => p.id) },
@@ -292,6 +306,7 @@ export async function pushState(state: State): Promise<void> {
           id: i.id,
           text: i.text,
           created_at: new Date(i.ts).toISOString(),
+          extra: extraOf(i, ['id', 'text', 'ts']),
         })),
         'id',
         { column: 'id', values: state.ideas.map((i) => i.id) },
@@ -304,6 +319,7 @@ export async function pushState(state: State): Promise<void> {
           text: t.text,
           done: t.done,
           created_at: new Date(t.ts).toISOString(),
+          extra: extraOf(t, ['id', 'text', 'done', 'ts']),
         })),
         'id',
         { column: 'id', values: state.tasks.map((t) => t.id) },
@@ -317,6 +333,7 @@ export async function pushState(state: State): Promise<void> {
           time: m.time,
           title: m.title,
           attended: m.attended,
+          extra: extraOf(m, ['id', 'date', 'time', 'title', 'attended']),
         })),
         'id',
         { column: 'id', values: state.meetings.map((m) => m.id) },
@@ -324,7 +341,12 @@ export async function pushState(state: State): Promise<void> {
 
       mirror(
         'projects',
-        state.projects.map((p) => ({ id: p.id, name: p.name, progress: p.progress })),
+        state.projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          progress: p.progress,
+          extra: extraOf(p, ['id', 'name', 'progress']),
+        })),
         'id',
         { column: 'id', values: state.projects.map((p) => p.id) },
       ),
@@ -340,6 +362,9 @@ export async function pushState(state: State): Promise<void> {
           // Null, not undefined: this has to clear the column when a question
           // is unlinked, and an absent key would leave the old anchor standing.
           anchor: a.anchor ?? null,
+          // What the question is beyond its words and time: its formats,
+          // filing, days, routine, place, follow-ups.
+          extra: extraOf(a, ['id', 'time', 'question', 'type', 'enabled', 'anchor']),
         })),
         'id',
         { column: 'id', values: state.asks.map((a) => a.id) },
@@ -378,6 +403,9 @@ export async function pushState(state: State): Promise<void> {
         'user_id',
         null,
       ),
+
+      // Every part of the journal without a table, whole — see `journalOf`.
+      mirror('journal_state', [{ user_id: userId, data: journalOf(state) }], 'user_id', null),
     ]);
 
     setStatus({ state: 'idle', lastAt: Date.now(), error: null });
@@ -449,6 +477,7 @@ export async function pullState(): Promise<PullResult> {
       asks,
       breaks,
       settings,
+      journal,
     ] = await Promise.all([
       db.from('nights').select('*').order('date'),
       db.from('day_metrics').select('*').order('date'),
@@ -462,13 +491,14 @@ export async function pullState(): Promise<PullResult> {
       db.from('asks').select('*').order('time'),
       db.from('break_schedule').select('*').maybeSingle(),
       db.from('settings').select('*').maybeSingle(),
+      db.from('journal_state').select('*').maybeSingle(),
     ]);
 
     // A table the project's schema has not caught up to reads as "nothing
     // there", not as a failed pull. Treating it as a failure would leave
     // `mayPush` false and stop the session backing anything up at all —
     // one un-run migration costing every other table its sync.
-    for (const r of [nights, metrics, emotions, meals, people, ideas, tasks, meetings, projects, asks, breaks, settings]) {
+    for (const r of [nights, metrics, emotions, meals, people, ideas, tasks, meetings, projects, asks, breaks, settings, journal]) {
       if (r.error && r.error.code !== MISSING_TABLE) throw new Error(r.error.message);
     }
 
@@ -486,7 +516,10 @@ export async function pullState(): Promise<PullResult> {
     };
 
     const empty =
-      Object.values(rows).every((list) => list.length === 0) && !breaks.data && !settings.data;
+      Object.values(rows).every((list) => list.length === 0) &&
+      !breaks.data &&
+      !settings.data &&
+      !journal.data;
     if (empty) {
       setStatus({ state: 'idle', error: null });
       return { ok: true, state: null };
@@ -498,26 +531,30 @@ export async function pullState(): Promise<PullResult> {
     }
 
     const pulled: Partial<State> = {
+      // First, so a table's own reading of a part wins over the snapshot.
+      ...((journal.data?.data ?? {}) as Partial<State>),
       nights: rows.nights.map(
         (r): Night => ({
+          ...(extraFrom(r) as Partial<Night>),
           date: r.date,
           total: Number(r.total_hours),
           deep: Number(r.deep_hours),
           bed: hhmm(r.bed_time),
           wake: hhmm(r.wake_time),
-          // Every night up there was pushed from a journal that knew its own
-          // source, and the column does not carry it. Treating them as typed is
-          // the safe read: it means a later Health Connect import will not
-          // overwrite a number someone may well have entered by hand.
+          // Its source comes back in `extra`. A row pushed before `extra`
+          // existed has none, which reads as typed — the safe read: a later
+          // Health Connect import will not overwrite a number someone may
+          // well have entered by hand.
         }),
       ),
       metrics: Object.fromEntries(rows.metrics.map((r) => [r.date, toMetrics(r)])),
       emotions: emotionMap,
       meals: rows.meals.map(
-        (r): Meal => ({ id: r.id, date: r.date, time: hhmm(r.time), text: r.text }),
+        (r): Meal => ({ ...(extraFrom(r) as Partial<Meal>), id: r.id, date: r.date, time: hhmm(r.time), text: r.text }),
       ),
       people: rows.people.map(
         (r): Person => ({
+          ...(extraFrom(r) as Partial<Person>),
           id: r.id,
           date: r.date,
           time: hhmm(r.time),
@@ -530,8 +567,14 @@ export async function pullState(): Promise<PullResult> {
           reminderId: null,
         }),
       ),
-      ideas: rows.ideas.map((r) => ({ id: r.id, ts: Date.parse(r.created_at), text: r.text })),
+      ideas: rows.ideas.map((r) => ({
+        ...extraFrom(r),
+        id: r.id,
+        ts: Date.parse(r.created_at),
+        text: r.text,
+      })),
       tasks: rows.tasks.map((r) => ({
+        ...extraFrom(r),
         id: r.id,
         ts: Date.parse(r.created_at),
         text: r.text,
@@ -539,6 +582,7 @@ export async function pullState(): Promise<PullResult> {
       })),
       meetings: rows.meetings.map(
         (r): Meeting => ({
+          ...(extraFrom(r) as Partial<Meeting>),
           id: r.id,
           date: r.date,
           time: hhmm(r.time),
@@ -546,9 +590,15 @@ export async function pullState(): Promise<PullResult> {
           attended: r.attended,
         }),
       ),
-      projects: rows.projects.map((r) => ({ id: r.id, name: r.name, progress: r.progress })),
+      projects: rows.projects.map((r) => ({
+        ...extraFrom(r),
+        id: r.id,
+        name: r.name,
+        progress: r.progress,
+      })),
       asks: rows.asks.map(
         (r): Ask => ({
+          ...(extraFrom(r) as Partial<Ask>),
           id: r.id,
           time: hhmm(r.time),
           question: r.question,

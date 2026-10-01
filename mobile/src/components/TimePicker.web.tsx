@@ -12,6 +12,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fromMinutes, minutesOfDay } from '../lib/date';
 import { color, font, hairline, lift, radius, type } from '../theme';
+import { ActionPill } from './ActionPill';
+import { PillRow } from './PillRow';
 
 /**
  * The hour, on wheels you scroll.
@@ -145,24 +147,13 @@ export function TimePicker({
             )}
           </View>
 
-          <View style={styles.foot}>
-            <Pressable
-              onPress={onCancel}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel"
-              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Cancel</Text>
-            </Pressable>
-            <Pressable
+          <PillRow style={styles.foot}>
+            <ActionPill kind="cancel" onPress={onCancel} accessibilityLabel="Cancel" />
+            <ActionPill
               onPress={() => onConfirm(fromMinutes(hour * 60 + minute))}
-              accessibilityRole="button"
               accessibilityLabel="Set time"
-              style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Set time</Text>
-            </Pressable>
-          </View>
+            />
+          </PillRow>
         </View>
       </View>
     </Modal>
@@ -293,30 +284,6 @@ const styles = StyleSheet.create({
   itemText: { ...type.body, fontSize: 19, color: color.inkFaint },
   itemTextOn: { color: color.ink, fontFamily: font.semibold },
 
-  foot: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingTop: 14,
-    borderTopWidth: hairline.borderWidth,
-    borderTopColor: color.line,
-  },
-  secondary: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 13,
-    borderRadius: radius.lg,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  secondaryText: { ...type.body, fontFamily: font.medium, color: color.inkSoft },
-  primary: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 13,
-    borderRadius: radius.lg,
-    backgroundColor: color.primary,
-  },
-  primaryText: { ...type.body, fontFamily: font.semibold, color: color.onAccent },
-
-  pressed: { opacity: 0.6 },
+  /** The pills, under a hairline that ends the wheels. */
+  foot: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
 });

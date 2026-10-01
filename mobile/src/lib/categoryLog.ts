@@ -1,5 +1,5 @@
 import { buildTimeline, type TimelineEvent } from './timeline';
-import { dayKey } from './date';
+import { dayKey, weekOf } from './date';
 import type { State, Tag } from '../types';
 
 /**
@@ -40,17 +40,14 @@ export function since(range: LogRange, now: Date = new Date()): string | null {
   if (range === 'all') return null;
   if (range === 'today') return dayKey(now);
 
-  const from = new Date(now);
   if (range === 'last7') {
+    const from = new Date(now);
     from.setDate(from.getDate() - 6);
     return dayKey(from);
   }
 
-  // Monday as the first day of the week; `getDay` counts from Sunday, so
-  // Sunday is six days into the week rather than the start of the next one.
-  const weekday = (from.getDay() + 6) % 7;
-  from.setDate(from.getDate() - weekday);
-  return dayKey(from);
+  // Monday, the first day of the week — see `weekOf`.
+  return weekOf(now)[0];
 }
 
 /**

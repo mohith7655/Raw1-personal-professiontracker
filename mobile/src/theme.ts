@@ -11,26 +11,32 @@ import { StyleSheet, TextStyle } from 'react-native';
  * like `bg-primary` or `rounded-2xl` has an obvious counterpart here.
  */
 
+/**
+ * Two values the palette and the bottom bar both need. Named once, because a
+ * grey that means "quiet" and a wash that means "the accent, barely" are the
+ * same decision wherever they are spent.
+ */
+const inkFaint = '#9ca3af';
+const blueWash = '#eff6ff';
+
 export const color = {
   /** Personal horizon, and the app's default accent. */
   primary: '#3b82f6',
   primaryFixed: '#dbeafe',
   primaryInk: '#1d4ed8',
+  /**
+   * The accent as a filled control's ground — the capture button on the dock.
+   *
+   * One step down from `primary`, and the light bar is what made the step
+   * necessary: `primary` on white reads as a pale disc, and this is the one
+   * control on the bar that has to hold its weight.
+   */
+  primaryStrong: '#2563eb',
 
   /** Professional horizon. */
   secondary: '#047857',
   secondaryFixed: '#d1fae5',
   secondaryInk: '#065f46',
-
-  /**
-   * The wordmark, and only the wordmark.
-   *
-   * Deliberately outside the accent pair: the name is the one thing on screen
-   * that does not change with which half of the app you are in. Kept clear of
-   * `warn` and `overdue` below, which are close in hue and carry meaning — an
-   * orange that reads as a state is an orange that cannot be a name.
-   */
-  brand: '#ea580c',
 
   /** The ground behind the cards. Cards themselves are white. */
   surface: '#f8f9fa',
@@ -49,13 +55,13 @@ export const color = {
    */
   sunken: '#eef0f2',
   /** The palest wash of the accent — a tint, where `primaryFixed` is a fill. */
-  primarySoft: '#eff6ff',
+  primarySoft: blueWash,
   /** The single dimmed layer behind an app-owned popup. */
   modalScrim: 'rgba(17, 24, 39, 0.42)',
 
   ink: '#111827',
   inkSoft: '#6b7280',
-  inkFaint: '#9ca3af',
+  inkFaint,
   onAccent: '#ffffff',
 
   /** Reserved for state, never decoration. */
@@ -69,7 +75,6 @@ export const color = {
    * the first as loud as the second — which is how a nudge becomes noise.
    */
   late: '#d97706',
-  lateFixed: '#fef3c7',
   overdue: '#dc2626',
   overdueFixed: '#fee2e2',
   danger: '#dc2626',
@@ -83,34 +88,29 @@ export const color = {
   sleep: '#6366f1',
 
   /**
-   * The bottom bar keeps its own three tones.
-   *
-   * It sits under every screen, so it does not take the accent of whichever
-   * horizon is above it — a bar that changed colour on each tab would make the
-   * one fixed thing on screen the least stable. The idle tone is deliberately
-   * dark: these are the app's four destinations, not disabled controls.
-   */
-  navActive: '#047857',
-  navActiveFixed: '#a7f3d0',
-  /**
    * The floating bar's own ground, and the pill on it.
    *
-   * Solid and dark, against a page that is white cards on near-white. This is
-   * the one inversion in the system and it is what makes the bar read as
-   * floating at all: a white capsule on a #f8f9fa page has nothing to separate
-   * itself from, and no amount of shadow rescues it.
+   * The bar sits under every screen, so it never takes the accent of whichever
+   * horizon is above it — a bar that changed colour on each tab would make the
+   * one fixed thing on screen the least stable. The selected tab is always
+   * `primary` on `navSurfacePill`, in either half of the app; see `navTint`.
+   *
+   * The capsule was solid and dark for a long time, on the argument that a
+   * near-white bar on a near-white page has nothing to separate itself from.
+   * What it actually had was the heaviest object on the screen sitting under
+   * every page, so the eye landed on the navigation before the day. It is
+   * white now, and the separating is done by the hairline and the float
+   * shadow on `navBar` — which is how every other raised surface here does it.
+   *
+   * A dark floating menu still exists, on the capture dial: that is
+   * `inkSurface`, which is what this token used to be.
    */
-  navSurface: '#1f2937',
-  navSurfacePill: '#3f4a5a',
-  /** Idle glyphs on the dark bar. Light enough to read, quiet enough to rank below the selected one. */
-  navSurfaceIdle: '#9ca9bb',
-  /**
-   * Ink on the active pill. Darker than `navActive` because the selected tab
-   * now sits on a mint fill rather than on white, and the mid-green that read
-   * cleanly against the card is thin against its own tint.
-   */
-  navActiveInk: '#064e3b',
-  navIdle: '#374151',
+  navSurface: '#ffffff',
+  navSurfacePill: blueWash,
+  /** Idle glyphs on the light bar: present, and ranked below the selected one. */
+  navSurfaceIdle: inkFaint,
+  /** The capture dial's pills — a dark menu thrown over a dimmed page. */
+  inkSurface: '#1f2937',
 } as const;
 
 export type Accent = 'primary' | 'secondary';
@@ -153,6 +153,15 @@ export const font = {
   semibold: 'SansSemiBold',
   bold: 'SansBold',
 } as const;
+
+/**
+ * How far a part of the screen fades while it waits on something above it.
+ *
+ * `waiting` is the rest of a form before it has been filed — see
+ * `AfterFiling`. Faint enough to say "not yet", not so faint that what comes
+ * next cannot be read ahead of time.
+ */
+export const opacity = { waiting: 0.4 } as const;
 
 /** 1px hairline. The only border in the system. */
 export const hairline = {
@@ -301,21 +310,50 @@ export const type = StyleSheet.create({
 /** 4px base, matching the Tailwind spacing scale the design was drawn on. */
 export const space = (n: number) => n * 4;
 
+/** Shared page and form rhythm. Compact by default; content can still grow. */
+export const layout = {
+  pageGutter: space(4),
+  pageTop: space(3),
+  sectionGap: space(3),
+  controlGap: space(2),
+  sheetGutter: space(2.5),
+  sheetTop: space(2),
+} as const;
+
+/**
+ * A category, shown or chosen: filled solid with its own colour, its icon and
+ * its word in `onAccent` on top.
+ *
+ * Only categories. A tag is never filled — it is its icon and its hashed word
+ * in its own colour, with nothing behind them — so the two can be told apart
+ * at a glance on any row that carries both. See `TagWord`, and RULES.md.
+ *
+ * Every tag colour is dark enough to carry white text; see `TAG_COLORS`.
+ */
+export const solid = (hex: string) => ({ backgroundColor: hex, borderColor: hex }) as const;
+
 /**
  * The floating tab bar, as geometry rather than as one component's private
  * numbers.
  *
  * Two bars sit in this slot: the app's four destinations at the root, and a
  * screen's own sub-views on the pages below it. They are the same object in
- * two places — same dark capsule, same pill, same corner — and the only way to
+ * two places — same capsule, same pill, same corner — and the only way to
  * keep them that way is for neither of them to own the measurements. A screen
  * that invents its own bottom bar is a screen the user has to re-learn.
  */
 export const nav = {
   /** The pill around the active tab, and so the height of every tab. */
   pillHeight: 44,
-  /** Sized to the widest label rather than to each one, so tabs align. */
-  pillMinWidth: 64,
+  /**
+   * Sized to the widest label rather than to each one, so tabs align.
+   *
+   * 56 rather than 64 since Insights took the fourth seat: four pills and the
+   * capture button have to sit inside a 360-point phone with the dock's own
+   * margin still around them, and the labels themselves set the real width
+   * anyway — this is the floor, not the size.
+   */
+  pillMinWidth: 56,
   /** The capsule's inset around the pills. */
   barPadding: 5,
   /** Between tabs — near-touching, so the row reads as one control. */
@@ -327,12 +365,14 @@ export const nav = {
 } as const;
 
 /**
- * The capsule itself. Solid and dark against a page of white cards on
- * near-white: this is the system's one inversion, and it is what makes the bar
- * read as floating rather than as a strip welded to the bottom of the screen.
+ * The capsule itself. White, on a page of white cards on near-white: it
+ * floats on its shadow and its hairline rather than on an inversion, so the
+ * navigation is no longer the heaviest object on every screen.
  *
- * No border. On a dark capsule a hairline reads as a seam, not a boundary —
- * the fill is the edge.
+ * The hairline is the edge. On the dark capsule this replaced, a border read
+ * as a seam and the fill did the work; a light capsule on a light page has to
+ * be given its boundary, and it is the same hairline every other raised
+ * surface here wears.
  */
 export const navBar = {
   flexDirection: 'row',
@@ -343,6 +383,7 @@ export const navBar = {
   borderRadius: radius.full,
   paddingHorizontal: nav.barPadding,
   paddingVertical: nav.barPadding,
+  ...hairline,
   ...lift.float,
 } as const;
 
@@ -363,8 +404,8 @@ export const navPill = {
   borderRadius: nav.pillHeight / 2,
 } as const;
 
-/** Ink on the bar: white when selected, quiet-but-legible when not. */
-export const navTint = (on: boolean) => (on ? color.onAccent : color.navSurfaceIdle);
+/** Ink on the bar: the accent when selected, quiet-but-legible when not. */
+export const navTint = (on: boolean) => (on ? color.primary : color.navSurfaceIdle);
 
 /** How far the capsule floats above the gesture bar on a given device. */
 export const navDockPadding = (insetBottom: number) =>

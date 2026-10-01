@@ -24,7 +24,6 @@ const openDial = async (onPick = jest.fn()) => {
       pending={[]}
       onPick={onPick}
       onCustom={() => {}}
-      onAsk={() => {}}
       onClose={() => {}}
     />,
   );
@@ -140,7 +139,6 @@ describe('changing what the dial offers', () => {
         pending={[]}
         onPick={() => {}}
         onCustom={() => {}}
-        onAsk={() => {}}
         onClose={() => {}}
         onEdit={onEdit}
       />,
@@ -172,7 +170,6 @@ describe('talking to it instead of filing something', () => {
         pending={[]}
         onPick={() => {}}
         onCustom={() => {}}
-        onAsk={() => {}}
         onClose={() => {}}
         onAssistant={() => {}}
       />,
@@ -194,7 +191,6 @@ describe('talking to it instead of filing something', () => {
         pending={[]}
         onPick={() => {}}
         onCustom={() => {}}
-        onAsk={() => {}}
         onClose={() => {}}
         onAssistant={() => {}}
       />,
@@ -211,7 +207,6 @@ describe('talking to it instead of filing something', () => {
         pending={[]}
         onPick={() => {}}
         onCustom={() => {}}
-        onAsk={() => {}}
         onClose={() => {}}
         onEdit={() => {}}
         onAssistant={onAssistant}
@@ -319,15 +314,15 @@ describe('seats the user named', () => {
 });
 
 /**
- * The questions stand down while a seat is held.
+ * The day's questions are not on the dial.
  *
- * The layer of labels fans out from the seat rather than from the microphone,
- * so it crosses the arc the questions sit on and lands square across them. The
- * two are never being chosen between — you are holding one seat, settling what
- * to file it under — so a question under the layer is a card in the way of the
- * one you can actually reach.
+ * They used to stand in a stack above the seats. The owner took them off:
+ * holding the microphone opens the seats and nothing else, and the questions
+ * are answered in the check-in that raises them. What the day is owed still
+ * reaches the dial as the tone of the seat it is owed on — if that stopped
+ * holding, a waiting mood would look exactly like one nobody asked for.
  */
-describe('the outer ring while a seat is held', () => {
+describe('what the day is still waiting on', () => {
   const ask = (id: string, question: string): Prompt => ({
     id,
     question,
@@ -335,46 +330,30 @@ describe('the outer ring while a seat is held', () => {
     type: 'emotion',
   });
 
-  const withAsks = async (onPick = jest.fn()) => {
+  const withAsks = async () => {
     await render(
       <CaptureDial
         open
         pending={[ask('a', 'How did you sleep?'), ask('b', 'What did you eat?')]}
-        onPick={onPick}
+        onPick={() => {}}
         onCustom={() => {}}
-        onAsk={() => {}}
         onClose={() => {}}
       />,
     );
   };
 
-  it('shows the questions when nothing is held', async () => {
-    offer('work');
+  it('draws none of the questions', async () => {
     await withAsks();
 
-    expect(screen.getByLabelText('Answer: How did you sleep?')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Answer: What did you eat?')).toBeOnTheScreen();
+    expect(screen.queryByText('How did you sleep?')).not.toBeOnTheScreen();
+    expect(screen.queryByText('What did you eat?')).not.toBeOnTheScreen();
   });
 
-  it('takes them off the arc the layer is about to cover', async () => {
-    offer('work');
+  it('still says which seat is owed one', async () => {
     await withAsks();
 
-    await fireEvent(screen.getByLabelText(IDEA), 'longPress');
-
-    expect(screen.getByLabelText('File it under work')).toBeOnTheScreen();
-    expect(screen.queryByLabelText('Answer: How did you sleep?')).not.toBeOnTheScreen();
-  });
-
-  it('puts them back when the hold ends', async () => {
-    offer('work');
-    await withAsks();
-
-    await fireEvent(screen.getByLabelText(IDEA), 'longPress');
-    // Tapping the held seat again shuts the layer — see the note on onPress.
-    await fireEvent.press(screen.getByLabelText(IDEA));
-
-    expect(screen.getByLabelText('Answer: How did you sleep?')).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Record mood, still to answer today/)).toBeOnTheScreen();
+    expect(screen.queryByLabelText(/^Record idea, still to answer today/)).not.toBeOnTheScreen();
   });
 });
 
@@ -396,7 +375,6 @@ describe('a seat with a template behind it', () => {
         onPick={onPick}
         onInterview={onInterview}
         onCustom={() => {}}
-        onAsk={() => {}}
         onClose={() => {}}
       />,
     );
@@ -416,7 +394,8 @@ describe('a seat with a template behind it', () => {
 
     await fireEvent.press(screen.getByLabelText(/^Answer questions about idea/));
 
-    expect(onInterview).toHaveBeenCalledWith(template, undefined);
+    // The Idea seat says what the run is — a seat that is a kind files that kind.
+    expect(onInterview).toHaveBeenCalledWith(template, undefined, 'idea');
     expect(onPick).not.toHaveBeenCalled();
   });
 
@@ -460,7 +439,7 @@ describe('a seat with a template behind it', () => {
 
     await fireEvent.press(screen.getByLabelText(/^Answer questions about idea/));
 
-    expect(onInterview).toHaveBeenCalledWith(debrief, undefined);
+    expect(onInterview).toHaveBeenCalledWith(debrief, undefined, 'idea');
   });
 
   it('falls back to the microphone once that template is deleted', async () => {
@@ -485,7 +464,7 @@ describe('a seat with a template behind it', () => {
     await fireEvent(screen.getByLabelText(/^Answer questions about idea/), 'longPress');
     await fireEvent.press(screen.getByLabelText('File it under work'));
 
-    expect(onInterview).toHaveBeenCalledWith(template, [tag.id]);
+    expect(onInterview).toHaveBeenCalledWith(template, [tag.id], 'idea');
   });
 
   it('records when the caller has nowhere to put an interview', async () => {
@@ -497,7 +476,6 @@ describe('a seat with a template behind it', () => {
         pending={[]}
         onPick={onPick}
         onCustom={() => {}}
-        onAsk={() => {}}
         onClose={() => {}}
       />,
     );

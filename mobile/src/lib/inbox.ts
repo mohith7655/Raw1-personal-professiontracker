@@ -1,7 +1,7 @@
 import { dueFollowUps } from '../store';
 import type { State } from '../types';
 import { agoLabel, dayKey } from './date';
-import { checkPoints, type CheckPointStatus, type CheckQuestion } from './prompts';
+import { checkPoints, pointPromptId, type CheckPointStatus, type CheckQuestion } from './prompts';
 
 /**
  * Everything the app asked for and never got an answer to.
@@ -45,6 +45,10 @@ export type InboxItem = {
    * Absent on a task, which is not a question and has nothing to reopen.
    */
   target?: { at: number; date: string };
+  /** Trigger whose own questions should lead the reopened check-in. */
+  triggerId?: string;
+  /** Exact question to expand when a row represents one question. */
+  focusPromptId?: string;
   /** Set on a task, so the sheet can close it where it stands. */
   taskId?: string;
 };
@@ -130,13 +134,25 @@ export function inbox(state: State, now: Date = new Date()): InboxItem[] {
   for (const point of checkPoints(state, now, today, [])) {
     if (point.status !== 'missed' && point.status !== 'overdue') continue;
     /**
-     * A trigger with no questions cannot be unanswered.
+     * A point with no questions cannot be unanswered.
      *
-     * It fires, it opens the check-in, and there is nothing it was waiting
-     * to hear — so it reads as "not done" forever, by construction. Listing
-     * those would fill the bell with items that can never leave it.
+     * It comes round, it opens the check-in, and there is nothing it was
+     * waiting to hear — so it reads as "not done" forever, by construction.
+     * Listing those fills the bell with items that can never leave it.
+     *
+     * Written for a trigger with an empty set, and it describes a slot just as
+     * exactly: the app has no questions of its own any more, so
+     * `slotQuestions` is empty for every hour of every day. A missed morning
+     * was listed here as waiting, and tapping it closed the sheet and did
+     * nothing at all, because the check-in it asked for had nothing to put on
+     * the page. The same fault from both ends, and one rule settles it.
+     *
+     * Nothing is lost by dropping them: every question that can actually be
+     * answered — the user's own, a trigger's, one riding a routine's block —
+     * is a point of its own with its own row, and the day rail still marks the
+     * hour as missed.
      */
-    if (point.kind === 'trigger' && point.questions.length === 0) continue;
+    if (point.questions.length === 0) continue;
 
     items.push({
       id: `${today}:${point.key}`,
@@ -147,6 +163,8 @@ export function inbox(state: State, now: Date = new Date()): InboxItem[] {
       time: point.time,
       status: point.status,
       target: { at: point.at, date: today },
+      ...(point.kind === 'trigger' ? { triggerId: point.key.slice('trigger:'.length) } : {}),
+      ...(point.kind === 'ask' ? { focusPromptId: pointPromptId(point.key) } : {}),
     });
   }
 
@@ -179,6 +197,7 @@ export function inbox(state: State, now: Date = new Date()): InboxItem[] {
       // A nudge walked past yesterday is not the same as one from an hour ago,
       // and the two tones are the app's existing way of saying so.
       status: late ? 'overdue' : 'missed',
+      focusPromptId: `follow-up:${person.id}`,
     });
   }
 

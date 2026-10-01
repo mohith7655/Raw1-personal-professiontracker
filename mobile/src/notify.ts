@@ -2,7 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { clockRaised } from './lib/askClock';
 import { askTextAt } from './lib/askText';
-import { askTimes, blockLagMinutes } from './lib/asks';
+import { askTimes, asksOnBlock, blockLagMinutes } from './lib/asks';
 import { agoLabel, minutesOfDay } from './lib/date';
 import { earlyAt, earlyLabel, owedLabel, remindAt } from './lib/deadline';
 import { SLOT_GREETING } from './lib/prompts';
@@ -468,7 +468,9 @@ type Nudge = { at: number; body: string };
  */
 function blockNudges(state: State, slot: BreakSlot): Nudge[] {
   const start = minutesOfDay(slot.time);
-  const ids = slot.askIds ?? [];
+  // What the block lists and what its routine is owed without listing — see
+  // `asksOnBlock`. Reading `slot.askIds` alone scheduled nothing for those.
+  const ids = asksOnBlock(state, slot);
   const out: Nudge[] = [];
 
   /**
@@ -701,7 +703,7 @@ export async function cancelDeadline(remindId?: string, earlyId?: string): Promi
  * five: the nudges for the task being closed are taken back, the task is
  * flipped, and — where it repeats — the next one is armed. Two of the five
  * screens that tick a task off cancelled nothing, so closing one from the
- * Overview left its deadline notification queued and it arrived hours later
+ * retired dashboard left its deadline notification queued and it arrived hours later
  * about something already done.
  *
  * Here rather than in the store because two thirds of it is the notification

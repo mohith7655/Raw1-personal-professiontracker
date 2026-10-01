@@ -5,7 +5,7 @@ import { routineSilences } from '../lib/prompts';
 import { blockTone, color, font, hairline, radius, toneOf, type } from '../theme';
 import type { BlockKind, State } from '../types';
 import { ThreeDotsMenu } from './ThreeDotsMenu';
-import { Card } from './ui';
+import { Card } from './primitives';
 
 export type RoutineStatus = 'now' | 'upcoming' | 'done' | 'scheduled';
 

@@ -1,5 +1,5 @@
 import type { Ask, AskAnchor, BreakSlot, State, Trigger } from '../types';
-import { FALLBACK_TIME } from './askClock';
+import { clockRaised, FALLBACK_TIME } from './askClock';
 import { fromMinutes, minutesOfDay } from './date';
 import { dayParts } from './slots';
 import { uuid } from './uuid';
@@ -78,9 +78,7 @@ export function askTimes(state: State): Record<string, string> {
     const fallback = withinDay(minutesOfDay(ask.time));
 
     if (ask.routineId) {
-      const slots = state.breaks.slots.filter((s) => s.routineId === ask.routineId);
-      const onSlots = slots.filter((s) => (s.askIds ?? []).includes(ask.id));
-      const targetSlots = onSlots.length > 0 ? onSlots : slots;
+      const targetSlots = blocksRaising(state, ask);
       if (targetSlots.length > 0) {
         const times = targetSlots
           .map((slot) => blockLagMinutes(slot, ask.blockAfter ?? 0))
@@ -274,6 +272,50 @@ export function blockLagMinutes(slot: BreakSlot, lag: number): number {
   const start = minutesOfDay(slot.startTime ?? slot.time);
   const end = slot.hasEndTime && slot.endTime ? minutesOfDay(slot.endTime) : undefined;
   return withinDay((lag > 0 && end !== undefined ? end : start) + lag);
+}
+
+/**
+ * The blocks that raise a question.
+ *
+ * Membership is written on the blocks (`slot.askIds`), and a question hung on
+ * a routine that none of its blocks lists is on every one of them: that is how
+ * the Questions row reads it ("5 min after each #work", the picker on All) and
+ * how `askTimes` projects its hour. Every reader goes through here — or through
+ * `asksOnBlock`, the same rule from the block's side — so what is asked agrees
+ * with what was promised.
+ *
+ * It used to be only the promise. The check-in, the rail and the notifications
+ * read `slot.askIds` alone, so a question put on a routine before its blocks
+ * were made, or whose blocks were made again, said "5 min after each #work" on
+ * its row and was never asked at all.
+ */
+export function blocksRaising(state: State, ask: Ask): BreakSlot[] {
+  const listing = state.breaks.slots.filter((slot) => (slot.askIds ?? []).includes(ask.id));
+  if (listing.length > 0 || !ask.routineId) return listing;
+  return state.breaks.slots.filter((slot) => slot.routineId === ask.routineId);
+}
+
+/**
+ * The questions one block raises: the ones it lists, and the ones hung on its
+ * routine that no block lists — `blocksRaising`, read from the block's side.
+ *
+ * A question with a clock of its own is left out of the second group. Its
+ * routine still sets that clock (see `askTimes`), and it is asked there; the
+ * block raising it too would ask it twice.
+ */
+export function asksOnBlock(state: State, slot: BreakSlot): string[] {
+  const listed = slot.askIds ?? [];
+  if (!slot.routineId) return listed;
+  const listedAnywhere = new Set(state.breaks.slots.flatMap((s) => s.askIds ?? []));
+  const implied = state.asks
+    .filter(
+      (ask) =>
+        ask.routineId === slot.routineId &&
+        !clockRaised(ask) &&
+        !listedAnywhere.has(ask.id),
+    )
+    .map((ask) => ask.id);
+  return [...listed, ...implied];
 }
 
 /**

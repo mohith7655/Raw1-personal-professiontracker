@@ -18,7 +18,7 @@ describe('telling a command from a sentence', () => {
   it('reads the query out of what is being typed', () => {
     expect(slashOf('/')).toBe('');
     expect(slashOf('/dead')).toBe('dead');
-    expect(slashOf('/CATEGORY')).toBe('category');
+    expect(slashOf('/DEADLINE')).toBe('deadline');
   });
 
   it('leaves prose alone', () => {
@@ -36,16 +36,18 @@ describe('what the menu offers', () => {
     const talking = matchCommands('', 'talking').map((c) => c.key);
     expect(talking).toEqual(expect.arrayContaining(['meeting', 'task', 'idea', 'workout']));
 
-    const mid = matchCommands('', 'intake', ['subject', 'category', 'tags']).map((c) => c.key);
+    const mid = matchCommands('', 'intake', ['subject']).map((c) => c.key);
     expect(mid).not.toContain('meeting');
   });
 
-  it('offers the filing only when something is being filed', () => {
-    expect(matchCommands('', 'talking').map((c) => c.key)).not.toContain('category');
-    expect(matchCommands('', 'intake', ['category', 'tags']).map((c) => c.key)).toContain(
-      'category',
-    );
-    expect(matchCommands('', 'sorted', ['category', 'tags']).map((c) => c.key)).toContain('tags');
+  it('offers no filing command, because the filing is never a question', () => {
+    // The picker is on screen for the whole run; `/category` and `/tags`
+    // jumped to questions that asked for what it already showed.
+    for (const where of ['talking', 'intake', 'sorted'] as const) {
+      const keys = matchCommands('', where, slotsFor('meeting').map((s) => s.id)).map((c) => c.key);
+      expect(keys).not.toContain('category');
+      expect(keys).not.toContain('tags');
+    }
   });
 
   it('offers a deadline only where the run actually has one', () => {
@@ -76,8 +78,8 @@ describe('what the menu offers', () => {
   });
 
   it('gives every row a key of its own, in each place it is offered', () => {
-    // Unique per context rather than across the table: `/tags` means "pick the
-    // labels" wherever it appears, and the row that does it differs by screen.
+    // Unique per context rather than across the table: `/drop` means "put it
+    // down" wherever it appears, and what it puts down differs by screen.
     for (const where of ['talking', 'intake', 'sorted'] as const) {
       const here = COMMANDS.filter((c) => c.where.includes(where)).map((c) => c.key);
       expect(new Set(here).size).toBe(here.length);
@@ -95,8 +97,8 @@ describe('what the menu offers', () => {
 
 describe('going straight to one question', () => {
   it('lands on the named question wherever it sits', () => {
-    const intake = startIntake('task', undefined, NOW);
-    expect(slotOf(jumpTo(intake, 'category'))?.id).toBe('category');
+    const intake = startIntake('idea', undefined, NOW);
+    expect(slotOf(jumpTo(intake, 'tasks'))?.id).toBe('tasks');
     expect(slotOf(jumpTo(intake, 'when'))?.id).toBe('when');
   });
 
@@ -104,9 +106,10 @@ describe('going straight to one question', () => {
     // Every other move lands on the next question still needing an answer,
     // which is right when the conversation is driving. Here the person named
     // the question, and being bounced past it would overrule them.
-    let intake = take(startIntake('task', undefined, NOW), 'Call the dentist');
+    let intake = take(startIntake('idea', undefined, NOW), 'A shared deck template');
+    intake = take(intake, 'so nobody rebuilds it');
     intake = take(intake, 'tomorrow');
-    expect(slotOf(intake)?.id).toBe('category');
+    expect(slotOf(intake)?.id).toBe('tasks');
 
     expect(slotOf(jumpTo(intake, 'when'))?.id).toBe('when');
   });

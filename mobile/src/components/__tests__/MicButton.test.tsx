@@ -133,3 +133,31 @@ describe('speaking an answer', () => {
     expect(screen.queryByLabelText('Transcribing')).not.toBeOnTheScreen();
   });
 });
+
+/**
+ * The microphone on its own, beside a field rather than under it.
+ *
+ * Its words move to the accessibility label, where a screen reader finds them
+ * and they cost no room. If that stopped holding, the bare circle would be a
+ * button nobody listening could name.
+ */
+describe('the microphone without its word', () => {
+  it('shows no word, and says what it does on its label', async () => {
+    const heard: string[] = [];
+    await render(<MicButton iconOnly label="Say the note out loud" onText={(t) => heard.push(t)} />);
+
+    expect(screen.queryByText('Say the note out loud')).not.toBeOnTheScreen();
+    expect(screen.queryByText('Speak')).not.toBeOnTheScreen();
+
+    mockState.isRecording = true;
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Say the note out loud'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Stop recording'));
+    });
+
+    expect(heard).toEqual(['a spoken answer']);
+    expect(screen.getByLabelText('Say the note out loud')).toBeOnTheScreen();
+  });
+});

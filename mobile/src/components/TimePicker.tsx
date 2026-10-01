@@ -3,7 +3,9 @@ import React from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fromMinutes, minutesOfDay } from '../lib/date';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, radius, type } from '../theme';
+import { ActionPill } from './ActionPill';
+import { PillRow } from './PillRow';
 
 /**
  * The platform's own time picker — the wheel of numbers you scroll.
@@ -193,22 +195,10 @@ function IosTimePicker({
             style={styles.wheel}
           />
 
-          <View style={styles.actions}>
-            <Pressable
-              onPress={onCancel}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => onConfirm(hhmmOf(at))}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.button, styles.confirm, pressed && styles.pressed]}
-            >
-              <Text style={styles.confirmText}>Set time</Text>
-            </Pressable>
-          </View>
+          <PillRow>
+            <ActionPill kind="cancel" onPress={onCancel} accessibilityLabel="Cancel" />
+            <ActionPill onPress={() => onConfirm(hhmmOf(at))} accessibilityLabel="Set time" />
+          </PillRow>
         </View>
       </View>
     </Modal>
@@ -236,17 +226,4 @@ const styles = StyleSheet.create({
   title: { ...type.body, fontFamily: font.semibold, textAlign: 'center' },
   wheel: { marginVertical: 4 },
 
-  actions: { flexDirection: 'row', gap: 10, marginTop: 6 },
-  button: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  confirm: { backgroundColor: color.primary, borderColor: color.primary },
-  cancelText: { ...type.button, fontSize: 15, color: color.ink },
-  confirmText: { ...type.button, fontSize: 15, color: color.onAccent },
-  pressed: { opacity: 0.75 },
 });

@@ -14,12 +14,6 @@
 # These must sit above the SPA catch-all: redirect rules are evaluated in
 # order, and the catch-all would otherwise swallow /api/*.
 [[redirects]]
-  from = "/api/classify"
-  to = "/.netlify/functions/classify"
-  status = 200
-  force = true
-
-[[redirects]]
   from = "/api/sleep-insight"
   to = "/.netlify/functions/sleep-insight"
   status = 200

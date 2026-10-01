@@ -85,7 +85,7 @@ describe('changing an entry from the timeline', () => {
       await screen.findByDisplayValue('A jrnal that asks'),
       'A journal that asks',
     );
-    await fireEvent.press(screen.getByText('Save changes'));
+    await fireEvent.press(screen.getByLabelText('Save changes'));
 
     await waitFor(() => expect(getState().ideas[0].text).toBe('A journal that asks'));
   });
@@ -205,106 +205,60 @@ describe('opening a heading’s whole record', () => {
 });
 
 /**
- * When, asked on the filter card.
+ * The page opens on the week, with its own controls on the week's line.
  *
- * The three rows under it narrow the list by subject — a heading, a label, a
- * routine — and all three answer "which of these entries". This asks the prior
- * question, "which entries", which the card could not ask at all: the day
- * picker is at the top of the screen and reaches one day at a time.
+ * A title row sat above it saying "Timeline" — which the lit tab already says
+ * — with the calendar, Today and the ⋮ beside it: a band of the screen for
+ * three small buttons. If this stops holding, the band comes back.
  */
-describe('the window the entries run over', () => {
-  const on = (label: string) =>
-    screen.getByLabelText(`Show ${label}`).props.accessibilityState?.selected;
-
-  const daysBack = (n: number) => {
-    const at = new Date();
-    at.setDate(at.getDate() - n);
-    return dayKey(at);
-  };
-
-  it('offers the three windows, and the filter sign in place of the calendar', async () => {
+describe('the top of the page', () => {
+  it('has no title row, and keeps the calendar, Today and the menu', async () => {
     await render(<TimelineScreen />);
 
-    for (const label of ['Today', 'Yesterday', 'Past 7 days']) {
+    expect(screen.queryByText('Timeline')).not.toBeOnTheScreen();
+    expect(await screen.findByText('Last 7 days')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Open the calendar')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Previous week')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Back to today')).toBeOnTheScreen();
+    expect(screen.getByLabelText('More options')).toBeOnTheScreen();
+  });
+});
+
+describe('the entries filter', () => {
+  it('keeps the date range and circular filter in one row', async () => {
+    await render(<TimelineScreen />);
+
+    for (const label of ['Today', 'Yesterday', 'Past 7d']) {
       expect(await screen.findByLabelText(`Show ${label}`)).toBeOnTheScreen();
     }
-
-    // The calendar that used to sit in this row was the one control on the
-    // card not answering "which of these entries": it changed which *day* was
-    // on screen, a question the week strip and the header already own. Nothing
-    // was lost by its going — the same month sheet opens from the header and
-    // from the menu beside it — and the sign that replaced it acts on the card
-    // it sits in.
-    expect(screen.queryByLabelText('Pick a day from the calendar')).not.toBeOnTheScreen();
     expect(screen.getByLabelText('Show the filters')).toBeOnTheScreen();
+    expect(screen.getByText(/\d+ Entries/)).toBeOnTheScreen();
   });
 
   it('keeps the filter rows away until they are asked for', async () => {
     await render(<TimelineScreen />);
 
-    // Shut to begin with: headings, tags and routines filled the card before
-    // the day's own entries got a look in, on every day nobody was filtering.
-    expect(await screen.findByLabelText('Show Today')).toBeOnTheScreen();
-    expect(screen.queryByText('Tags')).not.toBeOnTheScreen();
-
+    expect(screen.queryByText('Categories')).not.toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText('Show the filters'));
 
-    expect(await screen.findByText('Tags')).toBeOnTheScreen();
+    expect(await screen.findByText('Categories')).toBeOnTheScreen();
     expect(screen.getByLabelText('Hide the filters')).toBeOnTheScreen();
   });
 
-  it('opens on today, which is where the day picker opens', async () => {
-    await render(<TimelineScreen />);
-    await screen.findByLabelText('Show Today');
-
-    expect(on('Today')).toBe(true);
-    expect(on('Past 7 days')).toBe(false);
-  });
-
-  it('moves the day picker rather than working around it', async () => {
-    actions.addIdea('Yesterday’s thought', daysBack(1));
+  it('shows the selected day or the rolling seven-day window', async () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    actions.addIdea('Yesterday’s thought', dayKey(yesterday));
     actions.addIdea('Today’s thought');
     await render(<TimelineScreen />);
 
-    await fireEvent.press(await screen.findByLabelText('Show Yesterday'));
-
-    // The strip above and the list below must never disagree about the day.
+    await fireEvent.press(screen.getByLabelText('Show Yesterday'));
     expect(await screen.findByText('Yesterday’s thought')).toBeOnTheScreen();
     expect(screen.queryByText('Today’s thought')).not.toBeOnTheScreen();
-  });
 
-  it('widens past a single day for the last seven', async () => {
-    actions.addIdea('Four days ago', daysBack(4));
-    actions.addIdea('Today’s thought');
-    await render(<TimelineScreen />);
-
-    // A day at a time, an entry from Saturday is simply not on the page.
-    await screen.findByText('Today’s thought');
-    expect(screen.queryByText('Four days ago')).not.toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByLabelText('Show Past 7 days'));
-
-    expect(await screen.findByText('Four days ago')).toBeOnTheScreen();
-    expect(screen.getByText('Today’s thought')).toBeOnTheScreen();
-  });
-
-  it('leaves what falls outside the seven days outside it', async () => {
-    actions.addIdea('A fortnight ago', daysBack(14));
-    await render(<TimelineScreen />);
-
-    await fireEvent.press(await screen.findByLabelText('Show Past 7 days'));
-
-    expect(screen.queryByText('A fortnight ago')).not.toBeOnTheScreen();
-  });
-
-  it('says which window the list is running over', async () => {
-    await render(<TimelineScreen />);
-
-    await fireEvent.press(await screen.findByLabelText('Show Past 7 days'));
-
-    // Everything else on the page is still the one day, so a week of entries
-    // under a header saying only "Entries" reads as one very busy day.
-    expect(screen.getByText(/Entries · past 7 days/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('Show Past 7d'));
+    expect(await screen.findByText('Today’s thought')).toBeOnTheScreen();
+    expect(screen.getByText('Yesterday’s thought')).toBeOnTheScreen();
   });
 });
 
@@ -629,6 +583,27 @@ describe('what sits around an entry rather than inside it', () => {
     expect(drawn.indexOf(work.label)).toBeLessThan(drawn.indexOf(place.name));
   });
 
+  /**
+   * A face is answered with instead of a number so that a fortnight of them
+   * can be read down a column. At the tail of the detail line there was no
+   * column — the faces landed wherever that sentence ended, which is a
+   * different indent on every row. The clock's margin is the one part of a row
+   * that is at the same place on all of them.
+   */
+  it('draws how the night left you under its clock, not after its words', async () => {
+    const date = dayKey();
+    actions.logSleep(8.3, 1, date);
+    actions.setNightFeel(date, { mood: 4, energy: 2 });
+    await open();
+
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn).toContain('🙂');
+    expect(drawn).toContain('🐒');
+    // Before the hours it is about, because the margin is drawn before the
+    // body — which is what puts it under the clock rather than after the line.
+    expect(drawn.indexOf('🙂')).toBeLessThan(drawn.indexOf('deep'));
+  });
+
   it('puts the way in under the time, out of the prose', async () => {
     actions.addIdea('Inspire the team to learn');
     await open();
@@ -642,5 +617,29 @@ describe('what sits around an entry rather than inside it', () => {
 
     const drawn = JSON.stringify(screen.toJSON());
     expect(drawn.indexOf('Edit')).toBeLessThan(drawn.indexOf('Inspire the team to learn'));
+  });
+});
+
+/**
+ * A missed question, opened from the list of what the day still owes.
+ *
+ * Only a slot used to carry its day and minute to the check-in, so a question
+ * tapped in "Still unanswered" opened today's queue as it stood — on another
+ * day, or at an hour its question was not in, a page about something else.
+ * It goes as the inbox sends it now: the point's moment, and the question to
+ * ask first — which is also what "When was this?" is set from.
+ */
+describe('answering a missed question from the day', () => {
+  it('asks the question tapped, on its own day and minute', async () => {
+    const ask = actions.addAsk('What did you have for breakfast?', '00:00', 'meal');
+    const onCheckIn = jest.fn();
+    await render(<TimelineScreen onCheckIn={onCheckIn} />);
+
+    await fireEvent.press(
+      await screen.findByLabelText(/^00:00, What did you have for breakfast\?\. 1 question, not answered\./),
+    );
+    await fireEvent.press(screen.getByLabelText('Answer: What did you have for breakfast?'));
+
+    expect(onCheckIn).toHaveBeenCalledWith({ at: 0, date: dayKey() }, `ask:${ask.id}`);
   });
 });

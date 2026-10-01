@@ -4,6 +4,7 @@ import { askTimes, blockLagMinutes } from '../asks';
 import { askText } from '../askText';
 import { minutesOfDay } from '../date';
 import { clockRaised } from '../askClock';
+import { checkPoints } from '../prompts';
 import { actions, getState, unloadStore } from '../../store';
 import { categoriesOf, isCategory } from '../../types';
 
@@ -179,6 +180,39 @@ describe('the sample journal', () => {
 
     expect(loose).toBeDefined();
     expect(j.triggers.filter((t) => t.routineId === loose!.id).length).toBeGreaterThan(0);
+  });
+
+  /**
+   * Opened at whatever hour somebody tries it, the sample has to have missed
+   * questions to answer late — the list of what the day still owes is empty
+   * otherwise, and "When was this?" is never asked. It had three before one
+   * in the afternoon.
+   */
+  it('leaves several questions missed whatever the hour it is opened at', () => {
+    const j = seedJournal();
+    const everyDay = j.asks.filter((a) => a.enabled && clockRaised(a) && !a.days);
+
+    for (const hour of ['10:00', '13:00', '16:00', '19:00']) {
+      const missed = everyDay.filter((a) => minutesOfDay(a.time) < minutesOfDay(hour));
+      expect(missed.length).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it('has questions already late the moment it is loaded, at any hour', () => {
+    actions.loadTestJournal();
+    const late = checkPoints(getState(), new Date()).filter(
+      (point) => point.kind === 'ask' && (point.status === 'missed' || point.status === 'overdue'),
+    );
+
+    // "Still unanswered" has something in it, and "When was this?" something
+    // to be asked of — even for a sample made before breakfast.
+    expect(late.map((point) => point.label)).toEqual(
+      expect.arrayContaining([
+        'How was your day?',
+        'What did you have for your last meal?',
+        'What did you get done in the last few hours?',
+      ]),
+    );
   });
 
   it('holds choices with glyphs, and a set only one may be picked from', () => {

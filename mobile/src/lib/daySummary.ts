@@ -90,7 +90,13 @@ export function linesFor(events: TimelineEvent[]): string {
   let spent = 0;
 
   for (const event of oldestFirst.slice(0, MAX_ENTRIES)) {
-    const said = [event.title, event.detail, event.aside].filter(Boolean).join(' — ');
+    // The scales come after the words rather than inside them: they left the
+    // detail line when the row started drawing them against the clock, and a
+    // day whose summary forgot how the night felt would be the timeline's
+    // layout deciding what the reader is told — see `feelFaces`.
+    const said = [event.title, event.detail, event.feels?.join(' '), event.aside]
+      .filter(Boolean)
+      .join(' — ');
     const row = `${event.time || 'all day'} · ${event.kind} · ${said}`;
     if (spent + row.length > MAX_CHARS) break;
     rows.push(row);
@@ -115,7 +121,7 @@ export function linesFor(events: TimelineEvent[]): string {
 export function signatureOf(events: TimelineEvent[]): string {
   let hash = 0;
   for (const event of events) {
-    const text = `${event.id}:${event.title}:${event.detail ?? ''}:${event.aside ?? ''}`;
+    const text = `${event.id}:${event.title}:${event.detail ?? ''}:${(event.feels ?? []).join('')}:${event.aside ?? ''}`;
     for (let i = 0; i < text.length; i += 1) {
       hash = (Math.imul(31, hash) + text.charCodeAt(i)) | 0;
     }

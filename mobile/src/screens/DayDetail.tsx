@@ -19,7 +19,7 @@ import {
   tasksFor,
   useStore,
 } from '../store';
-import { color, hairline, type } from '../theme';
+import { color, hairline, layout, type } from '../theme';
 import { MEAL_LABEL, type Domain } from '../types';
 
 type Props = {
@@ -237,7 +237,7 @@ function ProfessionalDay({ state, date }: { state: ReturnType<typeof useStore>; 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 24 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop },
   card: { padding: 16 },
   pad: { padding: 16 },
   gap: { marginTop: 36 },

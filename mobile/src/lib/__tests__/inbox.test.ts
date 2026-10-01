@@ -12,9 +12,8 @@ import { actions, getState, unloadStore } from '../../store';
  * on Monday and still open is a thing waiting now, and it has nowhere else to
  * be seen.
  *
- * Counts are never asserted outright: the app's own check-ins fall behind as
- * the day goes on, so what is on the list depends on the hour the suite runs.
- * These are about the day each row is filed under.
+ * Counts are never asserted outright: what is on the list depends on the hour
+ * the suite runs. These are about the day each row is filed under.
  */
 
 beforeEach(() => {
@@ -59,6 +58,35 @@ describe('the day the bell is about', () => {
     for (const item of inbox(getState())) {
       if (item.target) expect(item.target.date).toBe(dayKey());
     }
+  });
+});
+
+/**
+ * Every row is a way back in, so a row that opens nothing is worse than no row
+ * at all: it wears a count, it cannot be answered, and pressing it closes the
+ * sheet and leaves you where you were.
+ */
+describe('rows that could never be answered', () => {
+  it('leaves out a check-in with nothing to ask', () => {
+    anchor();
+
+    // The app's own hours ask nothing — `slotQuestions` is empty by
+    // construction — so a missed morning has no question standing open.
+    expect(inbox(getState()).some((item) => item.kind === 'check-in')).toBe(false);
+  });
+
+  it('lists the hour once a question of the user’s own stands on it', () => {
+    anchor();
+    // Due at midnight, so it is behind whatever hour the suite runs at.
+    actions.addAsk('How did the morning go?', '00:01', 'idea');
+
+    const rows = inbox(getState());
+
+    expect(rows.some((item) => item.title === 'How did the morning go?')).toBe(true);
+    // And it says what it will ask, because the row is the question.
+    expect(rows.find((item) => item.title === 'How did the morning go?')?.detail).toBe(
+      'How did the morning go?',
+    );
   });
 });
 

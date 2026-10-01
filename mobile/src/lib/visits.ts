@@ -16,6 +16,9 @@
  * somebody's journal and whether to interrupt them, and it has to be
  * answerable without a phone standing in a gym.
  */
+import type { Place, PlaceKind, Visit } from '../types';
+import { minutesOfDay, weekOf } from './date';
+import { kindFromName } from './placeKinds';
 
 /**
  * Minutes inside before an arrival counts as a visit.
@@ -141,4 +144,61 @@ export function saidMinutes(mins: number): string {
   const rest = mins % 60;
   if (rest === 0) return `${hrs} hr${hrs === 1 ? '' : 's'}`;
   return `${hrs} hr${hrs === 1 ? '' : 's'} ${rest} min${rest === 1 ? '' : 's'}`;
+}
+
+// ── a week of them ─────────────────────────────────────────────────────
+
+/** One place's week: how often, for how long, and on which days. */
+export type PlaceWeek = {
+  /** The saved place's id; for a place only Google knew, its name lower-cased. */
+  key: string;
+  name: string;
+  kind: PlaceKind;
+  count: number;
+  /** Minutes across the visits that have ended. One still open is a visit, not yet a time. */
+  minutes: number;
+  /** Monday first: whether it was visited on each of the seven days. */
+  days: boolean[];
+};
+
+/**
+ * Where you went in the week a day falls in, most visited first.
+ *
+ * Both halves of the travel log count — the fences around saved places and
+ * whatever a Google Timeline export brought in — so a week at the gym and a
+ * Saturday at the beach read as one list. A saved place is grouped by its id,
+ * so renaming it does not split its week; one only Google knew has no id of
+ * ours and is grouped by its name.
+ */
+export function weekVisits(visits: Visit[], places: Place[], day: Date = new Date()): PlaceWeek[] {
+  const week = weekOf(day);
+  const byKey = new Map<string, PlaceWeek>();
+  for (const visit of visits) {
+    const index = week.indexOf(visit.date);
+    if (index < 0) continue;
+    const saved = places.find((p) => p.id === visit.placeId);
+    const key = placeKey(visit, places);
+    if (!key) continue;
+    const row = byKey.get(key) ?? {
+      key,
+      name: saved?.name ?? visit.name,
+      kind: saved?.kind ?? kindFromName(visit.name),
+      count: 0,
+      minutes: 0,
+      days: Array(7).fill(false),
+    };
+    row.count += 1;
+    if (visit.left) row.minutes += (minutesOfDay(visit.left) - minutesOfDay(visit.arrived) + 1440) % 1440;
+    row.days[index] = true;
+    byKey.set(key, row);
+  }
+  return [...byKey.values()].sort((a, b) => b.count - a.count || b.minutes - a.minutes);
+}
+
+/**
+ * Which place a visit counts towards: a saved place by its id, so renaming it
+ * does not split its week; one only Google knew by its name.
+ */
+export function placeKey(visit: Visit, places: Place[]): string {
+  return places.some((p) => p.id === visit.placeId) ? visit.placeId : visit.name.trim().toLowerCase();
 }

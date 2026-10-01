@@ -190,6 +190,23 @@ describe('a question raised some minutes after a block', () => {
     // the same rule it already followed for questions carrying their own hour.
     expect(distinct()).toEqual(['17:15', '17:30']);
   });
+
+  it('is announced when the block was made after the question joined the routine', async () => {
+    // The question on "Work" first, the block second: nothing writes the
+    // question onto a block made later, and the scheduler used to read the
+    // block's own list alone — so "5 min after each #work" queued nothing.
+    const work = actions.addRoutine('Work')!;
+    const ask = actions.addAsk('How was your day?', '20:00', 'idea', undefined, {
+      blockAfter: 5,
+      noClock: true,
+    })!;
+    actions.updateAsk(ask.id, { routineId: work.id });
+    const block = actions.addBreakSlot('09:00', 0, 'Work', work.id, 'focus');
+    actions.updateBreakSlot(block.id, { endTime: '16:30', hasEndTime: true });
+    await syncBreaks(getState());
+
+    expect(distinct()).toEqual(['16:35']);
+  });
 });
 
 describe('a question raised some minutes BEFORE a block', () => {

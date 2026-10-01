@@ -1,16 +1,19 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { ActionPill } from '../components/ActionPill';
 import { Checkbox } from '../components/Checkbox';
-import { Card } from '../components/ui';
+import { PillRow } from '../components/PillRow';
+import { Card } from '../components/primitives';
 import { useFloatingChromeScroll } from '../components/FloatingChrome';
 import { clockNow } from '../lib/date';
 import { actions, meetingsByTime, tsDay, useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, layout, radius, type } from '../theme';
 import { byUrgency, dueTone, owedLabel } from '../lib/deadline';
 import { settleTask } from '../notify';
 import { PRIORITY_LABEL, PRIORITY_MARK } from '../types';
 import { dayKey } from '../lib/date';
+import { VoiceField } from '../components/VoiceField';
 
 /**
  * Professional Horizon — capture, what is open, and what has moved.
@@ -23,7 +26,7 @@ import { dayKey } from '../lib/date';
  * because it is the only part you read rather than act on.
  */
 export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => void }) {
-  const { onScroll } = useFloatingChromeScroll();
+  const { onScroll, headerInset } = useFloatingChromeScroll();
   const state = useStore();
   const [draft, setDraft] = React.useState('');
 
@@ -60,7 +63,9 @@ export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => 
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={styles.content}
+      /* Starts below the floating header and scrolls up under it — see
+         `FloatingChrome`. */
+      contentContainerStyle={[styles.content, { paddingTop: headerInset + layout.pageTop }]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       onScroll={onScroll}
@@ -68,7 +73,7 @@ export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => 
     >
       <Card style={styles.panel}>
         <Text style={type.eyebrow}>Quick capture</Text>
-        <TextInput
+        <VoiceField
           value={draft}
           onChangeText={setDraft}
           placeholder="Any new project ideas?"
@@ -76,20 +81,13 @@ export function ProfessionalDashboard({ onOpenAccount }: { onOpenAccount: () => 
           multiline
           style={styles.input}
         />
-        <View style={styles.saveRow}>
-          <Pressable
-            onPress={save}
+        <PillRow>
+          <ActionPill
             disabled={!draft.trim()}
-            accessibilityRole="button"
-            style={({ pressed }) => [
-              styles.save,
-              !draft.trim() && styles.saveOff,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.saveText}>Save idea</Text>
-          </Pressable>
-        </View>
+            onPress={save}
+            accessibilityLabel="Save idea"
+          />
+        </PillRow>
       </Card>
 
       <Card style={styles.panel}>
@@ -263,7 +261,8 @@ function whenLabel(date: string): string {
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 12, paddingBottom: 120 },
+  // Top padding is set where the page is rendered — it carries the header.
+  content: { paddingHorizontal: layout.pageGutter, gap: layout.sectionGap, paddingBottom: 120 },
   panel: { padding: 16, gap: 12 },
   empty: { ...type.small, color: color.inkFaint },
   pressed: { opacity: 0.75 },
@@ -276,15 +275,6 @@ const styles = StyleSheet.create({
     padding: 0,
     textAlignVertical: 'top',
   },
-  saveRow: { flexDirection: 'row', justifyContent: 'flex-end' },
-  save: {
-    backgroundColor: color.secondary,
-    borderRadius: radius.md,
-    paddingVertical: 11,
-    paddingHorizontal: 20,
-  },
-  saveOff: { backgroundColor: color.inkFaint },
-  saveText: { ...type.button, fontSize: 14, color: color.onAccent },
 
   taskRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11 },
   divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },

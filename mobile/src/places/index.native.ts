@@ -38,6 +38,9 @@ import { triggerLive } from '../lib/triggers';
 
 export const PLACES_SUPPORTED = true;
 
+/** A phone can always be asked where it is — see `hereNow`, and the web's own. */
+export const CAN_LOCATE = true;
+
 export type PlaceAccess = 'unsupported' | 'denied' | 'foreground' | 'ready';
 
 /** One task for every fence: the OS hands back which region was crossed. */

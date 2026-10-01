@@ -65,7 +65,7 @@ describe('the deadline on a record already written', () => {
     await fireEvent.press(screen.getByLabelText('Set when it is owed'));
     await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
     await fireEvent.press(screen.getByLabelText('Set the deadline'));
-    await fireEvent.press(screen.getByText('Save changes'));
+    await fireEvent.press(screen.getByLabelText('Save changes'));
 
     await waitFor(() => expect(getState().tasks[0].due).toBe(dueAt(TOMORROW())));
     expect(getState().tasks[0].timed).toBe(false);
@@ -86,7 +86,7 @@ describe('the deadline on a record already written', () => {
     await fireEvent.press(screen.getByLabelText(/^Due .* — change when it is owed/));
     await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
     await fireEvent.press(screen.getByLabelText('Set the deadline'));
-    await fireEvent.press(screen.getByText('Save changes'));
+    await fireEvent.press(screen.getByLabelText('Save changes'));
 
     // A deadline moved with its old notification still queued is the phone
     // announcing an hour the journal no longer believes in.
@@ -99,7 +99,7 @@ describe('the deadline on a record already written', () => {
     await fireEvent.press(screen.getByLabelText(/change when it is owed/));
     await fireEvent.press(await screen.findByLabelText(/^Clear the deadline/));
     await fireEvent.press(screen.getByLabelText('Set the deadline'));
-    await fireEvent.press(screen.getByText('Save changes'));
+    await fireEvent.press(screen.getByLabelText('Save changes'));
 
     await waitFor(() => expect(getState().tasks[0]).not.toHaveProperty('due'));
     // Built from the words and the new deadline rather than spread over the
@@ -113,7 +113,7 @@ describe('the deadline on a record already written', () => {
 
     // Nothing changed, so the button is the way out rather than a write.
     expect(screen.getByLabelText(/change when it is owed/)).toBeOnTheScreen();
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     expect(mockCancel).not.toHaveBeenCalled();
     expect(mockArm).not.toHaveBeenCalled();
@@ -129,7 +129,7 @@ describe('the deadline on a record already written', () => {
     await fireEvent.press(screen.getByLabelText('Set when it is owed'));
     await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
     await fireEvent.press(screen.getByLabelText('Set the deadline'));
-    await fireEvent.press(screen.getByText('Save changes'));
+    await fireEvent.press(screen.getByLabelText('Save changes'));
 
     await waitFor(() => expect(getState().ideas[0].due).toBe(dueAt(TOMORROW())));
   });
@@ -140,9 +140,9 @@ describe('the deadline on a record already written', () => {
     await fireEvent.press(screen.getByLabelText('Set when it is owed'));
     await fireEvent.press(await screen.findByLabelText('Due Tomorrow'));
     await fireEvent.press(screen.getByLabelText('Set the deadline'));
-    // Staged like the words, and undone by the same Cancel — otherwise the
-    // deadline would be the one thing on this sheet Cancel does not undo.
-    await fireEvent.press(screen.getByText('Cancel'));
+    // Staged like the words, and dropped by the same tap outside — otherwise
+    // the deadline would be the one thing on this sheet closing does not undo.
+    await fireEvent.press(screen.getByLabelText('Close without saving'));
 
     expect(getState().tasks[0]).not.toHaveProperty('due');
   });

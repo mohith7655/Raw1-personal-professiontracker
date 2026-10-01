@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "us.raw1.personaltracker",
-      "versionCode": 10,
+      "versionCode": 18,
       "permissions": [
         "android.permission.health.READ_SLEEP",
         "android.permission.health.READ_STEPS",

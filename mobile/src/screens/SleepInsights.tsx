@@ -9,7 +9,7 @@ import { SleepBars } from '../components/SleepBars';
 import { hoursLabel, shortDate } from '../lib/date';
 import { average, DEEP, deepRatio, stageSeries } from '../lib/sleep';
 import { useStore } from '../store';
-import { color, hairline, type } from '../theme';
+import { color, hairline, layout, type } from '../theme';
 import type { Night } from '../types';
 
 /** Sleep Insights — the chronogram screen behind the Personal sleep card. */
@@ -169,7 +169,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { paddingTop: 24 },
+  content: { paddingTop: layout.pageTop },
   emptyScreen: { padding: 16, paddingTop: 32 },
   sectionGap: { marginTop: 32, paddingHorizontal: 16 },
 

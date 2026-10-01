@@ -80,6 +80,16 @@ describe('splitting an entry around the names in it', () => {
     expect(found('Looking into AI tools', ['AI'])).toEqual([]);
   });
 
+  it('takes a hash written in front of a name into the name, so it is drawn once', () => {
+    // Tagged from inside the words — see `hashtags`. The row draws every name
+    // with a hash of its own, and "#juan" would otherwise read "##Juan".
+    expect(runsOf('met #juan about it', ['Juan'])).toEqual([
+      { text: 'met ' },
+      { text: 'Juan', name: 'Juan' },
+      { text: ' about it' },
+    ]);
+  });
+
   it('takes a name with punctuation in it at face value', () => {
     // Escaped rather than treated as a pattern: a name is a name, and "O'Brien"
     // must not become a regex somebody did not write.

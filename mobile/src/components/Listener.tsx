@@ -1,7 +1,6 @@
 import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import React from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Rect } from 'react-native-svg';
+import { StyleSheet, Text, View } from 'react-native';
 import { transcribe } from '../ai';
 import { whyUnheard } from '../lib/heard';
 import { color, radius, type } from '../theme';
@@ -25,6 +24,13 @@ import {
  * twice, and a conversation where every answer is bracketed by two taps is a
  * form being read aloud rather than a conversation.
  *
+ * ── Who stops it ────────────────────────────────────────────────────────
+ * Not this. It used to carry its own square stop button beside the levels,
+ * which put two microphone controls on one footer — this one, and the mic in
+ * the talk row directly beneath it that had opened the ear in the first
+ * place. The row's microphone *becomes* the stop while a turn is live, and it
+ * reaches in here through the handle below. See `TalkField`.
+ *
  * ── One turn, one instance ──────────────────────────────────────────────
  * There is no "start the next one" here. The screen mounts a fresh Listener
  * per question — `key` on the question index — so this only ever has to know
@@ -40,15 +46,21 @@ import {
  * back wordless reports `null` and the screen moves on; a clip with words in it
  * is the answer no matter how quietly they arrived.
  */
-export function Listener({
+/** What the screen holding a listener can do to it: end the turn, keeping what was said. */
+export type ListenerHandle = { stop: () => void };
+
+export const Listener = React.forwardRef<
+  ListenerHandle,
+  {
+    /** The words, or null when the room said nothing worth keeping. */
+    onHeard: (text: string | null) => void;
+    silenceMs?: number;
+  }
+>(function Listener({
   onHeard,
   /** How long a pause runs before the turn is over. Given, for the tests. */
   silenceMs = SILENCE_MS,
-}: {
-  /** The words, or null when the room said nothing worth keeping. */
-  onHeard: (text: string | null) => void;
-  silenceMs?: number;
-}) {
+}, ref) {
   // Metered, unlike everywhere else the recorder is used: the level is how
   // this knows the answer is over, and `HIGH_QUALITY` does not report one.
   const options = React.useMemo(
@@ -116,6 +128,11 @@ export function Listener({
     [recorder],
   );
 
+  // The turn ends the same way however it is ended — see `finish` — so the
+  // handle is that one function and nothing else. `keep` is true: a tap on the
+  // stop is somebody saying they have finished talking, not throwing it away.
+  React.useImperativeHandle(ref, () => ({ stop: () => void finish(true) }), [finish]);
+
   // Open at birth. The screen has already finished reading the question out by
   // the time this mounts — `say` resolves on the end of the clip — so there is
   // nothing to talk over.
@@ -174,24 +191,13 @@ export function Listener({
 
   return (
     <View style={styles.root}>
-      {phase === 'listening' && (
-        <>
-          {/* The active recorder is only motion: five vertical levels and the
-              square that stops them. A word saying "Listening" was redundant
-              beside a live waveform, and "Done" read like it would submit an
-              answer rather than merely stop recording. */}
-          <ListeningLevels />
-          <Pressable
-            onPress={() => void finish(true)}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Stop recording"
-            style={({ pressed }) => [styles.stop, pressed && styles.pressed]}
-          >
-            <StopGlyph tint={color.onAccent} />
-          </Pressable>
-        </>
-      )}
+      {/* Nothing at all while it listens.
+      
+          There was a waveform here, and before that a waveform and a stop
+          button. Both are said by the microphone in the row below: it is red
+          and it is a square while a turn is live, which is the same news in
+          the place the thumb is already pointed. A second animation two lines
+          above it was a panel that existed to repeat itself. */}
 
       {phase !== 'listening' && (
         <View style={styles.words}>
@@ -202,63 +208,7 @@ export function Listener({
       )}
     </View>
   );
-}
-
-/** A small, deliberately non-verbal signal that the microphone is live. */
-function ListeningLevels() {
-  const pulse = usePulse(true);
-  const heights = [12, 21, 16, 24, 12];
-
-  return (
-    <View accessible accessibilityLabel="Listening" style={styles.levels}>
-      {heights.map((height, index) => (
-        <Animated.View
-          key={index}
-          style={[styles.level, { height, transform: [{ scaleY: pulse }] }]}
-        />
-      ))}
-    </View>
-  );
-}
-
-function StopGlyph({ tint }: { tint: string }) {
-  return (
-    <Svg width={18} height={18} viewBox="0 0 24 24">
-      <Rect x={7} y={7} width={10} height={10} rx={1.5} fill={tint} />
-    </Svg>
-  );
-}
-
-function usePulse(active: boolean) {
-  const value = React.useRef(new Animated.Value(1)).current;
-
-  React.useEffect(() => {
-    if (!active) {
-      value.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(value, {
-          toValue: 0.25,
-          duration: 700,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(value, {
-          toValue: 1,
-          duration: 700,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [active, value]);
-
-  return value;
-}
+});
 
 const styles = StyleSheet.create({
   root: {
@@ -270,24 +220,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: color.sunken,
   },
-  levels: {
-    flex: 1,
-    height: 28,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  level: { width: 3, borderRadius: radius.full, backgroundColor: color.primary },
   words: { flex: 1 },
   state: { ...type.body, fontSize: 13, color: color.ink },
-  stop: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.full,
-    backgroundColor: color.primary,
-  },
-  pressed: { opacity: 0.7 },
 });

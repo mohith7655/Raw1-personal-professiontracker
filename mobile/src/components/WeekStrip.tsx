@@ -1,10 +1,10 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { CHECK_IN_STATUS_ICON } from '../lib/checkInStatus';
 import { shortDate } from '../lib/date';
 import type { DayCheckIns } from '../lib/prompts';
 import { color, font, hairline, radius, type } from '../theme';
-import { Card } from './ui';
 
 /**
  * Seven days of check-ins, oldest first.
@@ -30,6 +30,7 @@ export function WeekStrip({
   onSelect,
   onStep,
   canGoForward = true,
+  actions,
 }: {
   /**
    * Each day's counts, optionally carrying that day's score and its questions.
@@ -62,16 +63,25 @@ export function WeekStrip({
   onStep?: (weeks: number) => void;
   /** False on the current week, where there is no next one to show. */
   canGoForward?: boolean;
+  /**
+   * The host page's own controls, at the end of the week's line — on the
+   * Timeline, the calendar, the way back to today and the page's ⋮.
+   *
+   * They had a row of their own above this one, under a "Timeline" title the
+   * lit tab below already says. That was a whole band of the screen spent on
+   * three small buttons, and the week's line had room for them.
+   */
+  actions?: React.ReactNode;
 }) {
   const total = days.reduce((sum, d) => sum + d.done, 0);
   // "Last seven days" is only true of the window ending today; any other week
   // says which one it is.
   const title = days[days.length - 1]?.isToday
-    ? 'Last seven days'
+    ? 'Last 7 days'
     : `${shortDate(days[0].date)} – ${shortDate(days[days.length - 1].date)}`;
 
   return (
-    <Card style={styles.card}>
+    <View style={styles.section}>
       <View style={styles.head}>
         {onStep && (
           <Pressable
@@ -84,7 +94,11 @@ export function WeekStrip({
           </Pressable>
         )}
 
-        <Text style={[type.eyebrow, styles.title]} numberOfLines={1}>
+        {/* Plain words, not an eyebrow. This line is a place in time you can
+            step through with the chevrons either side of it, and setting it in
+            the small capitals every *section* on the page wears made it read
+            as a heading over the week rather than as the week's own label. */}
+        <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>
 
@@ -100,9 +114,18 @@ export function WeekStrip({
           </Pressable>
         )}
 
-        <Text style={styles.total}>
-          {total} {total === 1 ? 'check-in' : 'check-ins'}
-        </Text>
+        {/* The week's one number, in the green the days' own bars use for an
+            answered check-in — so the count and the marks under it are
+            plainly the same fact. A dot rather than a word for "these are
+            check-ins": the words follow it. */}
+        <View style={styles.total}>
+          <View style={styles.totalDot} />
+          <Text style={styles.totalText} numberOfLines={1}>
+            {total} {total === 1 ? 'check-in' : 'check-ins'}
+          </Text>
+        </View>
+
+        {actions && <View style={styles.actions}>{actions}</View>}
       </View>
 
       <View style={styles.row}>
@@ -172,8 +195,10 @@ export function WeekStrip({
                   ever says the same thing. */}
               {day.unanswered !== undefined && (answered > 0 || owed > 0) && (
                 <Text style={styles.counts}>
+                  <Text style={styles.countIcon}>{CHECK_IN_STATUS_ICON.answered}</Text>
                   <Text style={answered > 0 ? styles.countDone : styles.countNone}>{answered}</Text>
                   <Text style={styles.countNone}>·</Text>
+                  <Text style={styles.countIcon}>{CHECK_IN_STATUS_ICON.unanswered}</Text>
                   <Text
                     style={
                       owed > 0
@@ -191,7 +216,7 @@ export function WeekStrip({
           );
         })}
       </View>
-    </Card>
+    </View>
   );
 }
 
@@ -211,10 +236,37 @@ function Chevron({ direction, faded }: { direction: 'left' | 'right'; faded?: bo
 }
 
 const styles = StyleSheet.create({
-  card: { padding: 16, paddingBottom: 12, gap: 10 },
+  /**
+   * The week, between two lines.
+   *
+   * It was a sunken box for a while, which said where the section began and
+   * ended by painting the whole of it — a lot of ink for a boundary. Two
+   * hairlines say the same thing and leave the seven days standing on the
+   * page, which is where a week belongs: it is the thing you scroll past on
+   * the way down, not an object on the page.
+   */
+  section: {
+    paddingVertical: 10,
+    gap: 8,
+    borderTopWidth: hairline.borderWidth,
+    borderBottomWidth: hairline.borderWidth,
+    borderColor: color.line,
+  },
   head: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  title: { flexShrink: 1 },
-  total: { ...type.small, fontSize: 12, marginLeft: 'auto' },
+  title: { ...type.small, fontSize: 12.5, fontFamily: font.semibold, color: color.ink, flexShrink: 1 },
+  total: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginLeft: 'auto',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+    backgroundColor: color.secondaryFixed,
+  },
+  totalDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: color.secondary },
+  totalText: { ...type.small, fontSize: 11.5, fontFamily: font.semibold, color: color.secondaryInk },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 6 },
 
   row: { flexDirection: 'row', justifyContent: 'space-between' },
   day: {
@@ -251,6 +303,7 @@ const styles = StyleSheet.create({
   scoreToday: { color: color.primaryInk },
   initial: { ...type.small, fontSize: 10.5, color: color.inkFaint },
   counts: { ...type.small, fontSize: 9, letterSpacing: 0.2 },
+  countIcon: { fontSize: 7, lineHeight: 10 },
   countOwed: { color: color.primaryInk, fontFamily: font.semibold },
   countTodayOwed: { color: color.warn, fontFamily: font.semibold },
   countPastOwed: { color: color.danger, fontFamily: font.semibold },

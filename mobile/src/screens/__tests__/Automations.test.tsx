@@ -69,7 +69,7 @@ describe('writing one', () => {
       screen.getByLabelText('What the entry says'),
       'Walked {value} steps',
     );
-    await fireEvent.press(screen.getByText('Add Automation'));
+    await fireEvent.press(screen.getByLabelText('Add Automation'));
 
     const made = getState().automations?.[0];
     expect(made).toMatchObject({

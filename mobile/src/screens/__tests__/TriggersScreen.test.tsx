@@ -444,3 +444,68 @@ describe('how many questions a place raises', () => {
     expect(screen.getByText('51.5000, -0.1000')).toBeOnTheScreen();
   });
 });
+
+/**
+ * The places, sorted by what they are.
+ *
+ * A menu of kinds over the list — a house, a dumbbell, a tree — so twenty
+ * saved places are picked from rather than scanned. If this stopped holding,
+ * the gym would be found by reading every address above it.
+ */
+describe('the kinds over the places', () => {
+  const openPlaces = async () => {
+    await open();
+    await fireEvent.press(screen.getByLabelText(/^Places/));
+  };
+
+  it('offers no menu while every place is one kind', async () => {
+    actions.addPlace('Club Studio', '', 51.5, -0.1, 150, 'gym');
+    actions.addPlace('Apartment gym', '', 51.6, -0.1, 150, 'gym');
+
+    await openPlaces();
+
+    expect(screen.queryByLabelText('Gym, 2 places')).not.toBeOnTheScreen();
+    expect(screen.getByText('Club Studio')).toBeOnTheScreen();
+  });
+
+  it('narrows the list to one kind, and back to all on the lit chip', async () => {
+    actions.addPlace('Club Studio', '', 51.5, -0.1, 150, 'gym');
+    actions.addPlace('Beach walk', '', 51.6, -0.1, 150, 'outdoors');
+    await openPlaces();
+
+    await fireEvent.press(screen.getByLabelText('Gym, 1 place'));
+
+    expect(screen.getByText('Club Studio')).toBeOnTheScreen();
+    expect(screen.queryByText('Beach walk')).not.toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByLabelText('Gym, 1 place'));
+
+    expect(screen.getByText('Beach walk')).toBeOnTheScreen();
+  });
+
+  it('files a place nobody gave a kind under Other', async () => {
+    actions.addPlace('3300 Via Dolce', '', 51.5, -0.1, 150);
+    actions.addPlace('Club Studio', '', 51.6, -0.1, 150, 'gym');
+    await openPlaces();
+
+    await fireEvent.press(screen.getByLabelText('Other, 1 place'));
+
+    expect(screen.getByText('3300 Via Dolce')).toBeOnTheScreen();
+    expect(screen.queryByText('Club Studio')).not.toBeOnTheScreen();
+  });
+
+  it('follows a place to the kind it is moved to, rather than losing it', async () => {
+    const studio = actions.addPlace('Club Studio', '', 51.5, -0.1, 150);
+    actions.addPlace('Beach walk', '', 51.6, -0.1, 150, 'outdoors');
+    await openPlaces();
+
+    await fireEvent.press(screen.getByLabelText('Other, 1 place'));
+    await fireEvent.press(screen.getByText('Club Studio'));
+    await fireEvent.press(screen.getByLabelText('Mark Club Studio as Gym'));
+
+    expect(getState().places.find((p) => p.id === studio.id)?.kind).toBe('gym');
+    expect(screen.getByLabelText('Gym, 1 place')).toBeSelected();
+    expect(screen.getByText('Club Studio')).toBeOnTheScreen();
+    expect(screen.queryByText('Beach walk')).not.toBeOnTheScreen();
+  });
+});

@@ -18,21 +18,25 @@ import type { SpokenEntry } from './extract';
  *
  * So nothing spoken is filed until it has been asked about. Each kind has its
  * own questions — a meeting has an agenda and people in it, an idea has a
- * purpose, a workout has minutes — and every kind, without exception, ends at
- * the same two: which heading, and which labels. That last pair is the reason
- * this module exists; the rest is what makes answering them worth the trouble.
+ * purpose, a workout has minutes.
  *
- * ── Why the questions differ and the filing does not ────────────────────
- * "Who was it with" is a question about a meeting and nonsense about a meal.
- * "Which category" is a question about *the journal*, and the journal does not
- * care which kind of thing it is being asked to hold. One list per kind, one
- * tail shared by all of them.
+ * ── Why the filing is not one of the questions ──────────────────────────
+ * Every kind used to end on the same two: "Which category?" and "And which
+ * tags?". But the screen draws the filing picker above the questions from the
+ * first one onward — filing comes first on every form, see RULES.md §10 — so
+ * the run was asking for the same thing twice: once on the picker already
+ * showing, and again out loud at the end. The picker is the one place now.
+ * What it holds when the last question is answered is what the entry files
+ * under, and an entry filed under nothing is allowed, as it is in the
+ * composer. A heading or a label *said* inside the answers is still heard —
+ * see `matchCategory` and `matchTags`, which the sorted batch reads a spoken
+ * paragraph's filing with.
  *
  * ── Why this is separate from the screen ────────────────────────────────
- * Because the answers arrive two ways. A category can be said out loud or
- * tapped on the picker, and the rule about what a finished intake looks like
- * has to be the same either way — see `blocking`. The screen owns the
- * microphone and the chips; this owns what an answer means.
+ * Because the answers arrive two ways, spoken or tapped, and the rule about
+ * what a finished intake looks like has to be the same either way — see
+ * `blocking`. The screen owns the microphone and the chips; this owns what an
+ * answer means.
  */
 
 /**
@@ -103,11 +107,7 @@ export type Take =
   /** One of a few named answers, spoken or tapped. */
   | 'choice'
   /** A list of things to do, which becomes one task each. */
-  | 'tasks'
-  /** The heading it files under. */
-  | 'category'
-  /** The labels on it. */
-  | 'tags';
+  | 'tasks';
 
 /** One named answer to a `choice` question. */
 export type Choice = {
@@ -130,36 +130,6 @@ export type Slot = {
   /** One line under the question on screen. Never spoken — it is about taps. */
   hint?: string;
 };
-
-/**
- * The two questions every kind ends on.
- *
- * Both required, which is the whole point of this module. An entry with no
- * heading is an entry you will only ever find by scrolling, and the moment to
- * decide where something belongs is the moment you are still thinking about
- * it — a week later nobody goes back to file anything.
- *
- * Asked as two questions rather than one because they are answered out loud.
- * "Which category, and which tags" is a sentence people answer half of.
- */
-const FILING: Slot[] = [
-  {
-    id: 'category',
-    ask: 'Which category does it go under?',
-    take: 'category',
-    required: true,
-    nudge: 'It needs a category. Say one, or pick one below.',
-    hint: 'Say it, or tap one.',
-  },
-  {
-    id: 'tags',
-    ask: 'And which tags?',
-    take: 'tags',
-    required: true,
-    nudge: 'At least one tag. Say it, or tap one.',
-    hint: 'Say them, or tap them. A word it does not know can be made here.',
-  },
-];
 
 /** Work, or somebody you know. Asked of a meeting, and of nothing else. */
 const SETTING: Choice[] = [
@@ -194,8 +164,7 @@ const WHEN: Choice[] = [
  * What each kind is asked, in the order it is asked.
  *
  * The first question of every list is the entry itself and is required —
- * there is nothing to file without it. Everything between that and the filing
- * is optional: a meeting you cannot remember the attendees of is still a
+ * there is nothing to file without it. Everything after it is optional: a meeting you cannot remember the attendees of is still a
  * meeting, and an intake that will not let you past a question you have no
  * answer to is an intake you abandon halfway through.
  */
@@ -216,7 +185,6 @@ const SLOTS: Record<IntakeKind, Slot[]> = {
       options: SETTING,
     },
     { id: 'tasks', ask: 'Anything to do off the back of it?', take: 'tasks' },
-    ...FILING,
   ],
   idea: [
     {
@@ -233,7 +201,6 @@ const SLOTS: Record<IntakeKind, Slot[]> = {
     // calling it a task before you started talking.
     { id: 'when', ask: 'Anything owed on it?', take: 'choice', options: WHEN },
     { id: 'tasks', ask: 'Anything to do about it yet?', take: 'tasks' },
-    ...FILING,
   ],
   task: [
     {
@@ -244,7 +211,6 @@ const SLOTS: Record<IntakeKind, Slot[]> = {
       nudge: 'I need the task itself first.',
     },
     { id: 'when', ask: 'When is it owed?', take: 'choice', options: WHEN },
-    ...FILING,
   ],
   workout: [
     {
@@ -256,7 +222,6 @@ const SLOTS: Record<IntakeKind, Slot[]> = {
     },
     { id: 'minutes', ask: 'How long was it?', take: 'words', hint: 'In minutes.' },
     { id: 'feel', ask: 'How did it go?', take: 'choice', options: FEEL },
-    ...FILING,
   ],
   meal: [
     {
@@ -266,7 +231,6 @@ const SLOTS: Record<IntakeKind, Slot[]> = {
       required: true,
       nudge: 'I need to know what it was.',
     },
-    ...FILING,
   ],
   person: [
     {
@@ -277,7 +241,6 @@ const SLOTS: Record<IntakeKind, Slot[]> = {
       nudge: 'I need their name at least.',
     },
     { id: 'tasks', ask: 'Anything to follow up on?', take: 'tasks' },
-    ...FILING,
   ],
   note: [
     {
@@ -287,7 +250,6 @@ const SLOTS: Record<IntakeKind, Slot[]> = {
       required: true,
       nudge: 'I need something to write down.',
     },
-    ...FILING,
   ],
 };
 
@@ -374,10 +336,6 @@ function answered(slot: Slot, answers: Answers): boolean {
   switch (slot.take) {
     case 'tasks':
       return answers.tasks !== undefined;
-    case 'category':
-      return !!answers.categoryId;
-    case 'tags':
-      return answers.tagIds.length > 0;
     default:
       return slot.id in answers.said;
   }
@@ -395,29 +353,13 @@ function settle(intake: Intake): Intake {
 export const finished = (intake: Intake): boolean => slotOf(intake) === null;
 
 /**
- * The same intake, moved on to the next question it still needs asking.
- *
- * Exported because the filing questions are answered two ways and the two want
- * opposite things from it. A category *said* is an answer and the next question
- * follows it; a category *tapped* is somebody working down a picker who may
- * well take a label next, and moving the conversation on under their thumb
- * would be the app hurrying them. So speaking advances and tapping does not —
- * see the button under the picker.
- */
-export const advanced = (intake: Intake): Intake => settle(intake);
-
-/**
  * Why this cannot be filed yet, in the words it would be said in.
  *
- * Null when it can. Checked on the way out as well as at each question,
- * because the picker can take a category back off after the question about it
- * has been answered.
+ * Null when it can. Only the entry itself is required: the filing is whatever
+ * the picker holds when the run ends, and nothing — see the module header.
  */
 export function blocking(intake: Intake): string | null {
-  const { said, categoryId, tagIds } = intake.answers;
-  if (!said.subject?.trim()) return 'There is nothing to file yet.';
-  if (!categoryId) return 'It still needs a category.';
-  if (tagIds.length === 0) return 'It still needs at least one tag.';
+  if (!intake.answers.said.subject?.trim()) return 'There is nothing to file yet.';
   return null;
 }
 
@@ -694,11 +636,18 @@ export function choose(intake: Intake, value: string): Intake {
  *
  * Changing it drops the labels with it, which is what the picker does too: a
  * tag only means anything inside its own category, so a label chosen under
- * Work has no business surviving a move to Health.
+ * Work has no business surviving a move to Health. A *first* heading keeps
+ * them, though: the labels row is on screen from the start, so a tag picked
+ * before any heading was picked in the order the form offers, not under a
+ * heading that has since changed.
  */
 export function withCategory(intake: Intake, categoryId: string | undefined): Intake {
-  if (categoryId === intake.answers.categoryId) return intake;
-  return { ...intake, answers: { ...intake.answers, categoryId, tagIds: [] } };
+  const had = intake.answers.categoryId;
+  if (categoryId === had) return intake;
+  return {
+    ...intake,
+    answers: { ...intake.answers, categoryId, tagIds: had ? [] : intake.answers.tagIds },
+  };
 }
 
 /**
@@ -738,7 +687,7 @@ export function toggleTag(intake: Intake, tagId: string): Intake {
   };
 }
 
-/** Several labels on at once — what a spoken list of them comes back as. */
+/** Labels on, without taking any off — what a name chip beside the picker puts on. */
 export function withTags(intake: Intake, tagIds: string[]): Intake {
   const next = [...intake.answers.tagIds];
   for (const id of tagIds) if (!next.includes(id)) next.push(id);
@@ -749,10 +698,9 @@ export function withTags(intake: Intake, tagIds: string[]): Intake {
  * Past the question being asked, whether or not it was answered.
  *
  * The way out of a question somebody has no answer to — and it stops dead at
- * one it cannot do without. A skip that could step over the filing would be a
- * second door to the thing this module exists to make impossible, and the door
- * being hidden on the screen is not the same as it being shut: the rule about
- * what an entry must carry belongs here, where every caller meets it.
+ * one it cannot do without. The rule about what an entry must carry belongs
+ * here, where every caller meets it, rather than in which buttons the screen
+ * happens to draw.
  */
 export function skip(intake: Intake): Intake {
   const slot = slotOf(intake);
@@ -785,19 +733,16 @@ const joined = (parts: string[], join = ' · '): string =>
   parts.filter((part) => part.trim()).join(join);
 
 /**
- * Everybody this intake has named, for the filing question to offer.
+ * Everybody this intake has named, for the chips beside the filing picker.
  *
  * A meeting is asked who it was with, and the answer is a list of people — so
- * by the time the filing comes round the app has been *told* who was there and
- * still had nothing to show for it beyond a line of prose in the meeting's
- * note. "Which category?" then asked about the meeting and never about them,
- * and a month later the only way to find everything involving Mohith was to
- * read every meeting in the month.
+ * the app has been *told* who was there and had nothing to show for it beyond
+ * a line of prose in the meeting's note, and a month later the only way to
+ * find everything involving Mohith was to read every meeting in the month.
  *
  * So they are offered as labels. Offered, not made: a name off a transcript is
  * a name that might be misheard, and a misheard word minted into the
- * vocabulary is a tag nobody chose and nobody can find — the same rule the
- * words said at the tags question already follow. One tap each.
+ * vocabulary is a tag nobody chose and nobody can find. One tap each.
  *
  * Two readings, because there are two ways a name arrives. The `with` answer
  * *is* the names, bare and often lower-case off a transcript — see `namesSaid`.

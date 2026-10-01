@@ -22,9 +22,9 @@ import { color, font, hairline, radius, type } from '../theme';
  */
 
 /** The calendar glyph on the button that opens this. */
-export function CalendarIcon({ tint = color.inkSoft }: { tint?: string }) {
+export function CalendarIcon({ tint = color.inkSoft, size = 18 }: { tint?: string; size?: number }) {
   return (
-    <Svg width={18} height={18} viewBox="0 0 24 24">
+    <Svg width={size} height={size} viewBox="0 0 24 24">
       <Rect
         x={3}
         y={5}

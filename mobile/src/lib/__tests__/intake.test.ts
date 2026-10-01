@@ -1,5 +1,4 @@
 import {
-  advanced,
   blocking,
   choose,
   dayOfWhen,
@@ -31,11 +30,12 @@ import type { Tag } from '../../types';
 /**
  * The questions asked before anything is written down.
  *
- * Two things are under test and the second is the point of the first. One: a
- * meeting is asked about a meeting and a workout about a workout, so the
- * answers are worth having. Two: neither of them, nor anything else, can reach
- * the journal without a category and a tag on it — which is the only reason
- * any of it can be found again a month later.
+ * Two things are under test. One: a meeting is asked about a meeting and a
+ * workout about a workout, so the answers are worth having. Two: where it files
+ * is never one of the questions. The picker above them has been showing the
+ * filing since the first question, and asking for it out loud as well was
+ * asking twice — so whatever the picker holds is what it files under, nothing
+ * included.
  */
 
 const tag = (id: string, label: string, parentId?: string): Tag => ({
@@ -65,7 +65,7 @@ const answerAll = (kind: Parameters<typeof startIntake>[0], said: string[]): Int
 describe('which questions each kind is asked', () => {
   it('asks a meeting about the things a meeting has', () => {
     const asks = slotsFor('meeting').map((slot) => slot.id);
-    expect(asks).toEqual(['subject', 'with', 'setting', 'tasks', 'category', 'tags']);
+    expect(asks).toEqual(['subject', 'with', 'setting', 'tasks']);
   });
 
   it('asks a workout about minutes, which no other kind is asked', () => {
@@ -73,12 +73,13 @@ describe('which questions each kind is asked', () => {
     expect(slotsFor('meeting').map((slot) => slot.id)).not.toContain('minutes');
   });
 
-  it('ends every single kind on the same two, without exception', () => {
-    // The rule the whole module exists for. An entry with no heading is an
-    // entry you will only ever find by scrolling.
+  it('asks no kind where it files, because the picker already shows it', () => {
+    // It used to end every kind on "Which category?" and "And which tags?"
+    // with the picker for both already on screen above the question.
     for (const kind of ['meeting', 'idea', 'task', 'workout', 'meal', 'person', 'note'] as const) {
-      expect(slotsFor(kind).slice(-2).map((slot) => slot.id)).toEqual(['category', 'tags']);
-      expect(slotsFor(kind).slice(-2).every((slot) => slot.required)).toBe(true);
+      const asks = slotsFor(kind).map((slot) => slot.id);
+      expect(asks).not.toContain('category');
+      expect(asks).not.toContain('tags');
     }
   });
 
@@ -92,7 +93,8 @@ describe('which questions each kind is asked', () => {
 
   it('does not ask when a task is owed if the sentence already said', () => {
     const tomorrow = startIntake('task', { text: 'Call the dentist', on: '2026-09-16' }, NOW);
-    expect(slotOf(tomorrow)?.id).toBe('category');
+    // Both of a task's questions answered by the one sentence: nothing to ask.
+    expect(finished(tomorrow)).toBe(true);
     expect(tomorrow.answers.said.when).toBe('tomorrow');
   });
 
@@ -141,52 +143,35 @@ describe('moving through the questions', () => {
     expect(slotOf(skip(intake))?.id).toBe('setting');
   });
 
-  it('will not skip the filing, or the entry itself', () => {
-    // A skip that could step over the filing is a second door to the thing
-    // this module exists to shut, and hiding the button is not shutting it.
+  it('will not skip the entry itself', () => {
     const opened = startIntake('meal', undefined, NOW);
     expect(slotOf(skip(opened))?.id).toBe('subject');
 
-    const filing = take(opened, 'Grain bowl');
-    expect(slotOf(filing)?.id).toBe('category');
-    expect(slotOf(skip(skip(skip(filing))))?.id).toBe('category');
-    expect(finished(skip(filing))).toBe(false);
+    // A meal is asked what it was and nothing else — the filing is the picker.
+    expect(finished(take(opened, 'Grain bowl'))).toBe(true);
   });
 });
 
 describe('what is not allowed through', () => {
-  it('refuses an entry with no category', () => {
-    let intake = take(startIntake('note', undefined, NOW), 'Ravi is moving to Leeds');
-    intake = withTags(intake, ['t1']);
+  it('refuses an entry with nothing in it', () => {
+    const intake = startIntake('note', undefined, NOW);
 
-    expect(blocking(intake)).toMatch(/category/i);
+    expect(blocking(intake)).toMatch(/nothing/i);
     expect(fileIntake(intake, NOW)).toBeNull();
   });
 
-  it('refuses an entry with no tags', () => {
-    let intake = take(startIntake('note', undefined, NOW), 'Ravi is moving to Leeds');
-    intake = withCategory(intake, 'c1');
+  it('lets one through with no category and no tags, as the composer does', () => {
+    const intake = take(startIntake('note', undefined, NOW), 'Ravi is moving to Leeds');
 
-    expect(blocking(intake)).toMatch(/tag/i);
-    expect(fileIntake(intake, NOW)).toBeNull();
-  });
-
-  it('refuses one that has been filed and then unfiled again', () => {
-    // The picker can take a category back off after the question about it was
-    // answered, so the guard runs on the way out as well as at each question.
-    let intake = take(startIntake('note', undefined, NOW), 'Ravi is moving to Leeds');
-    intake = withTags(withCategory(intake, 'c1'), ['t1']);
     expect(blocking(intake)).toBeNull();
-
-    expect(blocking(withCategory(intake, undefined))).toMatch(/category/i);
+    expect(finished(intake)).toBe(true);
   });
 
-  it('lets one through once it has both', () => {
+  it('lets one through with whatever filing the picker holds', () => {
     let intake = take(startIntake('note', undefined, NOW), 'Ravi is moving to Leeds');
     intake = withTags(withCategory(intake, 'c1'), ['t1']);
 
     expect(blocking(intake)).toBeNull();
-    expect(finished(advanced(intake))).toBe(true);
   });
 });
 
@@ -455,7 +440,7 @@ describe('writing it to the journal', () => {
     // Answered, not skipped — the question does not come round again, and
     // nothing was invented to satisfy it.
     expect(entriesOf(intake, NOW)[0]).not.toHaveProperty('due');
-    expect(slotOf(intake)?.id).toBe('category');
+    expect(finished(intake)).toBe(true);
   });
 
   it('marks a day chosen from the four words as a day with no hour', () => {
@@ -466,11 +451,12 @@ describe('writing it to the journal', () => {
     expect(entriesOf(intake, NOW)[0]).toMatchObject({ timed: false });
   });
 
-  it('writes nothing at all when the filing is missing', () => {
+  it('writes an entry nobody filed, filed under nothing', () => {
     const intake = take(startIntake('note', undefined, NOW), 'Ravi is moving to Leeds');
 
-    expect(fileIntake(intake, NOW)).toBeNull();
-    expect(getState().ideas).toHaveLength(0);
+    expect(fileIntake(intake, NOW)).not.toBeNull();
+    expect(getState().ideas).toHaveLength(1);
+    expect(getState().ideas[0].tagIds ?? []).toEqual([]);
   });
 });
 
@@ -484,14 +470,22 @@ describe('answering by tapping rather than by speaking', () => {
     expect(slotOf(intake)?.id).toBe('tasks');
   });
 
-  it('leaves the conversation where it is while labels are being tapped', () => {
-    // Speaking a label is an answer and the next question follows it; tapping
-    // one is somebody working down a picker who may well take another.
-    let intake = take(startIntake('meal', undefined, NOW), 'Grain bowl');
-    intake = withCategory(intake, 'c1');
+  it('leaves the conversation where it is while the filing is being tapped', () => {
+    // The picker is not a question, so tapping it answers nothing and moves
+    // nothing on: the question being asked is still the one being asked.
+    let intake = startIntake('meeting', undefined, NOW);
+    intake = withTags(withCategory(intake, 'c1'), ['t1']);
 
-    expect(slotOf(intake)?.id).toBe('category');
-    expect(slotOf(advanced(intake))?.id).toBe('tags');
+    expect(slotOf(intake)?.id).toBe('subject');
+  });
+
+  it('keeps a label picked before the first heading', () => {
+    // The labels row shows from the start, so a label can come first. Only a
+    // heading *changed* takes the labels chosen under the old one with it.
+    let intake = startIntake('meal', undefined, NOW);
+    intake = withCategory(withTags(intake, ['t1']), 'c1');
+
+    expect(intake.answers.tagIds).toEqual(['t1']);
   });
 
   it('drops the labels when the heading under them changes', () => {

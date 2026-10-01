@@ -5,7 +5,8 @@ import { Account, isSupabaseConfigured, signOut } from '../auth';
 import { pushState, useSyncStatus } from '../cloud';
 import { Card, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { TagRow } from '../components/TagRow';
+import { AfterFiling } from '../components/AfterFiling';
+import { EntryFiling } from '../components/EntryFiling';
 import { TimePicker } from '../components/TimePicker';
 import { toast } from '../components/Toast';
 import {
@@ -17,15 +18,15 @@ import {
   type SleepSyncStatus,
 } from '../health';
 import { clockNow, dayKey, shortDate } from '../lib/date';
+import { isFiled } from '../lib/filing';
 import { DISCOVER_SUPPORTED, watchForNewPlaces } from '../places/discover';
 import { syncGeofences } from '../places';
 import { silencingIds } from '../lib/prompts';
 import { disableAll, ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '../notify';
 import { syncSleep } from '../sleepSync';
 import { actions, getState, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
-import {
-  tagsIn, MAX_REMINDER_LABEL } from '../types';
+import { color, hairline, layout, radius, type } from '../theme';
+import { MAX_REMINDER_LABEL } from '../types';
 
 type Props = { account: Account; onBack: () => void };
 
@@ -506,28 +507,30 @@ function RemindersCard() {
       {reminders.enabled && (
         <>
           <Rule style={styles.rule} />
-          <ReminderRow
-            name={reminders.morningLabel}
-            time={reminders.morning}
-            onRename={(morningLabel) => actions.setReminders({ morningLabel })}
-            onEditTime={() => setPicking('morning')}
-          />
-          <TagRow
-            tags={tagsIn(state.tags, 'question')}
-            chosen={reminders.morningTagIds ?? []}
-            onToggle={(tagId) => actions.toggleTagOn({ kind: 'reminder', id: 'morning' }, tagId)}
-          />
-          <ReminderRow
-            name={reminders.eveningLabel}
-            time={reminders.evening}
-            onRename={(eveningLabel) => actions.setReminders({ eveningLabel })}
-            onEditTime={() => setPicking('evening')}
-          />
-          <TagRow
-            tags={tagsIn(state.tags, 'question')}
-            chosen={reminders.eveningTagIds ?? []}
-            onToggle={(tagId) => actions.toggleTagOn({ kind: 'reminder', id: 'evening' }, tagId)}
-          />
+          {/* Each reminder's filing above its name, and the name and hour
+              faded until it is filed — see `AfterFiling`. */}
+          <EntryFiling tagIds={reminders.morningTagIds ?? []}
+            onChange={(morningTagIds) => actions.setReminders({ morningTagIds })} />
+          <AfterFiling filed={isFiled(state, reminders.morningTagIds ?? [])}>
+            <ReminderRow
+              name={reminders.morningLabel}
+              time={reminders.morning}
+              onRename={(morningLabel) => actions.setReminders({ morningLabel })}
+              onEditTime={() => setPicking('morning')}
+            />
+          </AfterFiling>
+
+          <EntryFiling tagIds={reminders.eveningTagIds ?? []}
+            onChange={(eveningTagIds) => actions.setReminders({ eveningTagIds })} />
+          <AfterFiling filed={isFiled(state, reminders.eveningTagIds ?? [])}>
+            <ReminderRow
+              name={reminders.eveningLabel}
+              time={reminders.evening}
+              onRename={(eveningLabel) => actions.setReminders({ eveningLabel })}
+              onEditTime={() => setPicking('evening')}
+            />
+          </AfterFiling>
+
           <TimeRow
             label="Follow up after"
             value={`${reminders.followUpDays} days`}
@@ -645,7 +648,7 @@ function TimeRow({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 24 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop },
   card: { padding: 16 },
   gap: { marginTop: 40 },
   rule: { marginVertical: 14 },

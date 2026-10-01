@@ -123,6 +123,21 @@ export function joinDraft(draft: string, spoken: string): string {
 }
 
 /**
+ * Appends a transcript to a one-line field: a name, a label, a question.
+ *
+ * `joinDraft` is for prose and joins with a sentence break; a name said in two
+ * halves is one name, so here the seam is a space. The full stop a transcriber
+ * puts on everything goes — "Long walk." is not what anyone calls a routine —
+ * but a question mark stays, because a field that holds a question is asking
+ * one.
+ */
+export function joinLine(draft: string, spoken: string): string {
+  const said = spoken.trim().replace(/\.+$/, '');
+  const left = draft.trimEnd();
+  return left ? `${left} ${said}` : said;
+}
+
+/**
  * Whether the microphone currently owns the audio session.
  *
  * There is one session and both halves of a spoken interview want it: the

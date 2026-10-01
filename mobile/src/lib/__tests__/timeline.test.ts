@@ -68,6 +68,29 @@ describe('buildTimeline', () => {
     expect(titles().sort()).toEqual(['Met Priya', 'Ship the filter bar']);
   });
 
+  /**
+   * The check-in's mood question puts its labels on the day's feel, where the
+   * day score reads them. Nothing else did: a morning tagged "restless" left
+   * no record anybody could read back, which reads as an answer that was not
+   * saved. The row is built from both stores now.
+   */
+  it('draws the labels the mood question put on the day', () => {
+    const today = dayKey();
+    const restless = actions.addTag('Restless', 'question', '#f43f5e')!;
+    actions.toggleFeelTag(today, restless.id);
+
+    expect(titles()).toEqual(['Restless']);
+  });
+
+  it('says a word once, however many ways it arrived', () => {
+    const today = dayKey();
+    const calm = actions.addTag('Calm', 'question', '#0ea5e9')!;
+    actions.toggleFeelTag(today, calm.id);
+    actions.toggleEmotion('Calm');
+
+    expect(titles()).toEqual(['Calm']);
+  });
+
   it('does not touch what the day is recorded as having answered', () => {
     const today = new Date().toISOString().slice(0, 10);
     actions.addIdea('Nothing');
@@ -180,8 +203,25 @@ describe('what a night says on the timeline', () => {
     // the two scales do not share a set of glyphs — mood is the faces, energy
     // is the monkeys — which is the pairing the check-in timeline has always
     // drawn beside the hours of this same night.
-    expect(night().detail).toContain('🙂');
-    expect(night().detail).toContain('🐒');
+    expect(night().feels).toEqual(['🙂', '🐒']);
+  });
+
+  /**
+   * Off the sentence, and into the margin.
+   *
+   * They used to be the last two phrases of the detail line, which put them
+   * wherever that sentence happened to end — a different indent on every row.
+   * A face is answered with instead of a number so that a fortnight of them
+   * can be read down a column, and a column is exactly what the tail of a
+   * line of prose is not. The row draws them under the clock now.
+   */
+  it('keeps the two scales off the words, for the margin to draw', () => {
+    const date = sleep('2026-09-10');
+
+    actions.setNightFeel(date, { mood: 4, energy: 2 });
+
+    expect(night().detail).not.toContain('🙂');
+    expect(night().detail).not.toContain('🐒');
   });
 
   it('leaves a scale off rather than guessing at it', () => {
@@ -189,12 +229,9 @@ describe('what a night says on the timeline', () => {
 
     actions.setNightFeel(date, { mood: 4 });
 
-    // A night measured and never rated is a shorter line, not a line with a
-    // gap in it — and certainly not one claiming an energy nobody gave.
-    expect(night().detail).toContain('🙂');
-    for (const monkey of ['🙈', '🐒', '🦧', '🐵', '🦍']) {
-      expect(night().detail).not.toContain(monkey);
-    }
+    // A night measured and never rated is a shorter column, not a column with
+    // a gap in it — and certainly not one claiming an energy nobody gave.
+    expect(night().feels).toEqual(['🙂']);
   });
 
   it('carries the note written about it', () => {
@@ -213,6 +250,40 @@ describe('what a night says on the timeline', () => {
 
     expect(night().aside).toBeUndefined();
     expect(getState().nights[0].aside).toBeUndefined();
+  });
+
+  /**
+   * Filed, like every other row on the day.
+   *
+   * Every night is Health and its Sleep label — the store files it there on
+   * the way in — and the row was the one record on the timeline that never
+   * said so: its heading missing from the line a day is scanned by, and a
+   * filter on Health passing every night by.
+   */
+  const healthAndSleep = () => {
+    const health = actions.addTag('Health', 'heart', '#1d4ed8', undefined, 'category')!;
+    const sleepLabel = actions.addTag('sleep', 'tag', '#0f766e', health.id)!;
+    return [health.id, sleepLabel.id];
+  };
+
+  it('wears Health and its Sleep label', () => {
+    const filing = healthAndSleep();
+    sleep('2026-09-10');
+
+    expect(night().tagIds).toEqual(filing);
+  });
+
+  it('wears them on a night logged before either existed', () => {
+    sleep('2026-09-10');
+    const filing = healthAndSleep();
+
+    expect(night().tagIds).toEqual(filing);
+  });
+
+  it('wears nothing in a journal with no Health heading to file it under', () => {
+    sleep('2026-09-10');
+
+    expect(night().tagIds).toBeUndefined();
   });
 });
 

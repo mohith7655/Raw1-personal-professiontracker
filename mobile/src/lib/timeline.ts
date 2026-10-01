@@ -2,6 +2,7 @@ import { ENERGY_FACES, MOOD_FACES, SOURCE_MARK, sourceOf, type ChecklistItem, ty
 import { clockNow, hoursLabel } from './date';
 import { namesIn, namesSaid } from './people';
 import { withEnergyFaces } from './energy';
+import { sleepFiling } from './sleep';
 
 export type TimelineKind = 'Sleep' | 'Emotion' | 'Meal' | 'Person' | 'Meeting' | 'Task' | 'Idea';
 
@@ -40,6 +41,16 @@ export type TimelineEvent = {
    * with a shared category as the only hint that they are related.
    */
   fromId?: string;
+  /**
+   * How it left you: the mood and energy faces, in that order.
+   *
+   * Carried as the glyphs rather than as the two numbers, because every reader
+   * of this wants the same pair of faces and a second place that turned 1–5
+   * into a face would be a second place to disagree about which face — see
+   * `feelFaces`. Empty on every kind that has no scales on it, which is most
+   * of them.
+   */
+  feels?: string[];
   /**
    * A line written by hand about the record — see `Idea.aside` and `Night.aside`.
    *
@@ -112,13 +123,16 @@ export function measuredLine(body: DayMetrics | undefined): string {
 }
 
 /**
- * What the night was, and how it left you, on one line.
+ * What the night was, on one line.
  *
- * The hours are the watch's half and the two scales are yours, and the second
- * half was the one nowhere on the timeline — a run of five-hour nights read
- * identically whether they wrecked you or not, which is the whole reason
- * `Night.feel` is asked for. Absent scales are simply left off: a night that
- * was measured and never rated is a shorter line, not a line with gaps in it.
+ * How it left you is not on it. The two scales were the last two phrases here
+ * — the faces for mood and energy, after the hours and the deep — and a face
+ * at the end of a sentence is a face nobody finds: it sits where a line of
+ * prose trails off, at a different indent on every row, and the run of nights
+ * it is meant to be compared against is a column the eye cannot follow. They
+ * are drawn against the clock instead, under the ring the row is stamped with,
+ * where every row keeps them at the same margin — see `feelFaces` and the day
+ * timeline's own `eventWhen`.
  *
  * `body` adds a second line under it — see `measuredLine`. Two lines rather
  * than one long one because they are two different kinds of claim: the first
@@ -126,34 +140,36 @@ export function measuredLine(body: DayMetrics | undefined): string {
  * recorded, and running them together would make one sentence of both.
  */
 export function sleptLine(night: Night, body?: DayMetrics): string {
-  const mood = night.feel?.mood;
-  const energy = night.feel?.energy;
-  const said = [
-    `${night.bed} → ${night.wake}`,
-    `${hoursLabel(night.deep)} deep`,
-    /**
-     * The two scales as their faces, not as "Mood Good · Energy Okay".
-     *
-     * Four phrases on a line that is read while scanning a fortnight of them,
-     * where two of the four were the app naming its own controls back at the
-     * reader. A face is recognised instead of read — the same reason the
-     * scales are answered with faces rather than numbers — and a run of
-     * nights compared down a column is exactly the job faces are better at.
-     *
-     * Unlabelled, and legible without labels, because the two scales do not
-     * share a set of glyphs: mood is the faces and energy is the monkeys.
-     * That pairing is not invented here — it is what the check-in timeline
-     * has always drawn beside the hours for this same night, so a night now
-     * reads the same on both pages.
-     */
-    mood ? MOOD_FACES[mood - 1] : undefined,
-    energy ? ENERGY_FACES[energy - 1] : undefined,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const said = [`${night.bed} → ${night.wake}`, `${hoursLabel(night.deep)} deep`].join(' · ');
 
   const measured = measuredLine(body);
   return measured ? `${said}\n${measured}` : said;
+}
+
+/**
+ * The two scales as their faces, in the order they are always read.
+ *
+ * Faces, not "Mood Good · Energy Okay": two of those four words were the app
+ * naming its own controls back at the reader, on a line read while scanning a
+ * fortnight of them. A face is recognised instead of read — the same reason
+ * the scales are answered with faces rather than numbers — and a run of nights
+ * compared down a column is exactly the job faces are better at.
+ *
+ * Unlabelled, and legible without labels, because the two scales do not share
+ * a set of glyphs: mood is the faces and energy is the monkeys. That pairing
+ * is not invented here — it is what the check-in timeline has always drawn
+ * beside the hours for this same night, so a night reads the same on both
+ * pages.
+ *
+ * Absent scales are simply left out. A night measured and never rated has a
+ * shorter column, not a column with gaps in it.
+ */
+export function feelFaces(feel: { mood?: number; energy?: number } | undefined): string[] {
+  if (!feel) return [];
+  return [
+    feel.mood ? MOOD_FACES[feel.mood - 1] : undefined,
+    feel.energy ? ENERGY_FACES[feel.energy - 1] : undefined,
+  ].filter((face): face is string => !!face);
 }
 
 export const KIND_DOMAIN: Record<TimelineKind, Domain> = {
@@ -303,6 +319,20 @@ export function peopleOn(title: string, note?: string): string[] | undefined {
 export function buildTimeline(state: State): TimelineEvent[] {
   const events: TimelineEvent[] = [];
 
+  /**
+   * Where every night is filed — Health, and its Sleep label.
+   *
+   * The one row on the day with no filing on it, though the store files every
+   * night there on the way in and again on every load (see `sleepFiling`): it
+   * was simply never handed to the row, so the heading a day is scanned for
+   * was missing from the one record the watch writes every morning, and a
+   * filter on Health passed the nights by. Read from the rule rather than off
+   * each night, which is what the store rewrites them to anyway — and a
+   * journal with no Health heading shows none, rather than whatever an older
+   * version of the app once filed its nights under.
+   */
+  const nightFiling = sleepFiling(state.tags);
+
   for (const night of state.nights) {
     events.push({
       id: `sleep-${night.date}`,
@@ -313,12 +343,40 @@ export function buildTimeline(state: State): TimelineEvent[] {
       kind: 'Sleep',
       title: `${night.total.toFixed(1)}h slept`,
       detail: sleptLine(night, state.metrics[night.date]),
+      feels: feelFaces(night.feel),
       aside: night.aside,
+      ...(nightFiling.length > 0 ? { tagIds: nightFiling } : {}),
     });
   }
 
+  /**
+   * How a day felt, as a row of its own.
+   *
+   * Two stores feed this, which is a fact about how the app grew rather than
+   * about days: `emotions` holds words typed straight into the journal, and a
+   * day's `feel` holds the labels the check-in's mood question puts on — the
+   * same idea, arrived at from two directions. The check-in's were reaching
+   * nothing at all: they set the day score's emotional half and then stopped,
+   * so somebody who tagged their morning "restless" found no record of having
+   * said so anywhere they could read it back.
+   *
+   * Merged here, at the one place that turns state into rows, rather than by
+   * moving one store into the other — a migration on everybody's journal is a
+   * bigger promise than this bug is worth. Unique, because a word can honestly
+   * arrive from both.
+   */
+  const feelWords = (date: string): string[] => {
+    const ids = state.feels[date]?.tagIds ?? [];
+    return ids
+      .map((id) => state.tags.find((tag) => tag.id === id)?.label)
+      .filter((label): label is string => !!label);
+  };
+
+  const feltOn = new Set([...Object.keys(state.emotions), ...Object.keys(state.feels)]);
+
   // Emotions carry a day but no clock time, so they head their day's column.
-  for (const [date, tags] of Object.entries(state.emotions)) {
+  for (const date of feltOn) {
+    const tags = [...new Set([...(state.emotions[date] ?? []), ...feelWords(date)])];
     if (!tags.length) continue;
     events.push({
       id: `mood-${date}`,
@@ -455,11 +513,27 @@ export function buildTimeline(state: State): TimelineEvent[] {
    * the event is where it is said. `withEnergyFaces` returns the same string
    * untouched when there are no stars in it, which is almost every row.
    */
-  const read = events.map((event) => ({
-    ...event,
-    title: withEnergyFaces(state, event.title),
-    ...(event.detail ? { detail: withEnergyFaces(state, event.detail) } : {}),
-  }));
+  const read = events.map((event) => {
+    /**
+     * A mood-scale answer is filed as a normal entry as well as on the day.
+     * Keep its face beside that entry's timestamp, where night ratings already
+     * live, instead of making the reader translate the `Mood: 3/5` in its text.
+     * Energy is stored on the day, so pair it with this row only when the row
+     * itself is the mood-scale answer.
+     */
+    const moodAnswer = /^Mood:\s*([1-5])\/5(?:\b|$)/i.exec(event.title);
+    const dayFeel = state.feels[event.date];
+    const feels = moodAnswer
+      ? feelFaces({ mood: Number(moodAnswer[1]), energy: dayFeel?.energy })
+      : event.feels;
+
+    return {
+      ...event,
+      ...(feels?.length ? { feels } : {}),
+      title: withEnergyFaces(state, event.title),
+      ...(event.detail ? { detail: withEnergyFaces(state, event.detail) } : {}),
+    };
+  });
 
   // Newest day first, chronological within the day, all-day entries leading.
   return read.sort((a, b) =>

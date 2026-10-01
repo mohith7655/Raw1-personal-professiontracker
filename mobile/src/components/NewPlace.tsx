@@ -1,27 +1,28 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Card } from './primitives';
-import { TagRow } from './TagRow';
+import { AfterFiling } from './AfterFiling';
+import { EntryFiling } from './EntryFiling';
+import { FilterRail } from './FilterRail';
+import { PlaceGlyph } from './PlaceGlyph';
 import { toast } from './Toast';
-import { PLACES_SUPPORTED, findAddress, hereNow } from '../places';
+import { CAN_LOCATE, findAddress, hereNow } from '../places';
 import { actions, useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, space, type } from '../theme';
 import {
   DEFAULT_PLACE_RADIUS,
   MAX_PLACE_STARS,
-  MIN_STAY_MINUTES,
-  PLACE_FALLBACK,
   PLACE_KINDS,
   PLACE_LABEL,
   STAY_PRESETS,
-  TAG_COLORS,
-  categoriesOf,
   clampStars,
   clampStay,
-  tagsIn,
   type PlaceKind,
 } from '../types';
+import { isFiled } from '../lib/filing';
+import { kindFromName } from '../lib/placeKinds';
 import { spanLabel } from '../lib/triggers';
+import { VoiceField } from './VoiceField';
 
 export const MIN_RADIUS = 50;
 export const MAX_RADIUS = 5000;
@@ -66,7 +67,15 @@ export function NewPlace({
   const [name, setName] = React.useState('');
   const [query, setQuery] = React.useState('');
   const [busy, setBusy] = React.useState(false);
-  const [kind, setKind] = React.useState<PlaceKind>(PLACE_FALLBACK);
+  /**
+   * The kind tapped, or undefined while the name is left to suggest one.
+   *
+   * Typing "Beach walk" lights the tree without being asked, so the place
+   * lands under its kind on the Places menu rather than under Other with the
+   * rest; a tap on any kind, Other included, is kept over the guess.
+   */
+  const [kind, setKind] = React.useState<PlaceKind | undefined>(undefined);
+  const kindNow = kind ?? kindFromName(name);
   const [stars, setStars] = React.useState<number | undefined>(undefined);
   /**
    * Tags chosen before the place exists, held here until it does.
@@ -79,16 +88,6 @@ export function NewPlace({
    */
   const [tagIds, setTagIds] = React.useState<string[]>([]);
 
-  /**
-   * Place tags, and the headings they file under.
-   *
-   * The same two lists the Triggers screen hands its own `TagRow`: places have
-   * their own vocabulary, so a tag written for a question is not offered here
-   * and vice versa — see `tagsIn`.
-   */
-  const placeTags = tagsIn(state.tags, 'place');
-  const placeCategories = categoriesOf(placeTags);
-
   const save = (address: string, latitude: number, longitude: number) => {
     const place = actions.addPlace(
       name.trim() || address || 'Place',
@@ -96,7 +95,7 @@ export function NewPlace({
       latitude,
       longitude,
       DEFAULT_PLACE_RADIUS,
-      kind,
+      kindNow,
     );
     // Written as a second edit rather than a seventh positional argument to
     // `addPlace`, which is already at six and reads worse with every one.
@@ -119,10 +118,10 @@ export function NewPlace({
     onSaved?.(place.id);
     setName('');
     setQuery('');
-    setKind(PLACE_FALLBACK);
+    setKind(undefined);
     setStars(undefined);
     setTagIds([]);
-    toast(`Saved ${place.name} under ${PLACE_LABEL[kind]}.`);
+    toast(`Saved ${place.name} under ${PLACE_LABEL[kindNow]}.`);
   };
 
   const useHere = async () => {
@@ -149,45 +148,30 @@ export function NewPlace({
 
   return (
     <Frame style={compact ? styles.bare : styles.newPlace}>
-      <TextInput
+      <EntryFiling scope="place" tagIds={tagIds} onChange={setTagIds} />
+      {/* Everything after the filing, faded until it is filed. */}
+      <AfterFiling filed={isFiled(state, tagIds, 'place')} style={styles.bare}>
+      <VoiceField
         value={name}
         onChangeText={setName}
         placeholder="What do you call it? “Gym”, “Office”"
         placeholderTextColor={color.inkFaint}
+        boxed
         style={styles.nameInput}
         accessibilityLabel="Name for this place"
       />
 
-      <KindStrip name={name.trim() || 'This place'} value={kind} onChange={setKind} />
+      <KindStrip name={name.trim() || 'This place'} value={kindNow} onChange={setKind} />
 
       <Text style={styles.stayHead}>WHAT I MAKE OF IT</Text>
       <StarStrip name={name.trim() || 'This place'} value={stars} onChange={setStars} />
 
-      {/* Asked while the place is being named rather than only afterwards.
-          Filing is a thought you have about somewhere at the moment you decide
-          it is worth saving — coming back to an expanded row later to say the
-          gym is under Health is the same work, done twice, and mostly not done
-          at all. Same tags, same headings and same new-tag box as the row on
-          the Triggers screen; the only difference is that this one has no
-          place to write to yet. */}
-      <Text style={styles.stayHead}>TAGS ON THIS PLACE</Text>
-      <TagRow
-        tags={placeTags}
-        categories={placeCategories}
-        chosen={tagIds}
-        onToggle={(tagId) =>
-          setTagIds((was) =>
-            was.includes(tagId) ? was.filter((id) => id !== tagId) : [...was, tagId],
-          )
-        }
-      />
-
       <Pressable
         onPress={() => void useHere()}
-        disabled={busy || !PLACES_SUPPORTED}
+        disabled={busy || !CAN_LOCATE}
         accessibilityRole="button"
         accessibilityLabel="Save this place where I am now"
-        style={[styles.primaryBtn, (busy || !PLACES_SUPPORTED) && styles.primaryBtnOff]}
+        style={[styles.primaryBtn, (busy || !CAN_LOCATE) && styles.primaryBtnOff]}
       >
         {busy ? (
           <ActivityIndicator color={color.onAccent} />
@@ -197,13 +181,15 @@ export function NewPlace({
       </Pressable>
 
       <View style={styles.newQuestion}>
-        <TextInput
+        <VoiceField
           value={query}
           onChangeText={setQuery}
           placeholder="…or search an address"
           placeholderTextColor={color.inkFaint}
           onSubmitEditing={() => void search()}
-          style={[styles.nameInput, styles.newQuestionInput]}
+          boxed
+          rowStyle={styles.newQuestionInput}
+          style={styles.nameInput}
           accessibilityLabel="Search for an address"
         />
         <Pressable
@@ -216,10 +202,19 @@ export function NewPlace({
           <Text style={styles.smallButtonText}>Find</Text>
         </Pressable>
       </View>
+      </AfterFiling>
     </Frame>
   );
 }
 
+/**
+ * What sort of place it is: a mark for each kind, and the chosen one's word.
+ *
+ * Marks rather than eight words (RULES "Icons first, minimal text"): a row of
+ * Home Work Gym Food… ran off the card and was read word by word, where a
+ * house and a dumbbell are seen. The chosen kind says its name, so the strip
+ * still says what was picked; the others say theirs on their labels.
+ */
 export function KindStrip({
   name,
   value,
@@ -230,12 +225,7 @@ export function KindStrip({
   onChange: (kind: PlaceKind) => void;
 }) {
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.pickStrip}
-      keyboardShouldPersistTaps="handled"
-    >
+    <FilterRail bare>
       {PLACE_KINDS.map((kind) => {
         const on = value === kind;
         return (
@@ -244,16 +234,17 @@ export function KindStrip({
             onPress={() => onChange(kind)}
             accessibilityRole="radio"
             accessibilityState={{ selected: on }}
-            accessibilityLabel={`${name} is a ${PLACE_LABEL[kind]}`}
-            style={[styles.routineChip, on && styles.routineChipOn]}
+            accessibilityLabel={`Mark ${name} as ${PLACE_LABEL[kind]}`}
+            style={[styles.routineChip, styles.kindChip, on && styles.routineChipOn]}
           >
-            <Text style={[styles.routineChipText, on && styles.routineChipTextOn]}>
-              {PLACE_LABEL[kind]}
-            </Text>
+            <PlaceGlyph kind={kind} color={on ? color.primaryInk : color.inkSoft} />
+            {on && (
+              <Text style={[styles.routineChipText, styles.routineChipTextOn]}>{PLACE_LABEL[kind]}</Text>
+            )}
           </Pressable>
         );
       })}
-    </ScrollView>
+    </FilterRail>
   );
 }
 
@@ -337,7 +328,7 @@ export function StayStrip({
   value,
   onChange,
 }: {
-  /** What the place is called, for the sentence underneath. */
+  /** What the place is called, for the chips' labels. */
   name: string;
   /** Minutes, or undefined for a place that is not timed. */
   value?: number;
@@ -354,11 +345,17 @@ export function StayStrip({
     onChange(minutes);
   };
 
+  const own = typed !== '';
+
   return (
     <View style={styles.stay}>
+      {/* Chips alone: the caller puts the word Stay in front. It had a
+          heading, a second row reading "Or set your own", and a paragraph on
+          what a stay starts — see RULES "Icons first, minimal text". */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        style={styles.stayRail}
         contentContainerStyle={styles.pickStrip}
         keyboardShouldPersistTaps="handled"
       >
@@ -370,12 +367,12 @@ export function StayStrip({
           style={[styles.routineChip, value === undefined && styles.routineChipOn]}
         >
           <Text style={[styles.routineChipText, value === undefined && styles.routineChipTextOn]}>
-            No timer
+            Off
           </Text>
         </Pressable>
 
         {STAY_PRESETS.map((minutes) => {
-          const on = value === minutes;
+          const on = !own && value === minutes;
           return (
             <Pressable
               key={minutes}
@@ -391,54 +388,40 @@ export function StayStrip({
             </Pressable>
           );
         })}
+        {/* Any other stay, typed into the last chip itself. */}
+        <View style={[styles.routineChip, styles.stayField, own && styles.routineChipOn]}>
+          <TextInput
+            value={typed}
+            onChangeText={(text) => {
+              const digits = text.replace(/[^0-9]/g, '').slice(0, 4);
+              setTyped(digits);
+              onChange(digits === '' ? undefined : Number(digits));
+            }}
+            onEndEditing={() => {
+              const settled = clampStay(typed === '' ? undefined : Number(typed));
+              setTyped(settled === undefined ? '' : String(settled));
+              onChange(settled);
+            }}
+            keyboardType="number-pad"
+            placeholder="…"
+            placeholderTextColor={color.inkFaint}
+            style={[styles.stayInput, own && styles.routineChipTextOn]}
+            accessibilityLabel={`Minutes to spend at ${name}`}
+          />
+          <Text style={[styles.routineChipText, own && styles.routineChipTextOn]}>m</Text>
+        </View>
       </ScrollView>
-
-      <View style={styles.stayRow}>
-        <Text style={styles.stayLabel}>Or set your own</Text>
-        <TextInput
-          value={typed}
-          onChangeText={(text) => {
-            const digits = text.replace(/[^0-9]/g, '').slice(0, 4);
-            setTyped(digits);
-            onChange(digits === '' ? undefined : Number(digits));
-          }}
-          onEndEditing={() => {
-            const settled = clampStay(typed === '' ? undefined : Number(typed));
-            setTyped(settled === undefined ? '' : String(settled));
-            onChange(settled);
-          }}
-          keyboardType="number-pad"
-          placeholder="mins"
-          placeholderTextColor={color.inkFaint}
-          style={styles.stayInput}
-          accessibilityLabel={`Minutes to spend at ${name}`}
-        />
-        <Text style={styles.stayUnit}>min</Text>
-      </View>
-
-      <Text style={styles.stayNote}>
-        {value === undefined
-          ? `${name} is not timed — arriving starts nothing, and a question set to ask after your time here has nothing to wait for.`
-          : `Getting to ${name} starts the clock. ${spanLabel(clampStay(value) ?? MIN_STAY_MINUTES)} later the phone says your time is up — along with any question set to ask after your time here — and leaving before that calls both off.`}
-      </Text>
     </View>
   );
 }
 
+/** A kind chip's height. */
+const KIND_CHIP = space(8);
+
 const styles = StyleSheet.create({
-  newPlace: { padding: 16, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
+  newPlace:{ padding: 16, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
   bare: { gap: 12 },
-  nameInput: {
-    ...type.body,
-    fontFamily: font.semibold,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    backgroundColor: color.surface,
-    color: color.ink,
-  },
+  nameInput: { ...type.body, fontFamily: font.semibold, color: color.ink },
   primaryBtn: {
     backgroundColor: color.primary,
     borderRadius: radius.lg,
@@ -470,6 +453,17 @@ const styles = StyleSheet.create({
   routineChipOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
   routineChipText: { ...type.small, fontSize: 11, color: color.inkSoft },
   routineChipTextOn: { fontFamily: font.semibold, color: color.primaryInk },
+  /** A kind's chip: one height whether it holds a mark alone or a mark and its word. */
+  kindChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space(1.5),
+    height: KIND_CHIP,
+    // Half the height rather than `radius.full`, which Android release builds drop.
+    borderRadius: KIND_CHIP / 2,
+    paddingVertical: 0,
+  },
 
   stayHead: { ...type.small, fontSize: 10, fontFamily: font.semibold, color: color.inkFaint, letterSpacing: 0.6 },
   starRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -477,23 +471,17 @@ const styles = StyleSheet.create({
   star: { fontSize: 22, color: color.inkFaint, lineHeight: 26 },
   starLit: { color: color.primary },
   starWord: { ...type.small, fontSize: 11, color: color.inkSoft },
-  stay: { gap: 6 },
-  stayRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stayLabel: { ...type.small, fontSize: 11, color: color.inkSoft, flex: 1 },
+  stay: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  stayRail: { flex: 1 },
+  /** The last chip, holding a field instead of a word. */
+  stayField: { flexDirection: 'row', alignItems: 'center', gap: space(0.5), paddingVertical: 0 },
   stayInput: {
-    ...type.body,
-    fontSize: 14,
-    fontFamily: font.semibold,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    minWidth: 72,
+    ...type.small,
+    // Fixed: a field left to size itself is twenty characters wide on the web.
+    width: space(8),
+    paddingVertical: space(1.5),
+    paddingHorizontal: 0,
     textAlign: 'right',
-    backgroundColor: color.surface,
-    color: color.ink,
+    color: color.inkSoft,
   },
-  stayUnit: { ...type.small, fontSize: 11, color: color.inkSoft },
-  stayNote: { ...type.small, fontSize: 11, color: color.inkSoft },
 });

@@ -14,29 +14,29 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Card, Chevron, Rule } from '../components/primitives';
+import { ActionPill } from '../components/ActionPill';
+import { ArriveGlyph } from '../components/ArriveGlyph';
 import { AutomationForm } from '../components/AutomationForm';
+import { ClockGlyph } from '../components/ClockGlyph';
+import { AfterFiling } from '../components/AfterFiling';
+import { FilingFilter } from '../components/FilingFilter';
 import { FilingPicker } from '../components/FilingPicker';
 import { FilterRail } from '../components/FilterRail';
+import { PillRow } from '../components/PillRow';
 import { DayPicker } from '../components/DayPicker';
+import { EyeGlyph } from '../components/EyeGlyph';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
 import { SwipeToDismiss } from '../components/SwipeToDismiss';
 import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
-import { TagGlyph } from '../components/TagGlyph';
+import { TagWord } from '../components/TagWord';
+import { GroupHead } from '../components/GroupHead';
+import { LeaveGlyph } from '../components/LeaveGlyph';
+import { LocationGlyph } from '../components/LocationGlyph';
 import { clampRadius, StayStrip } from '../components/NewPlace';
-import { NO_CATEGORY } from '../components/TagRow';
+import { PlaceRadiusField } from '../components/PlaceRadiusField';
 import { TimeField } from '../components/TimeField';
 import { TimePicker } from '../components/TimePicker';
-import {
-  PlaceFields,
-  TriggerBuilder,
-  WhenKind,
-  defaultLabel,
-  emptyPlaceWhen,
-  placeLine,
-  placeReady,
-  type PlaceWhen,
-} from '../components/TriggerBuilder';
 import { toast } from '../components/Toast';
 import {
   OFFSETS,
@@ -45,10 +45,13 @@ import {
   draftTimes,
   anchorOptions,
   askTime,
+  blocksRaising,
   relationLabel,
 } from '../lib/asks';
 import { askAt, placeAsking } from '../lib/askText';
-import { makeLabel, offeredTags } from '../lib/filing';
+import { defaultLabel, emptyPlaceWhen, placeLine, placeReady, type PlaceWhen } from '../lib/placeWhen';
+import type { LibraryHalf } from '../lib/library';
+import { bareLabel, filingDone, makeLabel, offeredTags } from '../lib/filing';
 import { dayKey, fromMinutes, minutesOfDay } from '../lib/date';
 import { questionCounts } from '../lib/tagUse';
 import { crossingLabel, triggerLive } from '../lib/triggers';
@@ -64,18 +67,14 @@ import {
   syncTriggers,
 } from '../notify';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, lift, nav, radius, type } from '../theme';
+import { color, font, hairline, layout, lift, nav, radius, solid, space, type } from '../theme';
 import {
   tagsIn,
   MEASURE_LABEL,
   type Automation,
   ENERGY_FACES,
-  ENERGY_WORDS,
   MOOD_FACES,
-  MOOD_WORDS,
   MAX_REMINDER_LABEL,
-  TAG_COLORS,
-  TYPE_LABEL,
   categoriesOf,
   daysLabel,
   hashed,
@@ -92,8 +91,7 @@ import {
   type Trigger,
   type TriggerWhen,
 } from '../types';
-
-const TYPES: EntryType[] = ['idea', 'task', 'meal', 'emotion', 'person', 'meeting'];
+import { VoiceField } from '../components/VoiceField';
 
 const anchorKey = (kind: AskAnchor['kind'], ref: string) => `${kind}:${ref}`;
 const NO_ANCHOR = 'none';
@@ -237,9 +235,20 @@ export function QuestionsScreen({
   onBack,
   onOpenTriggers,
   onOpenTags,
+  onOpenLibrary,
+  onPreview,
 }: {
   onBack: () => void;
   onOpenTriggers?: () => void;
+  /**
+   * Shows a question the way the check-in will ask it, keeping nothing.
+   *
+   * The row says when a question is asked and what files it; how it is *put*
+   * — which answer shapes, what opens on Yes, how many steps — was only ever
+   * found out by waiting for it to be asked. The app mounts the page itself,
+   * over this one, exactly where the real check-in goes — see `CheckIn`.
+   */
+  onPreview?: (ask: Ask) => void;
   /**
    * The Tags screen, which is where a heading or a label is now made,
    * renamed and deleted.
@@ -251,6 +260,8 @@ export function QuestionsScreen({
    * chosen here; the vocabulary is written there.
    */
   onOpenTags?: () => void;
+  /** The Library, open on one of its halves — see `LIBRARY_DOORS`. */
+  onOpenLibrary?: (half: LibraryHalf) => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
@@ -409,12 +420,6 @@ export function QuestionsScreen({
    * chip, told apart by a mode.
    */
 
-  /**
-   * Whether the filing rows are open. Open from the start, because a question
-   * cannot be saved without them — a required step folded away is one the
-   * reader finds by being refused.
-   */
-  const [filing, setFiling] = React.useState(true);
   /**
    * The part of the form being worked on, lit while the rest recedes.
    *
@@ -621,29 +626,6 @@ export function QuestionsScreen({
   ]);
 
   /**
-   * The chips in the categories strip: the user's own headings, and only those.
-   *
-   * It used to open with All and N/A and close with five `type:` chips —
-   * Sleep, Meal, Task, Emotion, Idea — that read a question's type rather than
-   * its filing. Seven chips of the app's own before the first of yours, all
-   * dressed as categories, and picking one of the five and getting a blank
-   * page was the moment the difference showed. `All` went with them: nothing
-   * lit is already the whole list, and the chip that is lit clears itself when
-   * tapped again, so a row of your own headings says everything the sentinels
-   * were there to say.
-   */
-  const categoryOptions = React.useMemo(
-    () => [
-      // The way back to the whole list, said in one word. Tapping the lit chip
-      // clears it too, but that is a gesture you have to already know; this is
-      // the one that can be read.
-      { id: 'all', label: 'All' },
-      ...categories.map((cat) => ({ id: cat.id, label: cat.label })),
-    ],
-    [categories],
-  );
-
-  /**
    * The tags on offer, narrowed to the heading above them.
    *
    * Tags are filed under categories, so the row showed every tag in the
@@ -655,16 +637,11 @@ export function QuestionsScreen({
    * With no category lit the whole row is offered, because no shelf has been
    * named to narrow it to.
    */
-  const availableTagOptions = React.useMemo(() => {
+  const railTags = React.useMemo(() => {
     const childTags = offeredTags(tagsIn(state.tags, 'question'));
-    const underCategory = categories.some((c) => c.id === selectedCategory);
-    const shown = underCategory
+    return categories.some((c) => c.id === selectedCategory)
       ? childTags.filter((tag) => tag.parentId === selectedCategory)
       : childTags;
-    return [
-      { id: 'all', label: 'All' },
-      ...shown.map((tag) => ({ id: tag.id, label: tag.label })),
-    ];
   }, [state.tags, categories, selectedCategory]);
 
   // What the question would actually be asked at, so the choice is not made
@@ -691,13 +668,6 @@ export function QuestionsScreen({
    * uncategorised in contrast to — a journal with no categories at all reads as
    * one plain list, exactly as it did before any of this existed.
    */
-function stripIcon(str: string): string {
-  if (!str) return '';
-  return str
-    .replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F1E6}-\u{1F1FF}\u{2B50}\u{2B55}\u{2934}\u{2935}\u{25AA}-\u{25FE}]/gu, '')
-    .trim();
-}
-
   const filteredAsks = React.useMemo(() => {
     let list = asks;
     if (selectedCategory !== 'all') {
@@ -718,16 +688,12 @@ function stripIcon(str: string): string {
    */
   const activeFilterName = React.useMemo(() => {
     const parts: string[] = [];
-    if (selectedCategory !== 'all') {
-      const opt = categoryOptions.find((o) => o.id === selectedCategory);
-      if (opt) parts.push(stripIcon(opt.label));
-    }
-    if (selectedTag !== 'all') {
-      const opt = availableTagOptions.find((o) => o.id === selectedTag);
-      if (opt) parts.push(stripIcon(opt.label));
-    }
+    const category = categories.find((c) => c.id === selectedCategory);
+    if (category) parts.push(bareLabel(category.label));
+    const tag = railTags.find((t) => t.id === selectedTag);
+    if (tag) parts.push(bareLabel(tag.label));
     return parts.join(' · ');
-  }, [selectedCategory, selectedTag, categoryOptions, availableTagOptions]);
+  }, [selectedCategory, selectedTag, categories, railTags]);
 
   const filtering = selectedCategory !== 'all' || selectedTag !== 'all';
 
@@ -735,21 +701,6 @@ function stripIcon(str: string): string {
     setSelectedCategory('all');
     setSelectedTag('all');
   };
-
-  /**
-   * What the question is being filed as, named, for the shut header.
-   *
-   * `undefined` when nothing is chosen, so the header can say "Optional"
-   * instead — a collapsed section that hid a choice already made would be a
-   * worse control than one always open.
-   */
-  const filedSummary = React.useMemo(() => {
-    const words = [
-      categories.find((c) => c.id === categoryId)?.label,
-      ...tagIds.map((id) => state.tags.find((t) => t.id === id)?.label),
-    ].filter((word): word is string => Boolean(word));
-    return words.length > 0 ? words.map(stripIcon).join(' · ') : undefined;
-  }, [categoryId, tagIds, categories, state.tags]);
 
   /**
    * One list, under the headings things are filed under.
@@ -1178,112 +1129,22 @@ function stripIcon(str: string): string {
         showsVerticalScrollIndicator={false}
       >
 
-        {/* ── 2-Layer Filtering (Top: Categories, Bottom: Tags) ── */}
-        <View style={styles.filterContainer}>
-            {/* Layer 1: Categories Bar */}
-            <View style={styles.filterRowSection}>
-              <View style={styles.filterRowHead}>
-                <Text style={styles.filterRowLabel}>CATEGORIES</Text>
-                {/* Nothing but the word. The row's verbs were "make one" and
-                    "rename or delete one", and both have gone to the Tags
-                    screen: this strip filters, and a filter that can also
-                    delete the thing it filters by is two controls wearing one
-                    chip. */}
-              </View>
-
-              <FilterRail>
-                {categories.length === 0 && (
-                  <Text style={styles.stripEmpty}>No categories yet — make one in Tags</Text>
-                )}
-
-                {categoryOptions.map((opt) => {
-                  const active = selectedCategory === opt.id;
-                  /**
-                   * The whole list, which is not a heading anything is filed
-                   * under — so it carries no count, because nothing is "in" it.
-                   */
-                  const isAll = opt.id === 'all';
-                  const labelText = stripIcon(opt.label);
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      onPress={() => {
-                        // Tapping the lit one clears it too, which is the same
-                        // thing All does — one gesture for people who found it,
-                        // one chip for people who did not.
-                        setSelectedCategory(active ? 'all' : opt.id);
-                        setSelectedTag('all');
-                      }}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`Show ${labelText}`}
-                      style={({ pressed }) => [
-                        styles.railChip,
-                        active && styles.railChipActive,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      <Text style={[styles.railChipText, active && styles.railChipTextActive]}>
-                        {labelText}
-                      </Text>
-                      {/* How many questions are filed here, on the chip that
-                          filters by it. */}
-                      <Text style={[styles.railCount, active && styles.railCountActive]}>
-                        {isAll ? asks.length : (counts.get(opt.id) ?? 0)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </FilterRail>
-            </View>
-
-            {/* Layer 2: Tags Bar (Below Categories) */}
-            <View style={styles.filterRowSection}>
-              <View style={styles.filterRowHead}>
-                <Text style={styles.filterRowLabel}>TAGS</Text>
-              </View>
-
-              <FilterRail>
-                {availableTagOptions.length <= 1 && (
-                  <Text style={styles.stripEmpty}>
-                    {selectedCategory === 'all'
-                      ? 'No tags yet — make one in Tags'
-                      : 'Nothing filed under this category yet'}
-                  </Text>
-                )}
-
-                {availableTagOptions.map((opt) => {
-                  const active = selectedTag === opt.id;
-                  const isAll = opt.id === 'all';
-                  const labelText = stripIcon(opt.label);
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      onPress={() => setSelectedTag(active ? 'all' : opt.id)}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`Show tag ${labelText}`}
-                      style={({ pressed }) => [
-                        styles.railChip,
-                        active && styles.railChipActive,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      <Text style={[styles.railChipText, active && styles.railChipTextActive]}>
-                        {isAll ? labelText : hashed(labelText)}
-                      </Text>
-                      {!isAll && (
-                        <Text style={[styles.railCount, active && styles.railCountActive]}>
-                          {counts.get(opt.id) ?? 0}
-                        </Text>
-                      )}
-                    </Pressable>
-                  );
-                })}
-              </FilterRail>
-
-            </View>
-          </View>
+        <FilingFilter
+          categories={categories}
+          tags={railTags}
+          counts={counts}
+          total={asks.length}
+          category={selectedCategory}
+          tag={selectedTag}
+          onCategory={setSelectedCategory}
+          onTag={setSelectedTag}
+          noCategories="No categories yet — make one in Tags"
+          noTags={
+            selectedCategory === 'all'
+              ? 'No tags yet — make one in Tags'
+              : 'Nothing filed under this category yet'
+          }
+        />
 
         {/* The rules, above the questions and only where there are any.
 
@@ -1353,6 +1214,7 @@ function stripIcon(str: string): string {
                         onOpenTriggers={onOpenTriggers}
                         onReveal={revealRow}
                         onFiled={openGroup}
+                        onPreview={onPreview && (() => onPreview(row.ask))}
                         editing={editingId === row.id}
                         onEditing={(next) => setEditingId(next ? row.id : null)}
                       />
@@ -1362,6 +1224,38 @@ function stripIcon(str: string): string {
               })
             )}
         </View>
+
+        {/* The Library, at the foot of the list, as a door for each half.
+            These are your questions and the Library is where yours are shared
+            and everyone else's are found, so it is the other half of this
+            page — but reading your own is every visit and the Library is the
+            occasional one, so it comes after them. The owner's call. */}
+        {onOpenLibrary && (
+          <View style={styles.library}>
+            <Text style={styles.filterRowLabel}>Library</Text>
+            <View style={styles.libraryDoors}>
+              {LIBRARY_DOORS.map((door) => (
+                <Pressable
+                  key={door.half}
+                  onPress={() => onOpenLibrary(door.half)}
+                  accessibilityRole="button"
+                  accessibilityLabel={door.label}
+                  style={({ pressed }) => [styles.libraryDoor, pressed && styles.libraryDoorPressed]}
+                >
+                  <View style={styles.libraryText}>
+                    <Text style={styles.libraryTitle}>{door.title}</Text>
+                    <Text style={styles.libraryLine} numberOfLines={1}>
+                      {door.line}
+                    </Text>
+                  </View>
+                  <View style={styles.libraryChevron}>
+                    <Chevron tint={color.inkFaint} size={16} />
+                  </View>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
       </ScrollView>
 
       <SpeedDialFAB actions={speedDialActions} />
@@ -1409,6 +1303,23 @@ function stripIcon(str: string): string {
           style={styles.formScreen}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
+          {/* Filing first, above even the title — it takes the status-bar
+              inset the header would otherwise carry — and everything under it
+              faded until it is filed. See `AfterFiling`. */}
+          <View style={[styles.formFiling, { paddingTop: insets.top + 10 }]}>
+            <FilingPicker
+              categories={categories}
+              tags={offered}
+              categoryId={categoryId}
+              tagIds={tagIds}
+              onCreateTag={(label) => makeLabel(label, categoryId)}
+              onCategory={setCategoryId}
+              onToggleTag={toggleTag}
+              locked={false}
+            />
+          </View>
+
+          <AfterFiling filed={filingDone(categoryId, tagIds, offered)} style={styles.formRest}>
           {/* The app's own header, not one of this screen's making — a full
               screen in this app looks like this, and a composer that drew its
               own title bar would be the twenty-fourth screen with a
@@ -1418,6 +1329,7 @@ function stripIcon(str: string): string {
           <ScreenHeader
             title="New Question"
             compact
+            inSheet
             right={
               <Pressable
                 onPress={() => setComposing(false)}
@@ -1442,7 +1354,7 @@ function stripIcon(str: string): string {
               accessibilityLabel="Your question"
               style={[styles.inputContainer, section === 'question' && styles.inputContainerOn]}
             >
-              <TextInput
+              <VoiceField
                 value={draft}
                 onChangeText={setDraft}
                 onFocus={() => setSection('question')}
@@ -1513,33 +1425,6 @@ function stripIcon(str: string): string {
                 ? 'The box above names this set of questions. The one it opens with — and what follows it, when the answer calls for it — is written under Question flow.'
                 : 'One question, answered one way.'}
             </Text>
-
-            {/* Category & Tags */}
-            {/* Waiting on the question itself: there is nothing to file until
-                something has been asked. */}
-            <FormSection
-              name="Category and tags"
-              active={section === 'filing'}
-              reached={!!draft.trim()}
-              onEnter={() => setSection('filing')}
-            >
-              {/* No heading over it, and nothing to open first. Each line
-                  names itself — "Categories", then "Tags" — so a shouted
-                  title above them was saying a third time what the two lines
-                  say twice, and the drawer it opened was a tap between the
-                  reader and a control that was never going to be optional. */}
-              <FilingPicker
-                categories={categories}
-                tags={offered}
-                categoryId={categoryId}
-                tagIds={tagIds}
-                onCreateTag={(label) => makeLabel(label, categoryId)}
-                onCategory={setCategoryId}
-                onToggleTag={toggleTag}
-                locked={false}
-                requireCategoryForTags
-              />
-            </FormSection>
 
             {/* Response Format & Aspects */}
             {/* And these two on the filing, which is the last thing the form
@@ -1638,7 +1523,7 @@ function stripIcon(str: string): string {
                       time". */}
                   {anchored && (
                     <LagPicker
-                      label="WHEN TO ASK, AROUND THE TIME CHOSEN"
+                      label="When to ask, around the time chosen"
                       after={anchor?.offset ?? 0}
                       onPick={(next) => setAnchor({ ...anchor!, offset: next })}
                       allowBefore
@@ -1693,8 +1578,8 @@ function stripIcon(str: string): string {
                       <LagPicker
                         label={
                           blockIds.length > 0
-                            ? 'WHEN TO ASK, AROUND THE BLOCKS CHOSEN'
-                            : 'WHEN TO ASK, AROUND EACH BLOCK'
+                            ? 'When to ask, around the blocks chosen'
+                            : 'When to ask, around each block'
                         }
                         after={blockAfter}
                         onPick={setBlockAfter}
@@ -1717,6 +1602,7 @@ function stripIcon(str: string): string {
 
                   {!!chosenPlaceId && (
                     <CrossingPicker
+                      place={state.places.find((place) => place.id === chosenPlaceId)}
                       on={placeOn}
                       after={placeAfter}
                       onPick={(nextOn, nextAfter) => {
@@ -1744,34 +1630,40 @@ function stripIcon(str: string): string {
           </ScrollView>
 
           {/* Pinned, so the one thing this screen is for is always under the
-              thumb — and so its label can keep saying what is still missing
-              while you are looking at the field that is missing it. */}
+              thumb — and so the line beside it can keep saying what is still
+              missing while you are looking at the field that is missing it. */}
           <View style={[styles.formFoot, { paddingBottom: insets.bottom + 14 }]}>
-            <Pressable
-              onPress={() => void add()}
-              style={[styles.primary, !ready && styles.primaryOff]}
-              disabled={!ready}
-              accessibilityRole="button"
-            >
+            <PillRow style={styles.formFootRow}>
               {/* A dead button says only that something is wrong. Naming the
                   step that is missing is the difference between a form that
-                  refuses and one that asks. */}
-              <Text style={styles.primaryText}>
-                {asking === 'place' && draft.trim() && !placeReady(state.places, where)
-                  ? 'Pick a place'
-                  : draft.trim() && !categoryId
-                    ? 'Pick a category'
-                    : // Named last, because it is asked last: the flow section
-                      // is the one below the filing. No "Pick a tag" among
-                      // them any more — a label is optional, so a form that
-                      // refused without one was naming a step that was not a
-                      // step.
-                      filed && !worded
-                      ? 'Write the starting question'
-                      : 'Add Question'}
-              </Text>
-            </Pressable>
+                  refuses and one that asks — said beside the tick, which is
+                  the same tick every sheet ends on and cannot say it. */}
+              {!ready && (
+                <Text style={styles.missing}>
+                  {asking === 'place' && draft.trim() && !placeReady(state.places, where)
+                    ? 'Pick a place'
+                    : draft.trim() && !categoryId
+                      ? 'Pick a category'
+                      : // Named last, because it is asked last: the flow
+                        // section is the one below the filing. No "Pick a tag"
+                        // among them — a label is optional, so a form that
+                        // refused without one was naming a step that was not
+                        // a step.
+                        filed && !worded
+                        ? 'Write the starting question'
+                        : !draft.trim()
+                          ? 'Write the question'
+                          : 'Choose when to ask it'}
+                </Text>
+              )}
+              <ActionPill
+                disabled={!ready}
+                onPress={() => void add()}
+                accessibilityLabel="Add Question"
+              />
+            </PillRow>
           </View>
+          </AfterFiling>
         </KeyboardAvoidingView>
         </SwipeToDismiss>
       </Modal>
@@ -1819,11 +1711,18 @@ const RAISED_KINDS: readonly (readonly [RaisedKind, string])[] = [
  * spend set on the place itself, so it only means anything where one has been
  * set. See `PlaceCrossing`.
  */
-const CROSSINGS: readonly (readonly [PlaceCrossing, string])[] = [
-  ['arrive', 'When I get there'],
-  ['leave', 'When I leave'],
-  ['stay', 'After my time there'],
-] as const;
+const CROSSINGS: readonly {
+  on: PlaceCrossing;
+  /** The phrase, for a screen reader. */
+  label: string;
+  /** What the chip says: one word beside its glyph — see RULES "Icons first". */
+  word: string;
+  Glyph: typeof ClockGlyph;
+}[] = [
+  { on: 'arrive', label: 'When I get there', word: 'Arrive', Glyph: ArriveGlyph },
+  { on: 'leave', label: 'When I leave', word: 'Leave', Glyph: LeaveGlyph },
+  { on: 'stay', label: 'After my time there', word: 'After stay', Glyph: ClockGlyph },
+];
 
 /**
  * What raises a question, asked once, on a saved question as on a new one.
@@ -1927,8 +1826,8 @@ function RaisedByEditor({
               <LagPicker
                 label={
                   blockIds.length > 0
-                    ? 'WHEN TO ASK, AROUND THE BLOCKS CHOSEN'
-                    : 'WHEN TO ASK, AROUND EACH BLOCK'
+                    ? 'When to ask, around the blocks chosen'
+                    : 'When to ask, around each block'
                 }
                 after={blockAfter}
                 onPick={onBlockAfter}
@@ -1950,6 +1849,7 @@ function RaisedByEditor({
 
           {!!placeId && (
             <CrossingPicker
+              place={state.places.find((place) => place.id === placeId)}
               on={placeOn}
               after={placeAfter}
               onPick={(nextOn, nextAfter) => onFence(placeId, nextOn, nextAfter)}
@@ -2096,6 +1996,7 @@ const LAG_OPTIONS = [
   { value: 10, label: '10 min' },
   { value: 15, label: '15 min' },
   { value: 30, label: '30 min' },
+  { value: 60, label: '1 hour' },
 ];
 
 /** Longest lag worth offering: past this the question belongs to a later moment. */
@@ -2390,6 +2291,7 @@ function LagPicker({
   onPick,
   allowBefore = false,
 }: {
+  /** What the row decides, for a screen reader. Not drawn — see RULES "Icons first". */
   label: string;
   after: number;
   onPick: (next: number) => void;
@@ -2433,14 +2335,14 @@ function LagPicker({
     // Digits only: the field means minutes, and a minus sign or a decimal point
     // is a value this cannot honour.
     const digits = text.replace(/[^0-9]/g, '');
+    setCustom(true);
     setDraft(digits);
     if (digits === '') return;
     onPick(sign(Math.min(Number(digits), MAX_LAG)));
   };
 
   return (
-    <View style={{ gap: 4, marginTop: 4 }}>
-      <Text style={styles.pickerLabel}>{label}</Text>
+    <View style={styles.lag} accessibilityRole="radiogroup" accessibilityLabel={label}>
 
       {/* Which side of the moment, when the moment has one. A block is on the
           clock and can be prepared for; a fence cannot, so this is absent
@@ -2477,15 +2379,23 @@ function LagPicker({
         </View>
       )}
 
+      <View style={styles.offsetRow}>
+      <Text style={styles.offsetWord}>Ask</Text>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: 6 }}
+        style={styles.offsetRail}
+        contentContainerStyle={styles.lagRail}
         keyboardShouldPersistTaps="handled"
       >
         {LAG_OPTIONS.map((opt) => {
           const active = !custom && size === opt.value;
           const displayLabel = opt.value === 0 ? (before ? 'Right before' : 'Right after') : opt.label;
+          // On the chip, the offset alone: "Now", "+5m", "−1h".
+          const chipWord =
+            opt.value === 0
+              ? 'Now'
+              : `${before ? '−' : '+'}${opt.value >= 60 ? `${opt.value / 60}h` : `${opt.value}m`}`;
           return (
             <Pressable
               key={opt.value}
@@ -2504,51 +2414,55 @@ function LagPicker({
               ]}
             >
               <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                {displayLabel}
+                {chipWord}
               </Text>
             </Pressable>
           );
         })}
 
-        <Pressable
-          onPress={() => setCustom(true)}
+        {/* Any other number, typed into the last chip itself rather than a
+            "Custom" chip that opened a second row with a field in it. */}
+        <View
           accessibilityRole="radio"
           accessibilityState={{ selected: custom }}
           accessibilityLabel="A custom number of minutes"
-          style={({ pressed }) => [
-            styles.filterChip,
-            custom && styles.filterChipActive,
-            pressed && styles.pressed,
-          ]}
+          style={[styles.filterChip, styles.lagField, custom && styles.filterChipActive]}
         >
-          <Text style={[styles.filterChipText, custom && styles.filterChipTextActive]}>Custom</Text>
-        </Pressable>
-      </ScrollView>
-
-      {custom && (
-        <View style={styles.lagCustom}>
           <TextInput
             value={draft}
+            onFocus={() => setCustom(true)}
             onChangeText={commit}
             keyboardType="number-pad"
-            placeholder="e.g. 40"
-            placeholderTextColor={color.inkFaint}
+            placeholder="…"
+            placeholderTextColor={custom ? color.onAccent : color.inkFaint}
             accessibilityLabel="Minutes to wait"
-            style={styles.lagCustomInput}
+            style={[styles.lagFieldInput, custom && styles.filterChipTextActive]}
           />
-          <Text style={styles.lagCustomUnit}>minutes</Text>
+          <Text style={[styles.filterChipText, custom && styles.filterChipTextActive]}>m</Text>
         </View>
-      )}
+      </ScrollView>
+      </View>
     </View>
   );
 }
 
-/** Which crossing of a fence a question hangs off, and optional lag after crossing. */
+/**
+ * Which crossing of a fence a question hangs off, how long the stay is when
+ * it is the end of one, and how long after it to ask.
+ *
+ * Two rows of times, each with its word: Stay, only under After stay — the
+ * one crossing that counts from it — and Ask, the delay after whichever was
+ * chosen. They were a clock and a bare row of offsets one above the other,
+ * and the owner could not tell which time was which (30 Sep).
+ */
 function CrossingPicker({
+  place,
   on,
   after = 0,
   onPick,
 }: {
+  /** The place chosen, whose stay After stay counts from. */
+  place: Place | undefined;
   on: PlaceCrossing;
   after?: number;
   onPick: (nextOn: PlaceCrossing, nextAfter: number) => void;
@@ -2556,7 +2470,7 @@ function CrossingPicker({
   return (
     <View style={{ gap: 8, marginTop: 4 }}>
       <View style={styles.raisedKinds}>
-        {CROSSINGS.map(([option, label]) => {
+        {CROSSINGS.map(({ on: option, label, word, Glyph }) => {
           const chosen = on === option;
           return (
             <Pressable
@@ -2571,14 +2485,19 @@ function CrossingPicker({
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={[styles.raisedKindText, chosen && styles.raisedKindTextOn]}>{label}</Text>
+              <Glyph size={15} tint={chosen ? color.primaryInk : color.inkSoft} />
+              <Text style={[styles.raisedKindText, chosen && styles.raisedKindTextOn]} numberOfLines={1}>
+                {word}
+              </Text>
             </Pressable>
           );
         })}
       </View>
 
+      {on === 'stay' && place && <PlaceStayField place={place} />}
+
       <LagPicker
-        label="LAG / DELAY AFTER CROSSING"
+        label="Delay after crossing"
         after={after}
         onPick={(next) => onPick(on, next)}
       />
@@ -2642,11 +2561,18 @@ function setFence(
  * then Done, then Edit again, when what the user had actually decided was
  * "I want to change this question". One control does that now; see the row's
  * own ⋮.
+ *
+ * And the field itself, shut: tapping "Triggered by · Work" opens the
+ * question for editing, all fields at once, exactly as the ⋮ does. The ⋮ alone
+ * was the owner's "edit is not working" — a 28-point circle inside the row's
+ * header, where a tap that missed it by a little closed the whole card, and the
+ * field anybody actually reached for was words that did nothing when pressed.
  */
 function Field({
   label,
   summary,
   open,
+  onOpen,
   children,
 }: {
   label: string;
@@ -2654,6 +2580,8 @@ function Field({
   summary: string;
   /** Whether the card is in editing mode — all fields open or all shut. */
   open: boolean;
+  /** Opens the card for editing, from the shut field. */
+  onOpen?: () => void;
   children: React.ReactNode;
 }) {
   return (
@@ -2664,6 +2592,18 @@ function Field({
 
       {open ? (
         children
+      ) : onOpen ? (
+        <Pressable
+          onPress={onOpen}
+          accessibilityRole="button"
+          accessibilityLabel={`${label}: ${summary}. Change it`}
+          style={({ pressed }) => [styles.fieldShut, pressed && styles.fieldShutPressed]}
+        >
+          <Text style={[styles.fieldSummary, styles.fieldSummaryShut]} numberOfLines={2}>
+            {summary}
+          </Text>
+          <Chevron tint={color.inkFaint} size={16} />
+        </Pressable>
       ) : (
         <Text style={styles.fieldSummary} numberOfLines={2}>
           {summary}
@@ -2922,31 +2862,20 @@ function Attached({
           is the same kind of fact as the tag beside it and reads better in the
           same shape: the glyph and the colour already say "heading", and they
           say it without making a word you are only reading look pressable.
-          Same as the timeline draws it — see `eventTag` there. */}
+          Same as the timeline draws it — see `TagWord`. */}
       </View>
       )}
 
       {filed && (
       <View style={styles.attachedLine} testID="attached-filing">
-      {category && (
-        <View style={styles.metaHeading}>
-          <TagGlyph name={category.icon} color={category.color} size={11} />
-          <Text style={[styles.metaText, { color: category.color }]} numberOfLines={1}>
-            {category.label}
-          </Text>
-        </View>
-      )}
+      {category && <TagWord tag={category} heading style={styles.metaHeading} />}
 
       {/* A label is not drawn in a ring either. The hash is what says "tag",
           and it says it in one character — a pill around it is a second mark
           for the same thing. The chips above are the moments: the place, the
           routine, the trigger, all things that fire. */}
       {tags.map((tag) => (
-        <View key={tag.id} style={styles.metaTag}>
-          <Text style={[styles.metaText, { color: tag.color }]} numberOfLines={1}>
-            {hashed(tag.label)}
-          </Text>
-        </View>
+        <TagWord key={tag.id} tag={tag} style={styles.metaTag} />
       ))}
       </View>
       )}
@@ -2955,55 +2884,8 @@ function Attached({
 }
 
 /**
- * How close counts, edited where the fence is actually chosen.
- *
- * This is the only place in the app that asks for it. It used to be set twice
- * on the Triggers screen — once while naming a place, once per saved row — and
- * neither moment is the one where the number means anything: a radius only
- * makes sense next to the question that will fire at it. Standing in a place
- * naming it, you have no idea yet whether 50m or 500m is right.
- *
- * The value belongs to the place, not to this question, so editing it here
- * changes it everywhere the place is used. That is the intent — there is one
- * fence per place, not one per question asked at it.
- */
-function PlaceRadiusField({ place, on }: { place: Place; on: boolean }) {
-  const [text, setText] = React.useState(String(place.radius));
-
-  // Follow the store if the place changes underneath us — another question's
-  // row edits the same number.
-  React.useEffect(() => {
-    setText(String(place.radius));
-  }, [place.radius]);
-
-  const commit = () => {
-    const next = clampRadius(Number(text));
-    setText(String(next));
-    if (next !== place.radius) {
-      actions.updatePlace(place.id, { radius: next });
-      toast(`${place.name} now counts within ${next}m.`);
-    }
-  };
-
-  return (
-    <View style={styles.placeRadiusEdit}>
-      <TextInput
-        value={text}
-        onChangeText={setText}
-        onBlur={commit}
-        onSubmitEditing={commit}
-        keyboardType="number-pad"
-        returnKeyType="done"
-        style={[styles.placeRadiusInput, on && styles.placeRadiusInputOn]}
-        accessibilityLabel={`How close counts for ${place.name}, in metres`}
-      />
-      <Text style={[styles.placeRadius, on && styles.placeRadiusOn]}>m</Text>
-    </View>
-  );
-}
-
-/**
- * How long you mean to be there, asked beside the question that waits on it.
+ * How long you mean to be there, asked beside the question that waits on it:
+ * the word Stay, then the chips.
  *
  * It was asked twice on the Triggers screen — once while naming the place,
  * once per saved row — and neither is the moment it means anything, for the
@@ -3023,8 +2905,10 @@ function PlaceRadiusField({ place, on }: { place: Place; on: boolean }) {
  */
 function PlaceStayField({ place }: { place: Place }) {
   return (
-    <View style={styles.placeStay}>
-      <Text style={styles.pickerLabel}>How long I mean to stay</Text>
+    <View style={styles.offsetRow}>
+      <Text style={styles.offsetWord} accessibilityLabel={`How long I mean to stay at ${place.name}`}>
+        Stay
+      </Text>
       <StayStrip
         name={place.name}
         value={place.stayMinutes}
@@ -3060,8 +2944,6 @@ function PlacePicker({
    * in it: the same figure the Triggers screen calls "How close counts", shown
    * where the choice is actually made instead of only where it was set.
    */
-  const chosenPlace = places.find((place) => place.id === chosen);
-
   return (
     <View style={styles.pickerRoot}>
       <View style={styles.askAtHead}>
@@ -3096,7 +2978,7 @@ function PlacePicker({
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.chipIcon}>📍</Text>
+            <LocationGlyph size={16} tint={on ? color.primaryInk : color.inkSoft} />
             <View style={styles.placeRowText}>
               <Text style={[styles.pickerText, on && styles.placeRowNameOn]} numberOfLines={1}>
                 {place.name}
@@ -3112,13 +2994,8 @@ function PlacePicker({
         );
       })}
 
-      {/* Under the list rather than inside a row: the strip is six chips wide
-          and a row has a single right-hand column, which the radius is already
-          in. Only for the place actually chosen — see `PlaceStayField`. */}
-      {chosenPlace && <PlaceStayField place={chosenPlace} />}
-
       {places.length === 0 && (
-        <Text style={styles.pickerEmpty}>No places saved yet. Tap option menu (⋮) to add one.</Text>
+        <Text style={styles.pickerEmpty}>No places yet</Text>
       )}
     </View>
   );
@@ -3208,7 +3085,7 @@ function RoutinePicker({
 
       {naming && (
         <View style={styles.namingRow}>
-          <TextInput
+          <VoiceField
             value={draft}
             onChangeText={setDraft}
             placeholder="Workday, Exercise, Evening..."
@@ -3216,6 +3093,8 @@ function RoutinePicker({
             autoFocus
             returnKeyType="done"
             onSubmitEditing={createRoutine}
+            boxed="compact"
+            rowStyle={styles.namingField}
             style={styles.namingInput}
           />
           <Pressable
@@ -3236,72 +3115,8 @@ function RoutinePicker({
   );
 }
 
-/**
- * The heading over one category's questions.
- *
- * Only a heading. It used to carry a rename and a delete, from when a category
- * was its own small thing that existed nowhere else — a typo in one would
- * otherwise have been permanent. A category is a tag now, which means it is
- * also on meals and ideas and people, and a Delete on a list of questions is
- * the wrong place from which to take a label off all of them. Editing lives
- * where the tags do.
- *
- * It wears its own icon and colour, which is the whole reason a category is a
- * tag rather than a bare word: the heading over the questions and the label on
- * their answers are visibly the same thing.
- */
-/**
- * A category, and a lid on the questions filed under it.
- *
- * The page holds both your questions and the app's now, which is a long
- * scroll to read past when you came for one heading. Shut by default: what
- * you are looking for is a category first and a question second, and the
- * count on the heading already answers "is there anything in here".
- *
- * A group with no heading cannot be shut — there is nothing to press — which
- * is the case where the journal has no categories at all and the list is one
- * plain run of questions. Nothing to fold there, and nowhere to put the lid.
- */
-function GroupHead({
-  category,
-  heading,
-  count,
-  open,
-  onToggle,
-}: {
-  category: Tag | null;
-  heading: string;
-  count: number;
-  open: boolean;
-  onToggle: () => void;
-}) {
-  const catColor = category?.color || color.inkSoft;
-  return (
-    <Pressable
-      onPress={onToggle}
-      accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      accessibilityLabel={`${heading}, ${count} ${count === 1 ? 'question' : 'questions'}`}
-      style={({ pressed }) => [styles.groupHeadRow, pressed && styles.pressed]}
-    >
-      {/* The only colour on the row, and the only thing on it that is not
-          words. A category's colour and its glyph are what you scan a list of
-          headings by; a tinted card, a tinted border, a tinted badge and a
-          tinted title were four ways of saying the same thing, and four
-          categories drawn that way is a page of coloured slabs with the
-          questions squeezed between them. */}
-      <TagGlyph name={category?.icon ?? 'box'} color={catColor} size={15} />
-      <Text style={styles.groupHeadText} numberOfLines={1}>
-        {heading}
-      </Text>
-      {/* Plain, and set beside the heading rather than in a badge of its own:
-          it is a fact about the group, and it is being read at a glance by
-          somebody deciding whether to open it. */}
-      <Text style={styles.groupCount}>{count}</Text>
-      <Chevron open={open} tint={color.inkFaint} size={14} />
-    </Pressable>
-  );
-}
+/** The preview eye on a question's card — its button is drawn around it. */
+const PREVIEW_GLYPH = 16;
 
 /** One saved question: its time, where it files, and a switch to silence it. */
 function AskRow({
@@ -3313,6 +3128,7 @@ function AskRow({
   onOpenTriggers,
   onReveal,
   onFiled,
+  onPreview,
   editing = false,
   onEditing,
 }: {
@@ -3327,6 +3143,8 @@ function AskRow({
   onReveal?: (row: View | null) => void;
   /** Opens the heading this question has just been filed under. */
   onFiled?: (key: string) => void;
+  /** Shows this question as the check-in asks it — see `QuestionsScreen`. */
+  onPreview?: () => void;
   /**
    * Whether the settings below are open for changing, all of them together.
    *
@@ -3423,9 +3241,12 @@ function AskRow({
     [state.breaks.slots, ask.routineId],
   );
   const chosenBlockIds = React.useMemo(() => {
-    const on = routineBlocks.filter((slot) => (slot.askIds ?? []).includes(ask.id));
+    // The same rule the check-in and the notifications ask by — see
+    // `blocksRaising` — so the picker cannot say All while nothing asks.
+    const raising = blocksRaising(state, ask);
+    const on = routineBlocks.filter((slot) => raising.includes(slot));
     return on.length === routineBlocks.length ? [] : on.map((slot) => slot.id);
-  }, [routineBlocks, ask.id]);
+  }, [routineBlocks, state, ask]);
 
   /**
    * Writes the choice back the way the form that made it does.
@@ -3477,9 +3298,23 @@ function AskRow({
    * "this is the thing raising it" at a glance, and it is the wrong thing to
    * hand a screen reader, which says the hash out loud as "number sign".
    */
+  /**
+   * The two ways a routine can be named on this line and still ask nothing.
+   *
+   * A routine with no blocks has no moment to ask at, and one switched off
+   * asks nothing at all — and in both the line used to read "5 min after each
+   * #work · every day", a promise with nothing behind it. It says why instead,
+   * so the silence is explained where the question is.
+   */
+  const raisingBlocks = blocksRaising(state, ask);
+  const routineSilent = ask.noClock && !!routineOf && (raisingBlocks.length === 0 || !routineOf.enabled);
   const saidAs = (routineName: string) =>
     hasLocationTrigger
       ? daysLabel(ask.days).toLowerCase()
+      : routineSilent
+        ? raisingBlocks.length === 0
+          ? `never asked — ${routineName} has no blocks`
+          : `never asked — ${routineName} is off`
       : ask.noClock
         ? [
             routineOf
@@ -3587,26 +3422,43 @@ function AskRow({
               category={expanded ? undefined : filedUnder}
               tags={expanded ? [] : worn}
             />
-            {/* Only on an open question, and it opens every field at once.
-                Closed, the row is a line in a list to read down, and the menu
-                said "Edit" to mean "open this", which the row itself already
-                does when tapped and the chevron already promises. Open, it is
-                the one control for the whole question rather than one per
-                setting — see `Field`. */}
-            {expanded && (
-              <ThreeDotsMenu
-                size="sm"
-                label={editing ? `Done editing ${ask.question}` : `Edit ${ask.question}`}
-                items={[
-                  {
-                    key: 'edit',
-                    label: editing ? 'Done' : 'Edit',
-                    emoji: editing ? '✓' : '✎',
-                    onPress: () => onEditing?.(!editing),
-                  },
-                ]}
-              />
-            )}
+            <View style={styles.rowEnd}>
+              {/* On every row, open or shut: seeing how a question is put is
+                  a reason to come to this list, not a step in editing one.
+                  Safe beside the chevron where the switch is not — a stray
+                  press opens a page that keeps nothing. */}
+              {onPreview && (
+                <Pressable
+                  onPress={onPreview}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Preview how it is asked: ${ask.question}`}
+                  style={({ pressed }) => [styles.preview, pressed && styles.previewPressed]}
+                >
+                  <EyeGlyph size={PREVIEW_GLYPH} tint={color.primaryInk} />
+                </Pressable>
+              )}
+              {/* Only on an open question, and it opens every field at once.
+                  Closed, the row is a line in a list to read down, and the menu
+                  said "Edit" to mean "open this", which the row itself already
+                  does when tapped and the chevron already promises. Open, it is
+                  the one control for the whole question rather than one per
+                  setting — see `Field`. */}
+              {expanded && (
+                <ThreeDotsMenu
+                  size="sm"
+                  label={editing ? `Done editing ${ask.question}` : `Edit ${ask.question}`}
+                  items={[
+                    {
+                      key: 'edit',
+                      label: editing ? 'Done' : 'Edit',
+                      emoji: editing ? '✓' : '✎',
+                      onPress: () => onEditing?.(!editing),
+                    },
+                  ]}
+                />
+              )}
+            </View>
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -3668,6 +3520,15 @@ function AskRow({
             editing={editing}
           />
 
+          {/* While it is being edited, everything under the filing fades until
+              the filing is done — the same rule as the new-question form. A
+              saved question only being read is not held back by it. */}
+          <AfterFiling
+            filed={
+              !editing ||
+              filingDone(ask.categoryId, ask.tagIds ?? [], offeredTags(tagsIn(state.tags, 'question')))
+            }
+          >
           <QuestionAspectsEditor
             responseFormat={ask.responseFormat ?? 'text'}
             onFormatChange={(responseFormat) => {
@@ -3739,7 +3600,12 @@ function AskRow({
             }}
           />
 
-          <Field label="Triggered by" summary={raisedLine} open={editing}>
+          <Field
+            label="Triggered by"
+            summary={raisedLine}
+            open={editing}
+            onOpen={() => onEditing?.(true)}
+          >
             <RaisedByEditor
               state={state}
               kind={raisedKind}
@@ -3796,7 +3662,12 @@ function AskRow({
           {/* Daily, or on the days you name. `daysLabel` already says which of
               the two it is — "Every day", "Weekdays", "Mon, Wed, Fri" — so the
               summary is the selector when it is shut. */}
-          <Field label="Asked on" summary={daysLabel(ask.days)} open={editing}>
+          <Field
+            label="Asked on"
+            summary={daysLabel(ask.days)}
+            open={editing}
+            onOpen={() => onEditing?.(true)}
+          >
             <DayPicker
               days={ask.days}
               onChange={(next) => {
@@ -3842,22 +3713,25 @@ function AskRow({
               </Pressable>
             )}
 
-            <Pressable
-              onPress={() => {
-                if (!confirming) {
-                  setConfirming(true);
-                  return;
-                }
-                actions.removeAsk(ask.id);
-                onChanged();
-              }}
-              hitSlop={8}
-              accessibilityRole="button"
-              style={styles.delete}
-            >
-              <Text style={styles.deleteText}>{confirming ? 'Sure?' : 'Delete'}</Text>
-            </Pressable>
+            {/* The bin every sheet ends on: filled once pressed, when the next
+                press deletes. It said "Delete", then "Sure?", in words. */}
+            <View style={styles.deleteBin}>
+              <ActionPill
+                kind="delete"
+                armed={confirming}
+                onPress={() => {
+                  if (!confirming) {
+                    setConfirming(true);
+                    return;
+                  }
+                  actions.removeAsk(ask.id);
+                  onChanged();
+                }}
+                accessibilityLabel={confirming ? 'Delete this question for good' : 'Delete this question'}
+              />
+            </View>
           </View>
+          </AfterFiling>
         </>
       )}
     </View>
@@ -3873,8 +3747,21 @@ function AskRow({
  * asks twice, the way the question rows do.
  */
 
-/** The height of a chip on a filter rail — see `railChip`. */
-const RAIL_H = 30;
+/** The Library's halves, each its own door at the foot of the list. */
+const LIBRARY_DOORS: { half: LibraryHalf; title: string; line: string; label: string }[] = [
+  {
+    half: 'private',
+    title: 'Private',
+    line: 'Yours, to share',
+    label: 'Library, private: your questions, templates and routines',
+  },
+  {
+    half: 'public',
+    title: 'Public',
+    line: "Everyone's, to add",
+    label: 'Library, public: what everyone has shared',
+  },
+];
 
 const styles = StyleSheet.create({
   card: { padding: 16, marginTop: 8 },
@@ -3896,7 +3783,7 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   // See TriggersScreen: flexGrow lets a short page hand its spare room to the
   // tab column, which is what lets the add button sit above the bar.
-  content: { paddingHorizontal: 16, paddingTop: 16, flexGrow: 1 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, flexGrow: 1 },
 
   label: { ...type.eyebrow, color: color.inkSoft, marginTop: 28, marginBottom: 10 },
 
@@ -3908,7 +3795,7 @@ const styles = StyleSheet.create({
   // The body of a tab, and the line under the tabs saying what it holds. Both
   // match the Triggers page exactly — two screens with the same shape that
   // spaced themselves differently would read as two different shapes.
-  tabContent: { gap: 16, marginTop: 20, flexGrow: 1 },
+  tabContent: { gap: layout.sectionGap, marginTop: layout.sectionGap, flexGrow: 1 },
 
   inlineMetaRow: {
     flexDirection: 'row',
@@ -3917,6 +3804,15 @@ const styles = StyleSheet.create({
     marginTop: 4,
     gap: 8,
   },
+  /** The row's controls, held to its right even when it has no chips. */
+  rowEnd: { flexDirection: 'row', alignItems: 'center', gap: space(2), marginLeft: 'auto' },
+  /** The preview's eye: quiet and round, the size of the filing picker's ＋. */
+  preview: {
+    padding: space(1.5),
+    borderRadius: (PREVIEW_GLYPH + space(3)) / 2,
+    ...hairline,
+  },
+  previewPressed: { opacity: 0.75 },
   flex1: {
     flex: 1,
   },
@@ -3942,17 +3838,9 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 6,
   },
-  namingInput: {
-    ...type.body,
-    fontSize: 13,
-    flex: 1,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.md,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    backgroundColor: color.card,
-  },
+  namingInput: { ...type.small, color: color.ink },
+  /** The name's field takes the room the buttons beside it leave. */
+  namingField: { flex: 1 },
   add: {
     backgroundColor: color.primary,
     paddingHorizontal: 14,
@@ -4008,6 +3896,35 @@ const styles = StyleSheet.create({
   // The answer, in the row's own voice. Faint when there is not one, so an
   // unset field reads as unset rather than as a value called "None".
   fieldSummary: { ...type.small, fontSize: 13, color: color.ink },
+  /** The Library's two doors, side by side under the list. */
+  library: { marginTop: space(3), gap: space(2) },
+  libraryDoors: { flexDirection: 'row', gap: space(3) },
+  libraryDoor: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space(2),
+    padding: space(3.5),
+    borderRadius: radius.xl,
+    backgroundColor: color.card,
+    ...hairline,
+  },
+  libraryDoorPressed: { backgroundColor: color.sunken },
+  libraryText: { flex: 1, gap: space(0.5) },
+  libraryTitle: { ...type.h3 },
+  libraryLine: { ...type.small },
+  /** Pointing on, not down: this row goes somewhere rather than opening. */
+  libraryChevron: { transform: [{ rotate: '-90deg' }] },
+  /** A shut field that opens the card: the value, and a chevron at the edge. */
+  fieldShut: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space(2),
+    paddingVertical: space(1),
+    borderRadius: radius.sm,
+  },
+  fieldShutPressed: { backgroundColor: color.sunken },
+  fieldSummaryShut: { flex: 1 },
   // Says where a row came from, quietly. An outline rather than a fill: it is
   // a fact about the row, not a state it is in.
   originBadge: {
@@ -4031,41 +3948,6 @@ const styles = StyleSheet.create({
   },
   copyBtnText: { ...type.button, fontSize: 13, color: color.primaryInk },
 
-  // Group Head
-  /**
-   * A heading with room to breathe, and a rule under it rather than a box
-   * around it.
-   *
-   * It had become the box: a card with its own border, its own shadow, a
-   * tinted fill in the category's colour, a glyph in a tinted square and a
-   * count in a tinted pill. Every one of those is a container, and the thing
-   * inside all of them is one word. Four categories then read as four filled
-   * blocks stacked down the page, each heavier than the questions it was
-   * introducing — the list looked like its own table of contents.
-   *
-   * A heading does not need a container. It needs to sit above what it names,
-   * with air over it and a line under it, and to be quieter than the content.
-   */
-  groupHeadRow: {
-    marginTop: 22,
-    marginBottom: 2,
-    paddingBottom: 9,
-    paddingHorizontal: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.line,
-  },
-  groupHeadText: {
-    ...type.small,
-    fontSize: 13,
-    fontFamily: font.semibold,
-    color: color.ink,
-    letterSpacing: 0.2,
-    flex: 1,
-  },
-  groupCount: { ...type.small, fontSize: 12, color: color.inkFaint },
   groupEdit: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 10 },
   groupEditInput: {
     ...type.body,
@@ -4085,8 +3967,12 @@ const styles = StyleSheet.create({
   // ── the composer, as its own screen ──────────────────────────────────
   /** The page under the modal: the same ground every other screen stands on. */
   formScreen: { flex: 1, backgroundColor: color.surface },
+  /** The filing, standing where the header's top edge used to. */
+  formFiling: { paddingHorizontal: 16, paddingBottom: 4, backgroundColor: color.surface },
+  /** The header, the form and its foot: everything that waits on filing. */
+  formRest: { flex: 1 },
   formScroll: { flex: 1 },
-  formBody: { padding: 16, paddingBottom: 28, gap: 16 },
+  formBody: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, paddingBottom: layout.sectionGap, gap: layout.sectionGap },
   /**
    * The foot the one action is pinned to, held off the scroll by a rule —
    * the header's rule, mirrored, so the form scrolls between two edges.
@@ -4144,14 +4030,9 @@ const styles = StyleSheet.create({
     color: color.ink,
     letterSpacing: 0.8,
   },
-  primary: {
-    backgroundColor: color.primary,
-    borderRadius: radius.lg,
-    paddingVertical: 15,
-    alignItems: 'center',
-  },
-  primaryOff: { backgroundColor: color.inkFaint, opacity: 0.5 },
-  primaryText: { ...type.button, color: color.onAccent },
+  /** The foot's own padding already spaces it from the hairline above. */
+  formFootRow: { paddingTop: 0 },
+  missing: { ...type.small, color: color.inkSoft },
 
   ask: {
     backgroundColor: color.card,
@@ -4166,20 +4047,19 @@ const styles = StyleSheet.create({
   // the user has deliberately opened.
   askExpanded: { borderColor: color.primary, ...lift.raised },
   askDimmed: { opacity: 0.5 },
-  lagCustom: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
-  lagCustomInput: {
-    ...type.body,
-    fontSize: 14,
-    color: color.ink,
-    minWidth: 78,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.md,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
+  lag: { gap: space(1), marginTop: space(1) },
+  lagRail: { gap: space(1.5) },
+  /** The last chip on the rail, holding a field instead of a word. */
+  lagField: { paddingVertical: 0, gap: space(0.5) },
+  lagFieldInput: {
+    ...type.small,
+    // Fixed: a field left to size itself is twenty characters wide on the web.
+    width: space(8),
+    paddingVertical: space(1.5),
+    paddingHorizontal: 0,
+    textAlign: 'right',
+    color: color.inkSoft,
   },
-  lagCustomUnit: { ...type.small, fontSize: 12, color: color.inkSoft },
   routineWhen: { ...type.small, fontSize: 12, color: color.primaryInk, fontFamily: font.medium },
   routineWhenEmpty: { ...type.small, fontSize: 12, color: color.danger },
   askHead: { flexDirection: 'row', alignItems: 'center', gap: 16 },
@@ -4196,8 +4076,11 @@ const styles = StyleSheet.create({
   },
   raisedKind: {
     flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 9,
+    justifyContent: 'center',
+    gap: space(1.5),
+    paddingVertical: space(2),
     borderRadius: radius.lg,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
@@ -4223,26 +4106,13 @@ const styles = StyleSheet.create({
   placeRowText: { flex: 1, gap: 1 },
   placeRowNameOn: { fontFamily: font.semibold, color: color.primaryInk },
   placeRowAddress: { ...type.small, fontSize: 11, color: color.inkFaint },
-  placeRadiusEdit: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  placeRadiusInput: {
-    ...type.small,
-    fontSize: 12,
-    color: color.ink,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.sm,
-    backgroundColor: color.card,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    minWidth: 46,
-    textAlign: 'center',
-  },
-  placeRadiusInputOn: { borderColor: color.primary, color: color.primaryInk, fontFamily: font.semibold },
-  placeRadius: { ...type.small, fontSize: 12, color: color.inkSoft },
-  placeRadiusOn: { fontFamily: font.semibold, color: color.primaryInk },
-
-  /** The stay, under the list of places rather than inside one of its rows. */
-  placeStay: { gap: 6, marginTop: 10 },
+  /**
+   * A row of times with its one word in front — Stay, Ask — so two rows of
+   * chips one above the other can be told apart. See `CrossingPicker`.
+   */
+  offsetRow: { flexDirection: 'row', alignItems: 'center', gap: space(2) },
+  offsetWord: { ...type.small, width: space(9), fontFamily: font.semibold, color: color.inkSoft },
+  offsetRail: { flex: 1 },
   pickerRoot: { marginTop: 14, gap: 6 },
   askAtRoot: { gap: 6 },
   askAtHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -4348,28 +4218,15 @@ const styles = StyleSheet.create({
     maxWidth: 220,
   },
   /**
-   * The heading: its glyph, its word, its colour, and no ring.
+   * Where the heading sits on this row. `TagWord` draws it, solid.
    *
-   * Padded exactly like `metaTag`, so the two unringed things on this row
-   * line up with each other rather than each being level with a different
-   * neighbour. The horizontal padding stays, so the glyph does not sit hard
-   * against the chip before it.
+   * Padded vertically exactly like `metaTag`, so the heading's pill and the
+   * label beside it line up with each other rather than each being level with
+   * a different neighbour.
    */
-  metaHeading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    maxWidth: 220,
-  },
-  /** A tag: the word and its colour, no ring. Padded to sit level with the chips. */
-  metaTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 3,
-    maxWidth: 220,
-  },
+  metaHeading: { paddingHorizontal: 8, paddingVertical: 3 },
+  /** Where a tag sits: padded to sit level with the chips. */
+  metaTag: { paddingVertical: 3 },
   /** Which kind of question, asked under the question itself. */
   modeRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
   modeChip: {
@@ -4409,40 +4266,15 @@ const styles = StyleSheet.create({
   attachedEmpty: { ...type.small, fontSize: 11, color: color.inkFaint, marginTop: 4 },
   askMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
   askTime: { ...type.body, color: color.primary },
-  delete: { paddingHorizontal: 4 },
-  deleteText: { ...type.eyebrow, color: color.inkSoft },
+  /** The bin, at the end of the row. */
+  deleteBin: { marginLeft: 'auto' },
   detachText: { ...type.eyebrow, color: color.primary },
 
   /**
-   * The two filter rows, on the page rather than in a card.
-   *
-   * They were inside a white panel with its own border and shadow, which put
-   * a box around two rows of chips that are themselves boxes, above a list of
-   * cards. Three depths of container in the first screenful, and the panel was
-   * the loudest thing on a page whose subject is the questions underneath it.
-   *
-   * A rule is enough. It says the same thing the panel said — these controls
-   * are not part of the list — and costs one line instead of a slab.
+   * Names a part of the page for anyone looking for it, and is otherwise
+   * invisible — set as `FilingFilter` sets the two rails' names above it.
    */
-  filterContainer: {
-    marginTop: 2,
-    marginBottom: 10,
-    paddingBottom: 14,
-    gap: 14,
-    borderBottomWidth: hairline.borderWidth,
-    borderBottomColor: color.line,
-  },
-  filterRowSection: {
-    gap: 8,
-  },
-  /** Names the row for anyone looking for it, and is otherwise invisible. */
-  filterRowLabel: {
-    ...type.eyebrow,
-    fontSize: 10,
-    color: color.inkFaint,
-    letterSpacing: 0.9,
-    fontFamily: font.medium,
-  },
+  filterRowLabel: { ...type.eyebrow, color: color.inkFaint },
   /**
    * One fill, one hairline, and the word. Nothing else.
    *
@@ -4451,8 +4283,8 @@ const styles = StyleSheet.create({
    * which is what made a row of them read as clutter rather than as choices.
    *
    * This one is for the chips that stand on the card itself — the lag picker.
-   * The two filter rails use `railChip`, which is transparent until it is
-   * chosen because it has `FilterRail`'s sunken ground to stand on.
+   * The two filter rails are `FilingFilter`'s, drawn the way headings and
+   * labels are drawn everywhere: a chosen category solid, a chosen label ink.
    */
   filterChip: {
     flexDirection: 'row',
@@ -4470,57 +4302,6 @@ const styles = StyleSheet.create({
     borderColor: color.primary,
     backgroundColor: color.primary,
   },
-  /**
-   * A chip on one of the two filter rails, drawn the way Triggers draws its.
-   *
-   * The lit one used to be a solid accent pill, which made the filter the
-   * loudest thing on a screen whose job is to list the questions it filters —
-   * "All 19" in blue over the row of questions it was narrowing. Lifted out in
-   * white on the sunken ground instead: the ground is `FilterRail`'s own, the
-   * chosen chip is the only thing on it that rises, and nothing here is louder
-   * than the list below it.
-   *
-   * Kept apart from `filterChip`, which looks the same but is not: that one is
-   * used on the lag picker, which has no rail behind it. A transparent chip
-   * there would be a control drawn in nothing.
-   */
-  railChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    // Half the height rather than `radius.full`: a radius of 999 on a box this
-    // small is dropped on the Android release build and the pill comes out
-    // square — the same reason the tally and the nav pill say 15.
-    borderRadius: RAIL_H / 2,
-    borderWidth: hairline.borderWidth,
-    borderColor: 'transparent',
-    backgroundColor: 'transparent',
-    height: RAIL_H,
-    paddingHorizontal: 13,
-  },
-  railChipActive: {
-    backgroundColor: color.card,
-    borderColor: color.line,
-  },
-  railChipText: {
-    ...type.small,
-    fontSize: 12.5,
-    fontFamily: font.medium,
-    color: color.inkSoft,
-  },
-  railChipTextActive: {
-    fontFamily: font.semibold,
-    color: color.ink,
-  },
-  railCount: {
-    ...type.small,
-    fontSize: 11,
-    fontFamily: font.medium,
-    color: color.inkFaint,
-  },
-  railCountActive: {
-    color: color.inkSoft,
-  },
   filterChipText: {
     ...type.small,
     fontSize: 12.5,
@@ -4530,13 +4311,6 @@ const styles = StyleSheet.create({
   filterChipTextActive: {
     fontFamily: font.semibold,
     color: color.onAccent,
-  },
-  filterRowHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 2,
   },
   /**
    * Add, and the menu beside it. A glyph, until it is doing something.
@@ -4561,15 +4335,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   optionalChevron: { ...type.small, fontSize: 12, color: color.inkFaint },
-  // The way out of renaming, drawn as the one thing on the row that is on.
-  stripEmpty: {
-    ...type.small,
-    fontSize: 11,
-    color: color.inkFaint,
-    paddingHorizontal: 2,
-    paddingVertical: 6,
-  },
-  // All, while renaming: there is no row behind it to rename.
 });
 
 function QuestionAspectsEditor({
@@ -4739,23 +4504,24 @@ function QuestionAspectsEditor({
    * choose a control they have to remember rather than one they can see.
    */
   /**
-   * One scale, drawn as the row of faces it will actually be answered by.
+   * One scale, drawn as one of the faces it will be answered by, and its name.
    *
    * A chip reading "+ Mood Scale" asked the writer to pick a control from
-   * memory. The scale is five faces on the check-in — see `FeelScale` — so the
-   * builder shows those five faces, and the row *is* the switch: tap anywhere
-   * on it to pin the scale to this question, tap again to take it off.
+   * memory, so the chip wore the scale's faces. All five of them, then, and
+   * the owner's call (30 Sep) was one: a single face says which scale it is,
+   * and five in a row made two chips the busiest thing on the form. The top
+   * of each scale, because it reads as the scale at its clearest — see
+   * `FeelScale` for all five, on the check-in where they are answered.
    *
-   * The faces are inert as faces here. Nothing is being answered while a
-   * question is being written, and a builder that let you pick a mood would be
-   * recording today's rather than describing tomorrow's question.
+   * The chip *is* the switch: tap it to pin the scale to this question, tap
+   * again to take it off. The face is inert here — nothing is being answered
+   * while a question is being written.
    */
   const scaleRow = (
     on: boolean,
     toggle: (next: boolean) => void,
     name: string,
-    faces: string[],
-    words: string[],
+    face: string,
   ) => (
     <Pressable
       onPress={() => toggle(!on)}
@@ -4768,21 +4534,12 @@ function QuestionAspectsEditor({
         pressed && styles.pressed,
       ]}
     >
-      <View style={aspectStyles.scaleHead}>
-        <Text style={[aspectStyles.scaleName, on && aspectStyles.scaleNameOn]} numberOfLines={1}>
-          {on ? '✓ ' : '＋ '}{name}
-        </Text>
-        <Text style={aspectStyles.scaleEnds}>
-          {words[0]} → {words[words.length - 1]}
-        </Text>
-      </View>
-      <View style={aspectStyles.scaleFaces}>
-        {faces.map((face, i) => (
-          <Text key={i} style={[aspectStyles.scaleFace, !on && aspectStyles.scaleFaceOff]}>
-            {face}
-          </Text>
-        ))}
-      </View>
+      {/* The face and the name, and nothing else. The two ends of the scale
+          in grey — "Rough → Great" — went too, 30 Sep: the face says it. */}
+      <Text style={[aspectStyles.scaleFace, !on && aspectStyles.scaleFaceOff]}>{face}</Text>
+      <Text style={[aspectStyles.scaleName, on && aspectStyles.scaleNameOn]} numberOfLines={1}>
+        {on ? '✓ ' : '＋ '}{name}
+      </Text>
     </Pressable>
   );
 
@@ -4790,8 +4547,8 @@ function QuestionAspectsEditor({
     <>
       <Text style={aspectStyles.subLabel}>ALSO PINNED TO THE ANSWER</Text>
       <View style={aspectStyles.scaleRowContainer}>
-        {scaleRow(!!withEmotion, onEmotionToggle, 'Mood', MOOD_FACES, MOOD_WORDS)}
-        {scaleRow(!!withEnergy, onEnergyToggle, 'Energy', ENERGY_FACES, ENERGY_WORDS)}
+        {scaleRow(!!withEmotion, onEmotionToggle, 'Mood', MOOD_FACES[MOOD_FACES.length - 1])}
+        {scaleRow(!!withEnergy, onEnergyToggle, 'Energy', ENERGY_FACES[ENERGY_FACES.length - 1])}
       </View>
     </>
   );
@@ -4948,7 +4705,7 @@ function QuestionAspectsEditor({
           activeFieldId === 'addOpt' && aspectStyles.addOptChipOn,
         ]}
       >
-        <TextInput
+        <VoiceField
           value={optionDraft}
           onChangeText={setOptionDraft}
           onFocus={() => setActiveFieldId('addOpt')}
@@ -5129,16 +4886,8 @@ function QuestionAspectsEditor({
               they are the same chips, and a form that lists them one way here
               and another way there makes you read the row twice. */}
           <FilterRail>
-            {/* Named "Energy (1–5)" rather than "Energy", because the block
-                below this row has a card called Energy and the two are not the
-                same control: that one is pinned *beside* an answer and lands
-                on the day, this one *is* the answer and lands on the record.
-                The five-point suffix also puts it beside Rating, which is the
-                other scale and the thing it is most often reached for
-                instead. See `energyAnswer`. */}
             {formatChip('text', 'Text / Voice')}
             {formatChip('rating', 'Rating (1–5)')}
-            {formatChip('energy', 'Energy (1–5)')}
             {formatChip('yesno', 'Yes / No')}
             {formatChip('choice', 'Custom Choices')}
             {(isChoiceActive || options.length > 0) && choiceChips}
@@ -5156,26 +4905,30 @@ function QuestionAspectsEditor({
               <Text style={aspectStyles.subLabel}>FOLLOW-UP QUESTIONS FOR YES / NO</Text>
               <View style={[aspectStyles.branchField, activeFieldId === 'yes' && aspectStyles.branchFieldActive]}>
                 <Text style={aspectStyles.branchLabel}>If answer is YES, ask:</Text>
-                <TextInput
+                <VoiceField
                   value={followUpYes ?? ''}
                   onChangeText={(val) => onFollowUpYesChange?.(val)}
                   onFocus={() => setActiveFieldId('yes')}
                   onBlur={() => setActiveFieldId(null)}
                   placeholder="e.g. How did it go? Write down or record..."
                   placeholderTextColor={color.inkFaint}
-                  style={[aspectStyles.branchInput, activeFieldId === 'yes' && aspectStyles.branchInputActive]}
+                  boxed="compact"
+                  rowStyle={activeFieldId === 'yes' && aspectStyles.branchInputActive}
+                  style={aspectStyles.branchInput}
                 />
               </View>
               <View style={[aspectStyles.branchField, activeFieldId === 'no' && aspectStyles.branchFieldActive]}>
                 <Text style={aspectStyles.branchLabel}>If answer is NO, ask:</Text>
-                <TextInput
+                <VoiceField
                   value={followUpNo ?? ''}
                   onChangeText={(val) => onFollowUpNoChange?.(val)}
                   onFocus={() => setActiveFieldId('no')}
                   onBlur={() => setActiveFieldId(null)}
                   placeholder="e.g. Why not? What got in the way?"
                   placeholderTextColor={color.inkFaint}
-                  style={[aspectStyles.branchInput, activeFieldId === 'no' && aspectStyles.branchInputActive]}
+                  boxed="compact"
+                  rowStyle={activeFieldId === 'no' && aspectStyles.branchInputActive}
+                  style={aspectStyles.branchInput}
                 />
               </View>
             </View>
@@ -5193,7 +4946,7 @@ function QuestionAspectsEditor({
                     return (
                       <View key={opt} style={[aspectStyles.branchField, isFocused && aspectStyles.branchFieldActive]}>
                         <Text style={aspectStyles.branchLabel}>If "{opt}" selected, ask:</Text>
-                        <TextInput
+                        <VoiceField
                           value={followUpMap?.[opt] ?? ''}
                           onChangeText={(text) =>
                             onFollowUpMapChange({
@@ -5205,7 +4958,9 @@ function QuestionAspectsEditor({
                           onBlur={() => setActiveFieldId(null)}
                           placeholder={`e.g. Details about ${opt}...`}
                           placeholderTextColor={color.inkFaint}
-                          style={[aspectStyles.branchInput, isFocused && aspectStyles.branchInputActive]}
+                          boxed="compact"
+                          rowStyle={isFocused && aspectStyles.branchInputActive}
+                          style={aspectStyles.branchInput}
                         />
                       </View>
                     );
@@ -5225,7 +4980,7 @@ function QuestionAspectsEditor({
               and the branches that read that, which is the order the flow
               runs in and the order it is now written in. */}
           <Text style={aspectStyles.subLabel}>STARTING QUESTION</Text>
-          <TextInput
+          <VoiceField
             value={startQuestion}
             onChangeText={(text) => onStartQuestionChange?.(text)}
             onFocus={() => setActiveFieldId('start')}
@@ -5234,10 +4989,9 @@ function QuestionAspectsEditor({
             placeholderTextColor={color.inkFaint}
             accessibilityLabel="The question this flow starts with"
             multiline
-            style={[
-              aspectStyles.startInput,
-              activeFieldId === 'start' && aspectStyles.branchInputActive,
-            ]}
+            boxed="compact"
+            rowStyle={activeFieldId === 'start' && aspectStyles.branchInputActive}
+            style={aspectStyles.startInput}
           />
           {/* Said once, where it can be acted on. A blank box with a label
               over it does not explain that the question above it is a name,
@@ -5266,7 +5020,6 @@ function QuestionAspectsEditor({
           <FilterRail>
             {rootFormatChip('text', 'Text / Voice')}
             {rootFormatChip('rating', 'Rating (1-5)')}
-            {rootFormatChip('energy', 'Energy (1-5)')}
             {rootFormatChip('yesno', 'Yes / No')}
             {rootFormatChip('choice', 'Custom Choices')}
             {(isChoiceActive || options.length > 0) && choiceChips}
@@ -5401,14 +5154,16 @@ function QuestionAspectsEditor({
                           is: a label over every closed step is the builder
                           repeating itself down the page. */}
                       {isActive && <Text style={aspectStyles.subLabel}>QUESTION ASK</Text>}
-                      <TextInput
+                      <VoiceField
                         value={step.question}
                         onChangeText={(text) => updateFlowStep(index, { question: text })}
                         onFocus={() => setActiveStepIndex(index)}
                         placeholder="e.g. How did it go?"
                         placeholderTextColor={color.inkFaint}
                         accessibilityLabel={`Follow-up ${stem}.${position + 1} wording`}
-                        style={[aspectStyles.branchInput, isActive && aspectStyles.branchInputActive]}
+                        boxed="compact"
+                        rowStyle={isActive && aspectStyles.branchInputActive}
+                        style={aspectStyles.branchInput}
                       />
 
                       {/* Only on the step in hand. Three format rows stacked
@@ -5423,7 +5178,6 @@ function QuestionAspectsEditor({
                               { id: 'text', label: 'Text / Voice' },
                               { id: 'yesno', label: 'Yes / No' },
                               { id: 'rating', label: 'Rating (1–5)' },
-                              { id: 'energy', label: 'Energy (1–5)' },
                             ].map((fmt) => {
                               const active = (step.responseFormat ?? 'text') === fmt.id;
                               return (
@@ -5550,6 +5304,9 @@ const aspectStyles = StyleSheet.create({
   },
   scaleCard: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space(2),
     paddingHorizontal: 10,
     paddingVertical: 9,
     borderRadius: radius.md,
@@ -5558,11 +5315,8 @@ const aspectStyles = StyleSheet.create({
     backgroundColor: color.surface,
   },
   scaleCardOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
-  scaleHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   scaleName: { ...type.small, fontSize: 12, color: color.ink, fontFamily: font.medium },
   scaleNameOn: { color: color.primaryInk, fontFamily: font.semibold },
-  scaleEnds: { ...type.small, fontSize: 10, color: color.inkFaint },
-  scaleFaces: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 6 },
   scaleFace: { fontSize: 20 },
   /** Off, the scale is still legible as a scale — just not attached. */
   scaleFaceOff: { opacity: 0.4 },
@@ -5585,35 +5339,13 @@ const aspectStyles = StyleSheet.create({
   branchField: { gap: 2, opacity: 0.9 },
   branchFieldActive: { opacity: 1 },
   branchLabel: { ...type.small, fontSize: 11, color: color.ink, fontFamily: font.medium },
-  branchInput: {
-    ...type.body,
-    fontSize: 12,
-    color: color.ink,
-    borderRadius: radius.sm,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
+  branchInput: { ...type.small, color: color.ink },
   /**
    * Taller and plainer than a follow-up's field, because it is not one.
    * It is the question the whole set opens with, and it reads as the top of
    * the flow rather than as the first of a list of equals.
    */
-  startInput: {
-    ...type.body,
-    fontSize: 14,
-    color: color.ink,
-    borderRadius: radius.sm,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    minHeight: 44,
-    textAlignVertical: 'top',
-  },
+  startInput: { ...type.body, minHeight: 44, textAlignVertical: 'top' },
   branchInputActive: {
     borderColor: color.primary,
   },

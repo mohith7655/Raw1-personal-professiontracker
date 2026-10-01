@@ -41,7 +41,7 @@ describe('the two scales on a night', () => {
 
     await fireEvent.press(screen.getByLabelText('Mood: Good'));
     await fireEvent.press(screen.getByLabelText('Energy: Low'));
-    await fireEvent.press(screen.getByText('Save changes'));
+    await fireEvent.press(screen.getByLabelText('Save changes'));
 
     expect(nightFeel()).toMatchObject({ mood: 4, energy: 2 });
   });
@@ -63,24 +63,24 @@ describe('the two scales on a night', () => {
     });
   });
 
-  it('leaves the night alone on Cancel', async () => {
+  it('leaves the night alone when closed without saving', async () => {
     const { onClose } = await openNight();
 
     await fireEvent.press(screen.getByLabelText('Mood: Good'));
-    await fireEvent.press(screen.getByText('Cancel'));
+    await fireEvent.press(screen.getByLabelText('Close without saving'));
 
-    // A Cancel that put back the note and kept the mood would be a button
+    // A close that put back the note and kept the mood would be a way out
     // that undoes only some of what you did.
     expect(nightFeel()?.mood).toBeUndefined();
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('wakes the Save button, which a night with no note could not', async () => {
+  it('wakes the Save tick, which a night with no note could not', async () => {
     await openNight();
-    expect(screen.getByText('Done')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Done')).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByLabelText('Energy: Max'));
-    expect(screen.getByText('Save changes')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Save changes')).toBeOnTheScreen();
   });
 
   it('takes a scale back off, since an answer given by accident needs a way out', async () => {
@@ -91,7 +91,7 @@ describe('the two scales on a night', () => {
 
     // Tapping the chosen face again clears it — see `FeelScale`.
     await fireEvent.press(screen.getByLabelText('Mood: Good'));
-    await fireEvent.press(screen.getByText('Save changes'));
+    await fireEvent.press(screen.getByLabelText('Save changes'));
 
     expect(nightFeel()?.mood).toBeUndefined();
     expect(nightFeel()?.energy).toBe(4);

@@ -1,7 +1,8 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Polyline, Rect } from 'react-native-svg';
-import { Blank, Card, Pill, StatGrid, type Stat } from './ui';
+import { Card } from './primitives';
+import { Blank, Pill, StatGrid, type Stat } from './ui';
 import { toast } from './Toast';
 import { dayKey, hoursLabel } from '../lib/date';
 import { band, baselineOf, heartRateForDisplay, readiness } from '../lib/health';

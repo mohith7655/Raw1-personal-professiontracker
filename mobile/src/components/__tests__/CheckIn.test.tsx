@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { CheckIn } from '../CheckIn';
 import { actions, getState, ideasFor, unloadStore } from '../../store';
@@ -35,23 +36,100 @@ async function openCheckIn() {
 
 const ideasToday = () => ideasFor(getState(), dayKey());
 
+/**
+ * A small popup first, growing as the answer fills in, full screen only when
+ * it needs the room — the owner's call, made more than once.
+ *
+ * If the middle stretched to fill the screen again, one question and one empty
+ * line would open as a whole page. If a tap outside closed the real check-in,
+ * a stray thumb would throw away every answer half typed.
+ */
+describe('CheckIn — how big it opens', () => {
+  it('is as tall as what it asks, and gives way to scrolling only at the screen’s height', async () => {
+    await openCheckIn();
+
+    const body = StyleSheet.flatten(screen.getByTestId('check-in-body').props.style);
+    expect(body.flexGrow).toBe(0);
+    expect(body.flexShrink).toBe(1);
+  });
+
+  it('closes on a tap outside, as Not now does', async () => {
+    const onDismiss = jest.fn();
+    await render(<CheckIn prompts={[IDEA]} onDone={jest.fn()} onDismiss={onDismiss} onStopAsking={jest.fn()} />);
+
+    // The owner's call, 30 Sep: a sheet with a grip is pulled or tapped away.
+    await fireEvent.press(screen.getByLabelText('Close'));
+    expect(onDismiss).toHaveBeenCalled();
+  });
+});
+
+const SLEEP: Prompt = { id: 'sleep', question: 'How did you sleep?', domain: 'personal', type: 'sleep' };
+
+/**
+ * The sleep question, typed or said.
+ *
+ * Two boxes for the numbers and the answer row under them with its
+ * microphone: a night said in words fills whichever box is empty, and the
+ * words are kept on the night. If this stopped holding, the only way to
+ * answer would be to type two numbers into boxes that did not look like
+ * boxes — which is how it was, 30 Sep.
+ */
+describe('CheckIn — how you slept', () => {
+  it('fills the empty boxes from a night said in words, and keeps the words', async () => {
+    const onDone = jest.fn();
+    await render(<CheckIn prompts={[SLEEP]} onDone={onDone} onDismiss={jest.fn()} onStopAsking={jest.fn()} />);
+
+    await fireEvent.changeText(screen.getByPlaceholderText(/Or say it/), 'seven and a half hours, two deep, woke once');
+
+    expect(screen.getByLabelText('Hours, in hours').props.value).toBe('7.5');
+    expect(screen.getByLabelText('Deep, in hours').props.value).toBe('2');
+
+    await fireEvent.press(screen.getAllByLabelText('Done').at(-1)!);
+    const night = getState().nights.find((n) => n.date === dayKey())!;
+    expect(night).toMatchObject({ total: 7.5, deep: 2, aside: 'seven and a half hours, two deep, woke once' });
+  });
+
+  it('never overwrites a number that was typed', async () => {
+    await render(<CheckIn prompts={[SLEEP]} onDone={jest.fn()} onDismiss={jest.fn()} onStopAsking={jest.fn()} />);
+
+    await fireEvent.changeText(screen.getByLabelText('Hours, in hours'), '6');
+    await fireEvent.changeText(screen.getByPlaceholderText(/Or say it/), 'eight hours');
+
+    expect(screen.getByLabelText('Hours, in hours').props.value).toBe('6');
+  });
+});
+
 describe('CheckIn — nothing happened', () => {
+  it('keeps progress visible at the foot and updates it as answers are entered', async () => {
+    await openCheckIn();
+    const progress = screen.getByLabelText('Check-in progress');
+    expect(progress.props.accessibilityValue).toEqual({ min: 0, max: 1, now: 0 });
+
+    await fireEvent.press(screen.getByLabelText('Answer: Nothing'));
+
+    expect(screen.getByLabelText('Check-in progress').props.accessibilityValue).toEqual({
+      min: 0,
+      max: 1,
+      now: 1,
+    });
+  });
+
   it('starts with the question unanswered', async () => {
     await openCheckIn();
-    expect(screen.getByText('0 of 1 answered')).toBeOnTheScreen();
+    expect(screen.getByText(/· 0 answered$/)).toBeOnTheScreen();
   });
 
   it('counts Nothing as an answer', async () => {
     await openCheckIn();
     await fireEvent.press(screen.getByLabelText('Answer: Nothing'));
 
-    expect(screen.getByText('1 of 1 answered')).toBeOnTheScreen();
+    expect(screen.getByText(/· 1 answered$/)).toBeOnTheScreen();
   });
 
   it('files Nothing as the answer at Done', async () => {
     const { onDone } = await openCheckIn();
     await fireEvent.press(screen.getByLabelText('Answer: Nothing'));
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     expect(ideasToday().map((i) => i.text)).toEqual(['Nothing']);
     expect(onDone).toHaveBeenCalled();
@@ -61,10 +139,51 @@ describe('CheckIn — nothing happened', () => {
     await openCheckIn();
     await fireEvent.press(screen.getByLabelText('Skip this question for today'));
 
-    expect(screen.getByText('0 of 1 answered')).toBeOnTheScreen();
+    expect(screen.getByText(/· 0 answered$/)).toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
     expect(ideasToday()).toEqual([]);
+  });
+
+  /**
+   * The check-in opens on everything due at once, and Done used to mark all of
+   * it dealt with. Answer one of six and the other five left the outstanding
+   * list without a word of them being filed — the exact failure that list
+   * exists to prevent, and silent, since what vanished is what you had not got
+   * to yet.
+   */
+  it('leaves a question nobody touched still waiting', async () => {
+    const onDone = jest.fn();
+    const second: Prompt = {
+      id: 'second',
+      question: 'Anything else worth keeping?',
+      domain: 'personal',
+      type: 'idea',
+    };
+    await render(
+      <CheckIn
+        prompts={[IDEA, second]}
+        onDone={onDone}
+        onDismiss={jest.fn()}
+        onStopAsking={jest.fn()}
+      />,
+    );
+
+    // One answered, one never opened.
+    await fireEvent.press(screen.getByLabelText('Answer: Nothing'));
+    await fireEvent.press(screen.getByLabelText('Done'));
+
+    const marks = getState().answered[dayKey()] ?? [];
+    expect(marks).toContain('idea');
+    expect(marks).not.toContain('second');
+  });
+
+  it('marks a question that was refused, so Skip still means no', async () => {
+    await openCheckIn();
+    await fireEvent.press(screen.getByLabelText('Skip this question for today'));
+    await fireEvent.press(screen.getByLabelText('Done'));
+
+    expect(getState().answered[dayKey()] ?? []).toContain('idea');
   });
 
   it('drops the Nothing button once something has been written', async () => {
@@ -77,7 +196,7 @@ describe('CheckIn — nothing happened', () => {
     // Nothing is the shorthand for a blank, so it has no business sitting next
     // to a filled-in field.
     expect(screen.queryByLabelText('Answer: Nothing')).not.toBeOnTheScreen();
-    expect(screen.getByText('1 of 1 answered')).toBeOnTheScreen();
+    expect(screen.getByText(/· 1 answered$/)).toBeOnTheScreen();
   });
 });
 
@@ -138,7 +257,7 @@ describe('CheckIn — a question that is already filed', () => {
     const { health, tasks } = filed();
     await openFiled([health.id, tasks.id]);
     await fireEvent.press(screen.getByLabelText('Answer: Nothing'));
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     expect(ideasToday()[0]?.tagIds).toEqual([health.id, tasks.id]);
   });
@@ -150,7 +269,7 @@ describe('CheckIn — a question that is already filed', () => {
     // The first edit used to start from a blank draft and drop the labels the
     // picker was showing.
     await fireEvent.press(screen.getByLabelText('Answer: Nothing'));
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     expect(ideasToday()[0]?.tagIds).toContain(tasks.id);
   });
@@ -170,7 +289,7 @@ describe('CheckIn — a question that is already filed', () => {
     const { health, tasks } = filed();
     await openFiled([health.id, tasks.id]);
     await fireEvent.press(screen.getByLabelText('Answer: Nothing'));
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     // What the row shows is what gets filed. Nothing on this page can move it,
     // so the two cannot disagree.

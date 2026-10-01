@@ -293,7 +293,7 @@ describe('templates on the ring', () => {
   const named = () => dialSeats(getState().dial, getState().templates).map((seat) => seat.label);
 
   const write = (label: string) => {
-    const template = actions.addTemplate(label, 'meeting')!;
+    const template = actions.addTemplate(label)!;
     actions.addTemplateQuestion(template.id, 'What moved yesterday?');
     return template;
   };
@@ -309,7 +309,7 @@ describe('templates on the ring', () => {
   it('leaves out a template with nothing to ask', async () => {
     // A run of one ends the moment it opens, and a seat that flashes a screen
     // and files nothing reads as the dial being broken.
-    actions.addTemplate('Empty', 'idea');
+    actions.addTemplate('Empty');
     await open();
 
     expect(named()).not.toContain('Empty');

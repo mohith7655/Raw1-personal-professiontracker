@@ -6,7 +6,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
   type ViewStyle,
 } from 'react-native';
@@ -24,9 +23,12 @@ import {
 } from '../places';
 import { actions, getState } from '../store';
 import { MOOD_FACES, MOOD_WORDS } from '../types';
+import { ActionPill } from './ActionPill';
 import { FeelScale } from './FeelScale';
+import { PillRow } from './PillRow';
 import { color, font, hairline, lift, radius, type } from '../theme';
 import { toast } from './Toast';
+import { VoiceField } from './VoiceField';
 
 /**
  * The gym's two questions, where somebody can actually see them.
@@ -248,34 +250,25 @@ export function WorkoutNudge({
               onChange={setFeel}
             />
 
-            <TextInput
+            <VoiceField
               value={note}
               onChangeText={setNote}
               placeholder="What you did, how it felt — optional"
               placeholderTextColor={color.inkFaint}
               multiline
               accessibilityLabel="A note about the workout"
+              boxed
               style={styles.note}
             />
 
-            <View style={styles.sheetRow}>
-              <Pressable
+            <PillRow>
+              <ActionPill
+                kind="cancel"
                 onPress={() => void drop()}
-                accessibilityRole="button"
                 accessibilityLabel="Do not file this workout"
-                style={({ pressed }) => [styles.skip, pressed && styles.pressed]}
-              >
-                <Text style={styles.skipText}>Skip</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void file()}
-                accessibilityRole="button"
-                accessibilityLabel="File the workout"
-                style={({ pressed }) => [styles.save, pressed && styles.pressed]}
-              >
-                <Text style={styles.saveText}>File it</Text>
-              </Pressable>
-            </View>
+              />
+              <ActionPill onPress={() => void file()} accessibilityLabel="File the workout" />
+            </PillRow>
           </View>
         </View>
       </Modal>
@@ -347,32 +340,5 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   sheetTitle: { ...type.body, fontFamily: font.semibold, color: color.ink },
-  note: {
-    minHeight: 84,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    padding: 12,
-    textAlignVertical: 'top',
-    ...type.body,
-    color: color.ink,
-  },
-  sheetRow: { flexDirection: 'row', gap: 10 },
-  skip: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderRadius: radius.lg,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  skipText: { ...type.small, fontFamily: font.semibold, color: color.inkSoft },
-  save: {
-    flex: 2,
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderRadius: radius.lg,
-    backgroundColor: color.primary,
-  },
-  saveText: { ...type.small, fontFamily: font.semibold, color: color.card },
+  note: { ...type.body, minHeight: 84, textAlignVertical: 'top', color: color.ink },
 });

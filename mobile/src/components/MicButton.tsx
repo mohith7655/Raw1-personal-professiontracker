@@ -1,11 +1,12 @@
 import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import React from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path, Rect } from 'react-native-svg';
 import { transcribe } from '../ai';
 import { whyUnheard } from '../lib/heard';
-import { color, hairline, radius, type } from '../theme';
+import { color, font, hairline, radius, type } from '../theme';
 import { closeMic, MAX_SECONDS, openMic, readClip } from '../voice';
+import { MicGlyph } from './MicGlyph';
+import { StopGlyph } from './StopGlyph';
 import { toast } from './Toast';
 
 type Phase = 'idle' | 'recording' | 'transcribing';
@@ -18,12 +19,16 @@ type Phase = 'idle' | 'recording' | 'transcribing';
  * place in the app that shows a wait. It never blocks typing: the transcript
  * is appended to the draft, which stays fully editable.
  */
+/** The `iconOnly` microphone's target, across and high — see `VoiceField`'s box. */
+export const MIC_TARGET = 36;
+
 export function MicButton({
   onText,
   onOpen,
   onLive,
   disabled,
   label = 'Speak',
+  iconOnly = false,
 }: {
   onText: (text: string) => void;
   /**
@@ -48,6 +53,20 @@ export function MicButton({
   disabled?: boolean;
   /** Suppressed while recording, where the elapsed count matters more. */
   label?: string;
+  /**
+   * Just the microphone, quiet: the glyph in the accent's ink on no ground,
+   * for the side of a text field — see `VoiceField`, which puts one beside
+   * every field a sentence can go in, or inside its box where it is one.
+   *
+   * Quiet because there are many of them. A filled circle is right where the
+   * microphone is the page's one verb (`TalkField`); beside every field of a
+   * form it would be a column of blue discs louder than the form. The word
+   * goes on the accessibility label — a button reading "Say it" under a box
+   * you would say it into was the widest thing on the night sheet. The
+   * countdown still shows while recording, on the state colour, because the
+   * ceiling is the one thing the glyph cannot tell you.
+   */
+  iconOnly?: boolean;
 }) {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const status = useAudioRecorderState(recorder, 250);
@@ -145,44 +164,55 @@ export function MicButton({
   };
 
   const busy = phase === 'transcribing';
+  const live = phase === 'recording';
+
+  if (iconOnly) {
+    return (
+      <Pressable
+        onPress={press}
+        disabled={disabled || busy}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !!(disabled || busy), busy }}
+        accessibilityLabel={live ? 'Stop recording' : busy ? 'Transcribing' : label}
+        style={({ pressed }) => [
+          styles.round,
+          live && styles.roundLive,
+          (disabled || busy) && styles.btnDim,
+          pressed && styles.pressed,
+        ]}
+      >
+        {live ? (
+          <>
+            <Animated.View style={{ opacity: pulse }}>
+              <StopGlyph size={17} tint={color.onAccent} />
+            </Animated.View>
+            <Text style={styles.roundCount}>{countdown(seconds)}</Text>
+          </>
+        ) : (
+          <MicGlyph size={19} tint={color.primaryInk} weight={1.9} />
+        )}
+      </Pressable>
+    );
+  }
 
   return (
     <Pressable
       onPress={press}
       disabled={disabled || busy}
       accessibilityRole="button"
-      accessibilityLabel={
-        phase === 'recording' ? 'Stop recording' : busy ? 'Transcribing' : 'Record an entry'
-      }
-      style={[
-        styles.btn,
-        phase === 'recording' && styles.btnLive,
-        (disabled || busy) && styles.btnDim,
-      ]}
+      accessibilityLabel={live ? 'Stop recording' : busy ? 'Transcribing' : 'Record an entry'}
+      style={[styles.btn, live && styles.btnLive, (disabled || busy) && styles.btnDim]}
     >
-      {phase === 'recording' ? (
+      {live ? (
         <Animated.View style={{ opacity: pulse }}>
-          <Svg width={12} height={12} viewBox="0 0 12 12">
-            <Rect x={0} y={0} width={12} height={12} fill={color.onAccent} />
-          </Svg>
+          <StopGlyph size={16} tint={color.onAccent} />
         </Animated.View>
       ) : (
-        <Svg width={14} height={14} viewBox="0 0 24 24">
-          <Path
-            d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3"
-            stroke={color.ink}
-            strokeWidth={1.25}
-            fill="none"
-          />
-        </Svg>
+        <MicGlyph size={15} tint={color.ink} weight={1.7} />
       )}
 
-      <Text style={[styles.label, phase === 'recording' && styles.labelLive]}>
-        {phase === 'recording'
-          ? `${countdown(seconds)} · Stop`
-          : busy
-            ? 'Transcribing'
-            : label}
+      <Text style={[styles.label, live && styles.labelLive]}>
+        {live ? `${countdown(seconds)} · Stop` : busy ? 'Transcribing' : label}
       </Text>
     </Pressable>
   );
@@ -225,16 +255,6 @@ function usePulse(active: boolean) {
   return value;
 }
 
-/** Sits under an input as a full-width alternative to typing. */
-export function MicRow({ onText, disabled }: { onText: (text: string) => void; disabled?: boolean }) {
-  return (
-    <View style={styles.row}>
-      <MicButton onText={onText} disabled={disabled} />
-      <Text style={styles.hint}>or type it</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   btn: {
     flexDirection: 'row',
@@ -248,9 +268,22 @@ const styles = StyleSheet.create({
   },
   btnLive: { backgroundColor: color.primary, borderColor: color.primary },
   btnDim: { opacity: 0.55 },
+
+  /** `iconOnly`: a 36-point target with nothing drawn but the glyph. */
+  round: {
+    minWidth: MIC_TARGET,
+    height: MIC_TARGET,
+    borderRadius: MIC_TARGET / 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  /** Listening: the circle in the state colour, widened for the countdown. */
+  roundLive: { backgroundColor: color.overdue, paddingHorizontal: 12 },
+  roundCount: { ...type.small, fontFamily: font.semibold, color: color.onAccent },
+  /** Nothing to fade on a bare glyph, so the press sinks a well under it. */
+  pressed: { backgroundColor: color.sunken },
   label: { ...type.eyebrow, color: color.inkSoft },
   labelLive: { color: color.onAccent },
-
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  hint: { ...type.small, color: color.inkSoft },
 });

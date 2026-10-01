@@ -20,9 +20,10 @@ description of real work rather than as advice.
 | `mobile/src/components/` | anything two screens share |
 | `mobile/src/lib/` | pure logic, no React, tested directly |
 | `mobile/src/theme.ts` | every colour, radius, font and shadow in the app |
+| [Horizon design system](https://claude.ai/artifact/V4v7yzKM53nKszjPJLsHy7) | `theme.ts`, the shared components and the glyphs as a browsable reference, with the rules for using them — a hand-kept mirror, see rule 7 |
 | `mobile/src/store.ts` | the journal itself, and the only thing that writes it |
 | `netlify/functions/` | the AI proxy in production |
-| `server/server.js` | the same proxy for local dev — a hand-kept mirror |
+| `server/server.js` | the same proxy for local dev — its plumbing a hand-kept mirror, its prompts read from `netlify/functions/lib/ai.mjs` |
 | `supabase/schema.sql` | the cloud mirror of the journal |
 
 Two commands, both from the repo root, and both have to pass before anything is
@@ -42,16 +43,26 @@ writing against an Expo API rather than recalling how it used to work.
 
 **Grep before you write.** The thing you are about to build usually exists.
 `DueSheet` is the deadline, everywhere one is set; `FilingPicker` is where an
-entry files; `Talk` holds the vocabulary both talking screens use; `fileEntry`
-is what an answer becomes. A second one of any of these is not a new feature, it
-is a fork.
+entry files; `PlaceField` is where an entry's place is set, its map
+`PlacePicker`; `Talk` holds the vocabulary both talking screens use; `fileEntry`
+is what an answer becomes; `ActionPill` in a `PillRow` is how a sheet ends — a
+tick to keep, a bin to throw away, a cross to leave, centred, with the words on
+the accessibility label rather than on a full-width bar. `VoiceField` is a text
+field — the owner's call is that anything a sentence can be typed into can be
+said into, so it carries its microphone beside it — inside it, where the field
+is drawn as a box (`boxed`, the owner's call of 1 Oct: never a border on the
+field with the microphone standing outside it); a bare `TextInput` is for a
+number, a date, a time, an email or a password, and nothing else. A second one
+of any of these is not a new feature, it is a fork.
 
 **A copy needs a reason written next to it.** Sometimes two runtimes force a
-mirror — `server/server.js` deliberately mirrors `netlify/functions/lib/ai.mjs`
+mirror — `server/server.js` mirrors the plumbing of `netlify/functions/lib/ai.mjs`
 so local dev and production behave alike. That is allowed. What is not allowed
 is leaving the mirror unguarded: name in a comment what keeps the two in step,
-and add a test that fails when they part. Without one they part silently —
-`ASSISTANT_SYSTEM` already has.
+and add a test that fails when they part. Without one they part silently — the
+assistant's prompt did, until 30 Sep, when the local server stopped keeping its
+own prompts and began reading production's (`proxyPrompts.test.ts`). Where one
+side can read the other, do that instead of copying.
 
 **A constant said twice is a constant that will disagree.** Which kinds can owe
 a deadline was written out three times before it moved into `lib/fileEntry.ts`.
@@ -85,15 +96,44 @@ dashboards and by `CalendarScreen` + `DayDetail` — and both are still here, ov
 a thousand lines of screens nothing can open, still being edited by people who
 think they matter.
 
-**Do not inline a copy of a shared component.** `QuestionsScreen` imports
-`TriggerBuilder`, `PlaceFields` and `WhenKind`, renders none of them, and builds
+**Do not inline a copy of a shared component.** `QuestionsScreen` imported
+`TriggerBuilder`, `PlaceFields` and `WhenKind`, rendered none of them, and built
 its own pickers instead — leaving the import as a fossil pointing at the
-component it replaced. Either use the shared one, improve the shared one, or
-delete it. Never all three at once.
+component it replaced, until all three were deleted on 30 Sep. Either use the
+shared one, improve the shared one, or delete it. Never all three at once.
 
 **Check the routing table before adding a screen.** Two pages that answer the
 same question is the most expensive kind of duplication here, because each one
 teaches the person a different way to do the same thing.
+
+**Ask one question at a time.** Show only the current unanswered prompt; a
+previous answer may stay visible as context. Keep free-text answers in the
+compact inline layout used by [Samsung Reminder](https://galaxystore.samsung.com/detail/com.samsung.android.app.reminder):
+a status circle, an unboxed field and a trailing check. Optional follow-ups
+appear as separate steps instead of being stacked under the current question.
+The field starts at one line and grows with what is typed.
+
+**A popup starts small and grows.** The owner's call, said more than once
+(30 Sep): a popup opens as tall as what is in it, grows as its details are
+filled in, and reaches full screen only when it needs the room — then scrolls
+inside. Never a full-screen page for one question and one empty line. The
+check-in is a `BottomSheet` sized this way, with its progress and actions at
+the sheet's foot; nothing in a sheet's middle may stretch (`flex: 1`,
+`flexGrow`) to fill the screen. The conversation sheets — the interview and
+the assistant — run edge to edge and are pulled to the size wanted (1 Oct):
+up to fill the screen, down to their own size, down again to close, by the
+grip or the header (`ConversationSheet`, `SheetPull`).
+
+**Icons first, minimal text.** The owner's call (30 Sep), for every screen from
+now on: a control is a glyph, a chip or a number, not a sentence. No
+explanatory paragraphs on a form — no "Getting to the office starts the
+clock…" under a picker — and no section heading that repeats the control
+under it. What a control does goes on its `accessibilityLabel`, where a screen
+reader finds it and it costs no room. A heading is one or two words, or a
+glyph; a note is a few words at most, and only where the screen would
+otherwise be wrong. Modern and compact over explained: if a layout needs a
+paragraph to be understood, change the layout. The doc comments in the code
+are where the reasons live — see rule 5.
 
 ---
 
@@ -198,6 +238,25 @@ rot is spreading now in the scrims (four values for one black) and in pressed
 states (`0.6`, `0.7`, `0.75`, `0.85` for one press). If a value repeats in three
 files, it is a token.
 
+Page and form geometry uses the semantic spacing in `theme.ts`'s `layout`:
+16px page gutters, a 12px page start and section rhythm, and 8px control gaps.
+Compact fields grow with their text rather than reserving a large empty box;
+long answers scroll inside the field once it reaches half the viewport.
+
+**Read the design system before you style anything.** The
+[Horizon design system](https://claude.ai/artifact/V4v7yzKM53nKszjPJLsHy7) is
+`theme.ts` with its reasons attached: every token by its code name, the shared
+components with their props, the glyphs, the page and sheet layouts, and a list
+of patterns in the code not to copy. Its README opens with a ten-point list;
+run it before adding a style. Where it and `theme.ts` disagree, `theme.ts` wins
+and the design system is stale.
+
+It is a hand-kept mirror, and no test can reach it — it lives on the owner's
+claude.ai account, not in this repo. So the change that edits `theme.ts`, a
+shared component's props, or a glyph also updates the design system, the same
+way a screen change updates the README. A tool that cannot open the link
+follows this file and `theme.ts`, which say the same thing.
+
 ---
 
 ## 8. Docs are part of the change
@@ -226,16 +285,98 @@ because it is trusted.
 
 ---
 
+## 10. Filing comes first, and there is only one of it
+
+The owner's call, and it holds on every screen.
+
+**Filing first, above the title, on one row.** Every form that writes or
+edits an entry, or sets up something that files one (a template, a routine,
+a place, a reminder), opens with the shared filing control. It goes above the
+title, above even the sheet's own header, and only then come the title, the
+words, the questions and the tools. The one other place it may stand is on
+the title's own line, in the header beside it (`ScreenHeader`'s `beside`) —
+the owner's call for the interview sheet, 29 Sep, so a small sheet does not
+spend two rows on one line's work. Either way nothing but the title comes
+before it. The control is one row: the categories,
+and once one is picked, its tags beside it on that same row. Never a second
+Tags row under the Categories. The one exception is the title's line: there
+the category stays beside the title and its tags go on the header's line
+below it, the header's full width (`FilingPicker`'s `tagsBelow`) — the owner's
+call, 30 Sep, because a third of a phone held two tags and hid the rest. The
+tags wait for the category; nothing else waits. Never hide the row in a drawer
+or a folded header, and never make it wait for a title.
+
+- **The rest fades until it is filed.** Wrap everything after the filing in
+  `AfterFiling`. It draws the rest at `opacity.waiting` until `filingDone`
+  says a category and a tag are chosen (or a category alone, when the journal
+  has no tag to give). Faded, never locked: an entry nobody filed is still
+  filed under nothing. Read-only filing (a check-in answer that files as its
+  question does) and filters use the picker without the fade, because there
+  is nothing to choose or nothing being filed.
+- **One control.** `FilingPicker` draws category and tag choice everywhere,
+  filters included. `EntryFiling` adapts a flat list of saved tag ids to it.
+  Nothing else draws a category or tag picker; `CategoryPicker` and `TagRow`
+  were second ones and are gone. The one other way a tag goes on is `#`
+  typed in the words (the owner's call, 1 Oct): a `VoiceField` given the
+  record's filing (`tagging`) offers labels under itself (`HashRail`) and
+  puts the one picked on that same filing, where the picker shows it and
+  takes it off. It never offers a category.
+- **Sleep is fixed to Health / #sleep.** Nights do not ask for filing: their
+  category and tag are set on creation, restored on import, and legacy sleep
+  records are corrected on load. The read-only labels still use `EntryFiling`.
+- **No second set of categories.** A row of kind pills (Idea / Task / Meeting /
+  Meal / Person) or Personal / Professional tabs on a capture form reads as a
+  second set of categories, and in practice it was one. Whatever opens the form
+  (a seat on the dial, Custom, a template, Log sleep) says which kind it is,
+  and the form does not ask again. Words go to the one typed composer;
+  `SleepMoodCapture` takes only the two kinds that are not a sentence.
+  Correcting a kind the assistant sorted, and the one "file this as a task"
+  toggle, are not filing and may stay.
+- **Asked once.** Filing is picked on the picker, never asked for as well. The
+  Assistant's runs used to end on "Which category?" and "And which tags?" with
+  the picker for both already on screen; neither a question nor a slash command
+  asks for filing now, and an entry nobody filed is filed under nothing, as it
+  is in the composer.
+- **No attached-tasks drawer.** A task is its own record with its own deadline,
+  made from an entry through "make a task out of this". It is never a list
+  hanging off another entry's form.
+- When a filing control is replaced, delete the old one in the same change:
+  its state, handlers, styles, tests, and every rule or README line that
+  describes it.
+
+Categories and tags are drawn the same way on every screen:
+
+- **A category** shown anywhere, or chosen in a picker, is a **solid pill in its
+  own colour**, with its icon and its bare name (`Health`) in `color.onAccent`.
+  The fill is `solid(tag.color)` from `theme.ts`.
+- **A tag** is **its icon and its hashed name (`#meal`) in its own colour, with
+  no background**. Never a fill or a wash, not even when chosen. In a picker, a
+  chosen tag may add a hairline outline in its colour, and nothing more.
+- A category or tag that is merely **on offer** in a picker keeps that picker's
+  quiet unchosen look. That is how you can see which one is chosen.
+- Read-only filing goes through `components/TagWord.tsx`: `heading` for a
+  category, nothing for a tag. Do not hand-draw an icon and a word again.
+- Every icon shows. A category or tag without its icon beside it is a bug.
+
+---
+
 ## Before you call it done
 
 1. Did I grep for an existing one before writing a new one?
 2. If it is a page — is it in the `Screen` union in `App.tsx`?
 3. Did I delete what this replaces, along with its test and its doc comment?
 4. Any imports, exports or files this left with no caller?
-5. Raw hexes, radii or opacities that should be tokens?
+5. Raw hexes, radii, font sizes, spacing or opacities that should be tokens?
+   Did I run the design system's ten-point list?
 6. `npm --prefix mobile run typecheck` and `npm --prefix mobile test` — both
    run, both reported honestly?
-7. Does the README still describe the app I just changed?
+7. Does the README still describe the app I just changed? If I touched
+   `theme.ts`, a shared component's props or a glyph, does the design system?
+8. Is filing the first thing on the form, above the title (or on its line,
+   beside it, through `ScreenHeader`'s `beside`), through the shared
+   picker, with the rest behind `AfterFiling` and no kind tabs posing as
+   categories? Any category drawn without its solid fill, or any tag drawn
+   with one?
 
 ---
 
@@ -244,30 +385,15 @@ because it is trusted.
 A worklist, not a permanent record. Delete each row as it is fixed; when the
 table is empty, delete the table.
 
-### Dead — reachable from nothing (1,839 lines)
-
-| File | Lines | Why it is dead |
-| --- | --- | --- |
-| `mobile/src/screens/CalendarTab.tsx` | 521 | superseded by `CalendarScreen` + `DayDetail`; no import anywhere |
-| `mobile/src/screens/Overview.tsx` | 502 | superseded by `PersonalDashboard` / `ProfessionalDashboard`; named only in a comment in `notify.ts` |
-| `mobile/src/components/TagManager.tsx` | 519 | superseded by `TagsScreen`; imported only by its own test |
-| `mobile/src/components/__tests__/TagManager.test.tsx` | 104 | the alibi above |
-| `mobile/src/components/SegmentedTabs.tsx` | 132 | named only in a comment in `BottomNav.tsx` |
-| `mobile/src/components/Ring.tsx` | 61 | no reference at all |
-
-Dead within a live file: `TriggerBuilder`, `PlaceFields` and `WhenKind` in
-`components/TriggerBuilder.tsx` are rendered nowhere — only the helpers
-(`placeLine`, `defaultLabel`, `emptyPlaceWhen`, `placeReady`) are used, by
-`QuestionsScreen`. `MicRow` in `components/MicButton.tsx` has no caller.
-
 ### Duplication
 
 | What | Where | Cost |
 | --- | --- | --- |
-| **Nine AI system prompts held twice** | `server/server.js` ↔ `netlify/functions/lib/ai.mjs` | eight are still identical; **`ASSISTANT_SYSTEM` has already drifted** — 3,975 chars locally against 4,921 in production. Production knows a `log` act that local dev has never heard of, and local dev still offers a `note` act production dropped. Anyone testing the assistant against `node server/server.js` is testing a different assistant from the one that ships. |
-| **Eleven hand-rolled bottom sheets** | `DueSheet`, `EntryActions`, `MoreMenu`, `NotificationsSheet`, `ResponsesSheet`, `Select`, `TagManager`, `TalkTools`, `TimePicker`, `TimePicker.web`, `UniversalCapture` — and four more draw a scrim without a grip | four scrim colours for one black: `rgba(17,24,39,0.35)` ×6, `rgba(17,24,39,0.42)` ×3, the same value respaced ×1, `rgba(15,23,42,0.45)` ×1 |
+| **Five hand-rolled bottom sheets** | `MoreMenu`, `Select`, `SleepMoodCapture`, `TimePicker`, `TimePicker.web` — `DueSheet`, `EntryActions`, `NotificationsSheet` and `ResponsesSheet` have moved onto `BottomSheet` | five scrim colours for one black, beside the `color.modalScrim` token that already exists: `rgba(17,24,39,0.35)` ×4, `rgba(17,24,39,0.42)` ×1, `rgba(15,23,42,0.35)` ×1, `rgba(15,23,42,0.45)` ×1, `rgba(15,23,42,0.55)` ×1 |
 | **Parallel state machines** | `lib/intake.ts` (995) and `lib/sorted.ts` (636) | same surface — `withCategory`, `withTags`, `peopleNamed`, `entriesOf`, `blocking`, `toggleTag` — and `withTags` is the same three lines over two container shapes. Either share the parts that are genuinely the same, or write at the top of both why they cannot be. |
 | **Four pressed opacities** | app-wide | `0.7` ×20, `0.6` ×17, `0.75` ×7, `0.85` ×1 — one token |
+| **Type off the scale** (29 Sep) | app-wide; worst `QuestionsScreen` (77), `CheckInTimeline` (43), `TimelineScreen` (28) | about 400 inline `fontSize` values beside or instead of a `type.*` style — `11` ×99, `12` ×98, `10` ×56, `13` ×34, `14` ×30. The scale has no 10, 11, 12 or 13: either those sizes earn a place in `type`, or they move to the nearest style. |
+| **Spacing as literals** (29 Sep) | app-wide | `space()` has no callers. Scroll views clear the tab bar with `120` (the dashboards, Insights) or `160` (Timeline) where `insets.bottom + nav.scrollClearance` exists. |
 
 ### Hygiene
 
@@ -281,3 +407,16 @@ Dead within a live file: `TriggerBuilder`, `PlaceFields` and `WhenKind` in
 - **`tsconfig.json` has no `noUnusedLocals`.** Turn it on once the two items
   above are cleared, or this section grows back.
 - **README drift** — see rule 8.
+- **Five text fields with no microphone yet** (29 Sep). They save on blur or
+  keep no state of their own, so a microphone beside them would blur the field
+  and file it before the words arrived: the day-part name in `CheckInTimeline`
+  and a question in `TemplatesScreen` (uncontrolled, saved on end-editing), and
+  the reminder name in `AccountScreen`, the time name in `TriggersScreen` and
+  the inline idea in `ProfessionalHorizon` (saved on blur). Each wants a draft
+  held in state and saved on Done, then a `VoiceField`.
+- **The app icons are Expo's template art** (29 Sep). `mobile/assets/icon.png`,
+  the adaptive set, `splash-icon.png` and `favicon.png` are unchanged since
+  the first commit — a blue chevron and a ring grid, not an RA1 mark — and the
+  app answers to three names: RA1 Life on screen, Personal Tracker in
+  `app.json` and on the sign-in screen, Horizon in the build files. The owner's
+  call; until then, don't use the icons as a logo inside the app.

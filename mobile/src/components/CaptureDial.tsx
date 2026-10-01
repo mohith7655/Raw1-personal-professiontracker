@@ -11,27 +11,19 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Prompt } from '../lib/prompts';
-import { accentOf, color, font, hairline, lift, radius, type } from '../theme';
+import { accentOf, color, font, hairline, lift, radius, solid, type } from '../theme';
+import { TagGlyph } from './TagGlyph';
 import { useStore } from '../store';
-import {
-  ASK_H,
-  ASK_W,
-  FROM,
-  MAX_ASKS,
-  SEAT_H,
-  TO,
-  askRadiusFor,
-  cornerBottom,
-  ringRadiusFor,
-  seatWidthFor,
-  spotOn,
-} from '../lib/dialLayout';
+import { menuBottom } from '../lib/dialLayout';
+import { kindOfFiling } from '../lib/filing';
 import {
   MAX_DIAL_HOLD_TAGS,
   PERSONAL_TYPES,
   ringSeats,
   hashed,
+  isCategory,
   seatTemplate,
+  seatTemplateId,
   type DialSeat,
   type DialSettings,
   type Domain,
@@ -41,37 +33,42 @@ import {
 } from '../types';
 
 /**
- * Two arcs around the microphone: what you want to say, and what you were asked.
+ * The seats around the microphone: what you came to file.
  *
  * Speaking stays the short press, because it is the thing worth reaching for
- * without thinking. Holding is for when you already know what you are filing,
- * and it opens onto two rings that answer two different questions.
+ * without thinking. Holding is for when you already know what you are filing.
  *
- * ── The inner ring — what you came to file ──────────────────────────────
  * Three, not seven. The dial used to carry every entry type the app has, which
  * made the commonest two — an idea, a feeling — exactly as far from the thumb
  * as the rarest, and turned a gesture into a menu to be read. An idea and a
  * mood are what people actually reach for mid-day; everything else is either
- * asked for on a schedule (the outer ring) or is a considered entry that can
+ * asked for on a schedule by the check-in or is a considered entry that can
  * afford the sheet Custom opens.
  *
- * ── The outer ring — what the day is still waiting on ───────────────────
- * The same queue the check-in raises, standing where it can be answered
- * without waiting to be interrupted. This is the difference between an app
- * that asks and an app you can answer: the questions were only ever reachable
- * when the app chose to raise them, and a question you remembered at the wrong
- * moment had nowhere to go.
+ * ── Why the questions left ──────────────────────────────────────────────
+ * The day's unanswered questions used to stand in a stack above the seats, so
+ * one remembered at the wrong moment had somewhere to go. The owner took them
+ * off, and the dial is the seats alone. The questions are answered where they
+ * were always raised — the check-in, and the badge on the seat that opens
+ * this. What the day is owed still shows, as the tone of the seat it is owed
+ * on.
  *
- * The two rings are deliberately different shapes — short bold words inside,
- * the question itself outside — because they are not a list of six options.
- * One is a thing you are doing; the other is a thing you are owed.
+ * ── Why a column rather than an arc ─────────────────────────────────────
+ * It was an arc for a long time, swung out of a microphone that floated in
+ * the bottom-right corner, and the argument for it was that everything stayed
+ * within a thumb's sweep of where the press started.
  *
- * ── Why an arc rather than a list ───────────────────────────────────────
- * The options belong to the button that opened them, and a sheet sliding up
- * from the bottom would break that: it covers the thumb that is still holding
- * the button, and it reads as a new place rather than the same one opened up.
- * Laid on an arc, everything stays within a thumb's sweep of where the press
- * started, and the corner the app is anchored to is still the corner in use.
+ * The microphone moved into the middle of the bottom bar, and the arc did not
+ * follow — it went on being drawn around a corner nothing is anchored to any
+ * more, which is what a screenshot of it shows: cards scattered across the
+ * page with no relation to the button that opened them. Re-centring the arc is
+ * not possible; see `lib/dialLayout`, where the arithmetic that used to prove
+ * the arc had no collisions now records why a centred one always does.
+ *
+ * So it rises from the button instead, centred on it, in the shape of the bar
+ * it grew out of: the seats on one row like the tabs below them, everything
+ * within the width the dock already occupies. The options still belong to the
+ * button that opened them, and now they point at it.
  */
 
 /** One seat on the inner ring: a kind to record, or the sheet for anything else. */
@@ -101,8 +98,20 @@ type Basic = DialSeat;
  * template deleted since it was seated resolves to nothing and drops out the
  * same way a made seat does.
  */
-function basicsOf(dial: DialSettings, templates: Template[]): Basic[] {
-  return ringSeats(dial, templates);
+/**
+ * The kind a seat says its template's run is, or nothing.
+ *
+ * A seat that *is* a kind — Meal, Meeting — files that kind whatever the
+ * template it asks is filed under: whatever opens a form says which kind it
+ * is (RULES §10). A seat that is a template says nothing, and the run reads
+ * its kind off the template's filing — see `kindOfFiling`.
+ */
+function seatKind(seat: Basic): EntryType | undefined {
+  return seatTemplateId(seat.key) ? undefined : seat.type;
+}
+
+function basicsOf(dial: DialSettings, templates: Template[], tags: Tag[]): Basic[] {
+  return ringSeats(dial, templates, (template) => kindOfFiling(tags, template.tagIds));
 }
 
 /**
@@ -124,28 +133,19 @@ function filingOf(seat: Basic, also?: string): string[] {
 }
 
 /**
- * Every radius and size the dial is drawn at lives in `lib/dialLayout`, with
- * the arithmetic that proves none of them lands on another — see the tests
- * beside it. It was all here, and a fourth seat on the ring was found sitting
- * across a question card by looking at a screenshot.
+ * The measurements the dial stands on live in `lib/dialLayout`: how tall the
+ * bar below it is, and so where its lowest row starts. It used to hold every
+ * radius and angle of the two rings as well, with the arithmetic proving none
+ * of them landed on another — a fourth seat was once found sitting across a
+ * question card by looking at a screenshot. A column needs no such proof.
  */
 
 /**
- * The layer that opens under a held seat.
- *
- * A short arc of its own, swung out from the seat rather than from the
- * microphone: the labels belong to the seat that was held, and drawing them on
- * the dial's own arc would put them among the other seats as a fourth and
- * fifth option at the same level.
- *
- * Tucked just inside the seat's own radius, so the layer reads as coming out
- * from under it rather than as another ring.
+ * The labels that open when a seat is held take the row directly above it —
+ * see `holdSeat`. They were a short arc swung out from under the seat, on a
+ * dial that was itself an arc; on a column the row above is what "out from
+ * under it" means.
  */
-const HOLD_RADIUS = 58;
-const HOLD_W = 84;
-const HOLD_H = 34;
-/** The sweep the labels are spread across, centred on the seat's own angle. */
-const HOLD_SWEEP = 70;
 
 export function CaptureDial({
   open,
@@ -153,13 +153,15 @@ export function CaptureDial({
   onPick,
   onInterview,
   onCustom,
-  onAsk,
   onAssistant,
   onClose,
   onEdit,
 }: {
   open: boolean;
-  /** What the day is still waiting on — the outer ring, in the order asked. */
+  /**
+   * What the day is still waiting on. Never drawn as questions — see the note
+   * at the top — only read for which seats are owed one.
+   */
   pending?: Prompt[];
   /** `tagIds` are the labels chosen by holding the seat rather than tapping it. */
   onPick: (type: EntryType, domain: Domain, tagIds?: string[]) => void;
@@ -173,10 +175,9 @@ export function CaptureDial({
    * Optional, so a caller with nowhere to put an interview simply does not
    * offer one and every seat records as it always did.
    */
-  onInterview?: (template: Template, tagIds?: string[]) => void;
+  onInterview?: (template: Template, tagIds?: string[], kind?: EntryType) => void;
   /** Anything that is not one of the two shortcuts. */
   onCustom: () => void;
-  onAsk: (prompt: Prompt) => void;
   /**
    * The way in to the assistant — the one door that goes the other way.
    *
@@ -203,7 +204,10 @@ export function CaptureDial({
 }) {
   const state = useStore();
   const { dial } = state;
-  const basics = React.useMemo(() => basicsOf(dial, state.templates), [dial, state.templates]);
+  const basics = React.useMemo(
+    () => basicsOf(dial, state.templates, state.tags),
+    [dial, state.templates, state.tags],
+  );
   /**
    * The ring's positions: the assistant, then the kinds.
    *
@@ -213,27 +217,11 @@ export function CaptureDial({
    * among the tab bar, which is the part of the screen a thumb holding the
    * microphone can least reach.
    */
-  const talks = !!onAssistant;
-  const seats = basics.length + (talks ? 1 : 0);
-  const ringRadius = ringRadiusFor(seats);
-  const ringSeatW = seatWidthFor(seats);
   /**
-   * The questions ride out with the seats.
+   * The seat whose labels are open, by index, or null while none is.
    *
-   * Both arcs run between the same two angles but hold different numbers of
-   * things, so a question rarely sits directly above a seat — it sits between
-   * two of them, and what matters is the diagonal rather than the difference
-   * in radius. A four-seat ring at 136 ran through questions at 188 by
-   * nineteen points while the radii looked fifty apart.
-   */
-  const askRadius = askRadiusFor(seats);
-  /** Where a kind sits, once the assistant has taken the first position. */
-  const seatIndex = (index: number) => index + (talks ? 1 : 0);
-  /**
-   * The seat whose layer is open, by index, or null while none is.
-   *
-   * One at a time: two open layers on the same short arc would overlap, and
-   * the point of the layer is that it belongs to the seat under it.
+   * One at a time: the labels take the row above the seats, and two seats'
+   * worth of them would be a row that no longer belongs to either.
    */
   const [held, setHeld] = React.useState<number | null>(null);
   /**
@@ -292,34 +280,9 @@ export function CaptureDial({
 
   if (!shown) return null;
 
-  const asks = (pending ?? []).slice(0, Math.min(dial.seats, MAX_ASKS));
-  // Which of the inner three the day has also asked for, so a shortcut can say
-  // that it is owed rather than merely available.
+  // Which of the seats the day has also asked for, so a shortcut can say that
+  // it is owed rather than merely available.
   const due = new Set((pending ?? []).map((prompt) => prompt.type));
-
-  // The microphone's centre, in the same right/bottom terms the button uses.
-  const fabBottom = 20 + Math.max(insets.bottom, 10) + 62;
-  const centreRight = 18 + 29;
-  const centreBottom = fabBottom + 29;
-
-  /**
-   * Where the nth of `count` seats sits on an arc of the given radius.
-   *
-   * `right` grows leftwards and `bottom` grows upwards, which is why the x
-   * term is subtracted and the y term added. A single seat is put at the
-   * middle of the arc rather than at its start — one option pinned to the far
-   * left of a sweep it does not fill reads as the first of several missing.
-   */
-  /**
-   * One card's corner, from the offset `spotOn` works out.
-   *
-   * The arithmetic is shared with the tests that prove nothing overlaps; all
-   * this adds is the microphone's own position on the screen.
-   */
-  const seatAt = (index: number, count: number, radius: number, w: number, h: number) => {
-    const spot = spotOn(index, count, radius, w, h);
-    return { right: centreRight + spot.x - w / 2, bottom: centreBottom + spot.y - h / 2 };
-  };
 
   return (
     <View style={[StyleSheet.absoluteFill, WEB_PIN]} pointerEvents="box-none">
@@ -334,256 +297,207 @@ export function CaptureDial({
         />
       </Animated.View>
 
-      {/* ── outer ring: what is still unanswered ──
-
-          Stood down while a seat is held. The layer of labels fans out from
-          the seat rather than from the microphone, so it crosses the arc the
-          questions are on and lands square across them — and unlike the rings,
-          those two are never being chosen between: you are holding one seat,
-          picking what to file it under, and a question you cannot reach is
-          just a card in the way of the one you can. It comes back when the
-          hold ends. */}
-      {held === null &&
-        asks.map((prompt, index) => (
-          <Seat
-            key={prompt.id}
-            anim={anim}
-            position={seatAt(index, asks.length, askRadius, ASK_W, ASK_H)}
-            width={ASK_W}
-            height={ASK_H}
-            onPress={() => onAsk(prompt)}
-            accessibilityLabel={`Answer: ${prompt.question}`}
-            fill={styles.askFill}
-          >
-            {/* The question itself, not its type. A ring of kinds would be the
-                inner ring again — what makes this one worth reading is the
-                words the app is actually waiting on. */}
-            <Text style={styles.ask} numberOfLines={2}>
-              {prompt.question}
-            </Text>
-          </Seat>
-        ))}
-
-      {/* Out of the fan, in the corner the seats never reach: the way to change
-          what the seats are is not one of the things being chosen between, so
-          it does not sit among them.
-
-          It is the only thing down here now. "Ask me" shared this corner for a
-          while and it was the wrong place for it — hard against the tab bar,
-          in the part of the screen a thumb holding the microphone can least
-          reach, for the one thing on this dial somebody opens it to do. It is
-          a seat on the ring above. */}
-      {onEdit && (
-        <Animated.View
-          style={[styles.editWrap, { opacity: anim, bottom: cornerBottom(insets.bottom) }]}
-        >
-          <Pressable
-            onPress={onEdit}
-            accessibilityRole="button"
-            accessibilityLabel="Edit what the dial offers"
-            style={({ pressed }) => [styles.edit, pressed && styles.pressed]}
-          >
-            <Text style={styles.editText}>✎ Edit</Text>
-          </Pressable>
-        </Animated.View>
-      )}
-
-      {/* ── the assistant, first on the ring ──
-
-          Nearest the thumb, and permanent. Every other seat here records
-          something *at* the journal; this one talks *to* it, which is why it
-          is neither a kind nor editable — and why it is drawn in the accent
-          filled rather than outlined, so a ring read without looking has one
-          seat that is plainly not another kind of entry. */}
-      {onAssistant && (
-        <Seat
-          anim={anim}
-          position={seatAt(0, seats, ringRadius, ringSeatW, SEAT_H)}
-          width={ringSeatW}
-          height={SEAT_H}
-          onPress={onAssistant}
-          accessibilityLabel="Talk to the assistant"
-          fill={styles.talkFill}
-        >
-          <Text style={styles.talkLabel} numberOfLines={1}>
-            Ask me
-          </Text>
-        </Seat>
-      )}
-
-      {/* ── inner ring: the basics ── */}
-      {basics.map((basic, index) => {
-        const domain: Domain =
-          basic.type && !PERSONAL_TYPES.includes(basic.type) ? 'professional' : 'personal';
-        const owed = basic.type !== undefined && due.has(basic.type);
-        /**
-         * Outstanding beats which half of the app it belongs to.
-         *
-         * The accent says where a record files, which is a fact you already
-         * know by the time you are holding the button — you picked the word.
-         * What you cannot know by looking is which of them the day has asked
-         * for and not been given, and a dot in the corner is not an answer to
-         * that. So a kind that is waiting takes the overdue tone outright.
-         */
-        const tone = owed
-          ? color.overdue
-          : accentOf(domain === 'personal' ? 'primary' : 'secondary').ink;
-
-        return (
-          <Seat
-            key={basic.key}
-            anim={anim}
-            position={seatAt(seatIndex(index), seats, ringRadius, ringSeatW, SEAT_H)}
-            width={ringSeatW}
-            height={SEAT_H}
-            onPress={() => {
-              // A seat with its layer open is a seat you are choosing a label
-              // from, so tapping it again shuts the layer rather than filing
-              // something unlabelled out from under the choice being made.
-              if (held === index) {
-                setHeld(null);
-                return;
-              }
-              // A made seat carries its own filing, so the kind and the labels
-              // are both settled by the tap — the bargain the hold layer
-              // offers, moved onto the seat for the handful of things filed
-              // the same way every time. A seat with none stays a bare tap:
-              // filing nothing is what every seat did before this, and it
-              // should still look like it from the other side of the call.
-              const filing = filingOf(basic);
-              // A seat with a template behind it asks its questions instead of
-              // opening on silence. The filing goes with it either way — where
-              // a thing lands is a fact about the seat, not about which of the
-              // two ways in was taken.
-              const template = asking.get(basic.key);
-              if (!basic.type) onCustom();
-              else if (template) onInterview?.(template, filing.length ? filing : undefined);
-              else if (filing.length) onPick(basic.type, domain, filing);
-              else onPick(basic.type, domain);
-            }}
-            onLongPress={
-              // Only where there is something to open. A hold that did nothing
-              // reads as a hold that failed.
-              basic.type && holdTags.length > 0 ? () => setHeld(index) : undefined
-            }
-            accessibilityLabel={
-              basic.type
-                ? // The seat's own word, not the kind's: a seat renamed to
-                  // "Gym" is read out as the reader named it, which is the
-                  // whole point of having renamed it. And what the tap does,
-                  // because a seat that starts talking is not the same
-                  // gesture as one that starts listening.
-                  `${asking.has(basic.key) ? 'Answer questions about' : 'Record'} ${basic.label.toLowerCase()}${
-                    owed ? ', still to answer today' : ''
-                  }${holdTags.length > 0 ? '. Hold to file it under a label.' : ''}`
-                : 'Any other kind of entry'
-            }
-            fill={[styles.basicFill, { borderColor: tone }]}
-          >
-            {/* The word carries the colour and nothing else does — the same
-                rule the tags follow. The seat around it stays the size of a
-                thumb whether or not anything is drawn there: a target you can
-                see is not the same as a target you can hit. */}
-            <Text style={[styles.label, { color: tone }]} numberOfLines={1}>
-              {basic.label}
-            </Text>
-
-            {/* A seat that talks back says so before it is pressed.
-                Two seats reading "Idea" and "Mood" that behave differently —
-                one opening a microphone, one starting to ask — is the dial
-                becoming unpredictable at the exact moment it is being used
-                without looking. Sat above the pill rather than beside the
-                word: the arc is tight enough that a glyph inline would take
-                the room the word needs. */}
-            {asking.has(basic.key) && (
-              <View style={[styles.asks, { borderColor: tone }]} pointerEvents="none">
-                <Text style={styles.asksMark}>🔊</Text>
-              </View>
-            )}
-          </Seat>
-        );
-      })}
-
-      {/* ── the layer under a held seat: what to file it under ── */}
-      {held !== null && basics[held]?.type
-        ? holdTags.map((tag, at) => {
-            // Centred on the seat's own angle so the labels fan out from under
-            // it, rather than from the microphone like the rings do.
-            const seatAngle =
-              seats > 1
-                ? FROM + ((TO - FROM) / (seats - 1)) * seatIndex(held)
-                : (FROM + TO) / 2;
-            const spread =
-              holdTags.length > 1
-                ? seatAngle - HOLD_SWEEP / 2 + (HOLD_SWEEP / (holdTags.length - 1)) * at
-                : seatAngle;
-            const radians = (spread * Math.PI) / 180;
-            const seatPos = seatAt(seatIndex(held), seats, ringRadius, 0, 0);
-
+      {/* Everything the dial offers, stacked over the button that opened it:
+          the labels of a held seat, then the seats themselves nearest the
+          thumb. */}
+      <View style={[styles.menu, { bottom: menuBottom(insets.bottom) }]} pointerEvents="box-none">
+      {/* ── what a held seat files under: the row above the seats ── */}
+      {held !== null && basics[held]?.type ? (
+        <View style={styles.row} pointerEvents="box-none">
+          {holdTags.map((tag) => {
             const type = basics[held].type!;
             const domain: Domain = PERSONAL_TYPES.includes(type) ? 'personal' : 'professional';
             // The seat's own filing, then the label just chosen — see `filingOf`.
             const filing = filingOf(basics[held], tag.id);
+            // A heading is solid in its own colour, as it is everywhere; a
+            // label keeps the white card and says itself in its own ink.
+            const head = isCategory(state.tags, tag);
+            const ink = head ? color.onAccent : tag.color;
 
             return (
               <Seat
                 key={`hold:${tag.id}`}
                 anim={anim}
-                position={{
-                  right: seatPos.right - HOLD_RADIUS * Math.cos(radians) - HOLD_W / 2,
-                  bottom: seatPos.bottom + HOLD_RADIUS * Math.sin(radians) - HOLD_H / 2,
-                }}
-                width={HOLD_W}
-                height={HOLD_H}
+                style={[
+                  styles.holdSeat,
+                  styles.holdFill,
+                  head ? solid(tag.color) : { borderColor: tag.color },
+                ]}
                 onPress={() => {
                   const template = asking.get(basics[held].key);
-                  if (template) onInterview?.(template, filing);
+                  if (template) onInterview?.(template, filing, seatKind(basics[held]));
                   else onPick(type, domain, filing);
                 }}
                 accessibilityLabel={`File it under ${tag.label}`}
-                fill={[styles.holdFill, { borderColor: tag.color }]}
               >
-                <Text style={[styles.holdLabel, { color: tag.color }]} numberOfLines={1}>
-                  {hashed(tag.label)}
+                <TagGlyph name={tag.icon} color={ink} size={13} />
+                <Text style={[styles.holdLabel, { color: ink }]} numberOfLines={1}>
+                  {head ? tag.label : hashed(tag.label)}
                 </Text>
               </Seat>
             );
-          })
-        : null}
+          })}
+        </View>
+      ) : null}
+      {/* The way to change what the seats are, on its own line under them.
+
+          Not among the seats, because it is not one of the things being chosen
+          between — and no longer pinned to the bottom-left corner either. That
+          corner was the last piece of the dial still anchored to where the
+          microphone used to float, and once the menu stood on the bar it
+          landed on top of the lowest seat. */}
+      {/* The seats themselves, on one row nearest the thumb — the shape of
+          the bar this grew out of. They size to their own words now: an
+          arc had to give every seat the same 66 points whatever it was
+          called, and a renamed seat was a truncated word. */}
+      <View style={styles.row} pointerEvents="box-none">
+        {/* ── the assistant, first on the ring ──
+
+            Nearest the thumb, and permanent. Every other seat here records
+            something *at* the journal; this one talks *to* it, which is why it
+            is neither a kind nor editable — and why it is drawn in the accent
+            filled rather than outlined, so a ring read without looking has one
+            seat that is plainly not another kind of entry. */}
+        {onAssistant && (
+          <Seat
+            anim={anim}
+            style={[styles.seat, styles.talkFill]}
+            onPress={onAssistant}
+            accessibilityLabel="Talk to the assistant"
+          >
+            <Text style={styles.talkLabel} numberOfLines={1}>
+              Ask me
+            </Text>
+          </Seat>
+        )}
+
+        {/* ── inner ring: the basics ── */}
+        {basics.map((basic, index) => {
+          const domain: Domain =
+            basic.type && !PERSONAL_TYPES.includes(basic.type) ? 'professional' : 'personal';
+          const owed = basic.type !== undefined && due.has(basic.type);
+          /**
+           * Outstanding beats which half of the app it belongs to.
+           *
+           * The accent says where a record files, which is a fact you already
+           * know by the time you are holding the button — you picked the word.
+           * What you cannot know by looking is which of them the day has asked
+           * for and not been given, and a dot in the corner is not an answer to
+           * that. So a kind that is waiting takes the overdue tone outright.
+           */
+          const tone = owed
+            ? color.overdue
+            : accentOf(domain === 'personal' ? 'primary' : 'secondary').ink;
+
+          return (
+            <Seat
+              key={basic.key}
+              anim={anim}
+              style={[styles.seat, styles.basicFill, { borderColor: tone }]}
+              onPress={() => {
+                // A seat with its layer open is a seat you are choosing a label
+                // from, so tapping it again shuts the layer rather than filing
+                // something unlabelled out from under the choice being made.
+                if (held === index) {
+                  setHeld(null);
+                  return;
+                }
+                // A made seat carries its own filing, so the kind and the labels
+                // are both settled by the tap — the bargain the hold layer
+                // offers, moved onto the seat for the handful of things filed
+                // the same way every time. A seat with none stays a bare tap:
+                // filing nothing is what every seat did before this, and it
+                // should still look like it from the other side of the call.
+                const filing = filingOf(basic);
+                // A seat with a template behind it asks its questions instead of
+                // opening on silence. The filing goes with it either way — where
+                // a thing lands is a fact about the seat, not about which of the
+                // two ways in was taken.
+                const template = asking.get(basic.key);
+                if (!basic.type) onCustom();
+                else if (template) onInterview?.(template, filing.length ? filing : undefined, seatKind(basic));
+                else if (filing.length) onPick(basic.type, domain, filing);
+                else onPick(basic.type, domain);
+              }}
+              onLongPress={
+                // Only where there is something to open. A hold that did nothing
+                // reads as a hold that failed.
+                basic.type && holdTags.length > 0 ? () => setHeld(index) : undefined
+              }
+              accessibilityLabel={
+                basic.type
+                  ? // The seat's own word, not the kind's: a seat renamed to
+                    // "Gym" is read out as the reader named it, which is the
+                    // whole point of having renamed it. And what the tap does,
+                    // because a seat that starts talking is not the same
+                    // gesture as one that starts listening.
+                    `${asking.has(basic.key) ? 'Answer questions about' : 'Record'} ${basic.label.toLowerCase()}${
+                      owed ? ', still to answer today' : ''
+                    }${holdTags.length > 0 ? '. Hold to file it under a label.' : ''}`
+                  : 'Any other kind of entry'
+              }
+            >
+              {/* The word carries the colour and nothing else does — the same
+                  rule the tags follow. The seat around it stays the size of a
+                  thumb whether or not anything is drawn there: a target you can
+                  see is not the same as a target you can hit. */}
+              <Text style={[styles.label, { color: tone }]} numberOfLines={1}>
+                {basic.label}
+              </Text>
+
+              {/* A seat that talks back says so before it is pressed.
+                  Two seats reading "Idea" and "Mood" that behave differently —
+                  one opening a microphone, one starting to ask — is the dial
+                  becoming unpredictable at the exact moment it is being used
+                  without looking. Sat above the pill rather than beside the
+                  word: the arc is tight enough that a glyph inline would take
+                  the room the word needs. */}
+              {asking.has(basic.key) && (
+                <View style={[styles.asks, { borderColor: tone }]} pointerEvents="none">
+                  <Text style={styles.asksMark}>🔊</Text>
+                </View>
+              )}
+            </Seat>
+          );
+        })}
+      </View>
+
+      {onEdit && (
+        <Seat
+          anim={anim}
+          style={[styles.editSeat, styles.edit]}
+          onPress={onEdit}
+          accessibilityLabel="Edit what the dial offers"
+        >
+          <Text style={styles.editText}>✎ Edit</Text>
+        </Seat>
+      )}
+      </View>
     </View>
   );
 }
 
-/** One target on either ring — the arc maths and the entrance are shared. */
+/** One target anywhere on the menu — the ground and the entrance are shared. */
 function Seat({
   anim,
-  position,
-  width,
-  height,
+  style,
   onPress,
   onLongPress,
   accessibilityLabel,
-  fill,
   children,
 }: {
   anim: Animated.Value;
-  position: { right: number; bottom: number };
-  width: number;
-  height: number;
+  /** The shape this target takes on its row — see `seat` and `holdSeat`. */
+  style?: StyleProp<ViewStyle>;
   onPress: () => void;
   /** Held rather than tapped. Absent on a seat with nothing under it. */
   onLongPress?: () => void;
   accessibilityLabel: string;
-  /** The ground under the words — see `basicFill`. */
-  fill?: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
   return (
     <Animated.View
       style={[
-        styles.seat,
-        position,
-        { width, height },
         {
           opacity: anim,
           transform: [
@@ -601,12 +515,7 @@ function Seat({
         onLongPress={onLongPress}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        style={({ pressed }) => [
-          styles.hit,
-          { width, height },
-          fill,
-          pressed && styles.pressed,
-        ]}
+        style={({ pressed }) => [styles.hit, style, pressed && styles.pressed]}
       >
         {children}
       </Pressable>
@@ -640,7 +549,38 @@ const styles = StyleSheet.create({
    * recognisable, not legible.
    */
   scrim: { backgroundColor: 'rgba(15,23,42,0.45)' },
-  seat: { position: 'absolute' },
+  /**
+   * The menu itself: a column standing on the bar, centred on the microphone.
+   *
+   * Anchored bottom rather than laid out from the top, so it grows upward out
+   * of the button as more is offered — a held seat's labels arrive above the
+   * seats and push nothing.
+   */
+  menu: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    alignItems: 'center',
+    gap: 8,
+  },
+  /**
+   * One row of the menu, and the reason the seats can be any width.
+   *
+   * It wraps: four seats and the assistant fit a phone at their own widths,
+   * and a seat renamed to something long takes the next line down rather than
+   * squeezing the rest.
+   */
+  row: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+  },
+  /** A seat: the size of its own word, with a thumb's height around it. */
+  seat: { minHeight: 44, minWidth: 72, paddingHorizontal: 16 },
+  /** A label under a held seat — smaller, because it is a label. */
+  holdSeat: { minHeight: 36, paddingHorizontal: 12 },
   /**
    * The way in to the dial's own settings, at the far corner from the thumb.
    *
@@ -656,14 +596,8 @@ const styles = StyleSheet.create({
    * be a little longer before the pair would otherwise run under the
    * microphone.
    */
-  /**
-   * The corner control's box. Its `bottom` is given at the point of use, from
-   * `cornerBottom` — it depends on the phone's gesture inset, which a
-   * stylesheet cannot see. It used to be a flat 34, which put it inside the
-   * tab bar on every device: the capsule rendered behind the bar and poked out
-   * along the bottom edge of the screen.
-   */
-  editWrap: { position: 'absolute', left: 20 },
+  /** The ✎ row: quieter than a seat, and shorter, because it files nothing. */
+  editSeat: { minHeight: 32, paddingHorizontal: 14 },
   /**
    * The assistant's seat: filled, where every other seat is outlined.
    *
@@ -715,9 +649,9 @@ const styles = StyleSheet.create({
    * A ground under every seat, which they used to do without.
    *
    * Words alone were right when the dial held six of them over a dimmed page
-   * and each was a single short label. Two rings of them — one carrying whole
-   * questions — put text over text, and no amount of colour rescues a sentence
-   * printed across a card underneath it. So each seat gets an opaque card of
+   * and each was a single short label. Laid over the page they put text over
+   * text, and no amount of colour rescues a word printed across a card
+   * underneath it. So each seat gets an opaque card of
    * its own, and the colour goes back to doing what it does everywhere else in
    * the app: the word carries it, the border echoes it, the fill stays white.
    */
@@ -728,42 +662,16 @@ const styles = StyleSheet.create({
     ...LIFT,
   },
   // The layer under a held seat. Lighter than a seat and outlined in the
-  // label's own colour — it is a label, and labels are outlined everywhere
-  // else in the app.
+  // label's own colour; white because it floats over a dimmed page and a word
+  // needs a ground there. A heading replaces the white with its own colour,
+  // solid, as headings are drawn everywhere else.
   holdFill: {
     backgroundColor: color.card,
     borderRadius: radius.full,
     borderWidth: 1.5,
-    paddingHorizontal: 4,
-    ...LIFT,
-  },
-  askFill: {
-    backgroundColor: color.card,
-    borderRadius: radius.lg,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    paddingHorizontal: 6,
     ...LIFT,
   },
   label: { ...type.small, fontFamily: font.bold, fontSize: 13, textAlign: 'center' },
   holdLabel: { ...type.small, fontFamily: font.semibold, fontSize: 11, textAlign: 'center' },
-  /**
-   * Quieter than the ring inside it, but still ink.
-   *
-   * The outer ring holds more words and sits further from the thumb, so making
-   * it as loud as the basics would invert what the dial is for: these are
-   * things you may answer, not the thing you came to do. Quieter means a
-   * softer grey and a lighter weight — not a lighter colour. The scrim behind
-   * this is 28% dark over a near-white page, which stays light: white words
-   * there would be invisible rather than subtle.
-   */
-  ask: {
-    ...type.small,
-    fontFamily: font.medium,
-    fontSize: 11,
-    lineHeight: 14,
-    color: color.ink,
-    textAlign: 'center',
-  },
   pressed: { opacity: 0.75 },
 });

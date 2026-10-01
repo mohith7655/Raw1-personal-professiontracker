@@ -16,18 +16,32 @@ import { color, font, hairline, radius, type } from '../theme';
  * moved to the seat it shares with capture in the bottom bar — see `BottomNav`.
  * What is left is fixed on every screen, which is why this can render once and
  * never subscribe to anything.
+ *
+ * It floats over the page rather than standing above it, and leaves on a
+ * downward read with the rest of the chrome — a name is worth a strip of a
+ * small screen while you are deciding what to do, and worth none of it while
+ * you are reading. Being out of the page's flow is what makes that possible:
+ * sliding a bar that owns layout height either drags the page up with it or
+ * leaves a blank band behind. Pages clear it with `headerInset` — see
+ * `FloatingChrome`, which also carries it out and back — and `onHeight` is how
+ * that figure is measured rather than assumed from the insets and the font.
  */
 export function AppHeader({
   onMenu,
   onAccount,
+  onHeight,
 }: {
   onMenu: () => void;
   onAccount: () => void;
+  onHeight: (height: number) => void;
 }) {
   const insets = useSafeAreaInsets();
 
   return (
-    <View style={[styles.bar, { paddingTop: insets.top + 8 }]}>
+    <View
+      style={[styles.bar, { paddingTop: insets.top + 8 }]}
+      onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
+    >
       <Pressable
         onPress={onMenu}
         hitSlop={12}
@@ -46,22 +60,33 @@ export function AppHeader({
         </Svg>
       </Pressable>
 
-      {/* Two faces, one word. RA1 is the app in its own voice — the same face
-          the rest of the interface is set in — and Life is the part that is
-          not an interface at all, so it gets a script and a lean. Read as one
-          label by anything that speaks the screen aloud, which is why the
-          accessible name is on the row rather than on either half. */}
+      {/* The name, and what the app is for underneath it.
+      
+          RA1 is set in a black capsule rather than in the brand orange it
+          wore: the mark is a badge, and a badge holds its own ground at any
+          size and on any ground. LIFE stands beside it in the interface's own
+          ink, and the line under the pair says what the whole thing is in
+          service of. Read as one label by anything that speaks the screen
+          aloud, which is why the accessible name is on the block rather than
+          on any of the three parts. */}
       <View
         style={styles.wordmark}
         accessibilityRole="header"
         accessible
-        accessibilityLabel="RA1 Life"
+        accessibilityLabel="RA1 Life — Self Mastery"
       >
-        <Text style={styles.mark} numberOfLines={1}>
-          RA1
-        </Text>
-        <Text style={styles.script} numberOfLines={1}>
-          Life
+        <View style={styles.markRow}>
+          <View style={styles.badge}>
+            <Text style={styles.badgeText} numberOfLines={1}>
+              RA1
+            </Text>
+          </View>
+          <Text style={styles.name} numberOfLines={1}>
+            LIFE
+          </Text>
+        </View>
+        <Text style={styles.tagline} numberOfLines={1}>
+          Self Mastery
         </Text>
       </View>
 
@@ -96,11 +121,27 @@ export function AppHeader({
 
 const styles = StyleSheet.create({
   bar: {
+    // Pinned to the top of the shell rather than being its first child, so the
+    // page runs the full height of the viewport and passes underneath — see
+    // the note on the component.
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingBottom: 12,
+    /**
+     * White, like every other surface in the app.
+     *
+     * It was black — the one inverted surface, so the wordmark had something to
+     * be white on — and it was the heaviest thing on every screen, a dark slab
+     * over a light app that the eye landed on before the page. The mark keeps
+     * its contrast by carrying its own black capsule instead. A hairline is the
+     * edge now, where the colour change used to be.
+     */
     backgroundColor: color.card,
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.line,
@@ -109,19 +150,23 @@ const styles = StyleSheet.create({
   // it — which now means sizing the left one to a right side carrying two.
   side: { width: 64 },
   right: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12 },
-  wordmark: { flexDirection: 'row', alignItems: 'baseline', gap: 5 },
-  mark: { ...type.h3, fontFamily: font.bold, fontSize: 18, color: color.brand },
-  script: {
-    fontFamily: 'Script',
-    fontSize: 23,
-    color: color.brand,
-    // Leaning right, and lifted to sit on the baseline it is rotated off.
-    // A script face already carries its own slant, so this is a few degrees
-    // rather than the tilt of a signature — enough to read as handwritten
-    // beside the block letters, not so much that it reads as broken.
-    transform: [{ rotate: '-9deg' }],
-    marginBottom: 2,
-    // Descenders on this face fall below the box Android gives it.
-    includeFontPadding: false,
+  wordmark: { alignItems: 'center', gap: 2 },
+  markRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  /** The badge: the mark's own ground, so it reads the same on any surface. */
+  badge: {
+    backgroundColor: color.ink,
+    borderRadius: radius.md,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
+  badgeText: {
+    ...type.h3,
+    fontFamily: font.bold,
+    fontSize: 15,
+    letterSpacing: 0.4,
+    color: color.onAccent,
+  },
+  name: { ...type.h3, fontFamily: font.semibold, fontSize: 15, letterSpacing: 1.6, color: color.ink },
+  /** What the app is for, at the size of a caption — it is read once. */
+  tagline: { ...type.small, fontSize: 10, letterSpacing: 0.6, color: color.inkFaint },
 });

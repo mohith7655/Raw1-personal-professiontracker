@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 import { color, radius } from '../theme';
+import { TickGlyph } from './TickGlyph';
 
 /**
  * A square that fills when the claim inside it is settled.
@@ -52,18 +52,7 @@ export function Checkbox({
         style,
       ]}
     >
-      {on && (
-        <Svg width={size * 0.57} height={size * 0.57} viewBox="0 0 24 24">
-          <Path
-            d="M5 12.5l4.5 4.5L19 7.5"
-            stroke={color.onAccent}
-            strokeWidth={3}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
-          />
-        </Svg>
-      )}
+      {on && <TickGlyph size={size * 0.57} tint={color.onAccent} weight={3} />}
     </View>
   );
 }

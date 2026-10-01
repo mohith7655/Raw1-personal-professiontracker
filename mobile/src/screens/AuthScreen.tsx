@@ -13,7 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { continueAsGuest, isSupabaseConfigured, signIn, signUp, useLocally } from '../auth';
 import { Rule } from '../components/primitives';
-import { color, hairline, radius, type } from '../theme';
+import { color, hairline, layout, radius, type } from '../theme';
 
 type Mode = 'signIn' | 'signUp';
 
@@ -179,7 +179,7 @@ function Field({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
-  content: { paddingHorizontal: 24 },
+  content: { paddingHorizontal: layout.pageGutter },
 
   marks: { flexDirection: 'row', gap: 4, marginBottom: 28 },
   mark: { width: 28, height: 4 },

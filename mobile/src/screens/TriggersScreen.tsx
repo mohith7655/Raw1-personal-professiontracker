@@ -6,32 +6,31 @@ import { DayPicker } from '../components/DayPicker';
 import { FilterRail } from '../components/FilterRail';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SpeedDialFAB } from '../components/SpeedDialFAB';
-import { TagRow } from '../components/TagRow';
+import { AfterFiling } from '../components/AfterFiling';
+import { EntryFiling } from '../components/EntryFiling';
 import { TimeField } from '../components/TimeField';
 import { toast } from '../components/Toast';
 
 import { asksAtPlace } from '../lib/asks';
+import { isFiled } from '../lib/filing';
 import { describe as describeTrigger, spanLabel } from '../lib/triggers';
 import { syncAsks, syncBreaks, syncTriggers } from '../notify';
 // Both live in `components/NewPlace` now: the check-in offers the same card,
 // and one screen owning a control two screens draw is how they drift apart.
 import { KindStrip, NewPlace, StarStrip } from '../components/NewPlace';
+import { PlaceGlyph } from '../components/PlaceGlyph';
+import { kindMenu, kindOfPlace } from '../lib/placeKinds';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, nav, radius, type } from '../theme';
+import { color, font, hairline, layout, radius, type } from '../theme';
 import {
-  tagsIn,
-  categoriesOf,
-  TAG_COLORS,
-  DEFAULT_PLACE_RADIUS,
-  PLACE_FALLBACK,
+  PLACE_LABEL,
   daysLabel,
-  type AskAnchor,
   type BreakSlot,
   type Place,
+  type PlaceKind,
   type Routine,
 } from '../types';
-
-const anchorKey = (kind: AskAnchor['kind'], ref: string) => `${kind}:${ref}`;
+import { VoiceField } from '../components/VoiceField';
 
 export function TriggersScreen({ onBack }: { onBack: () => void }) {
   const insets = useSafeAreaInsets();
@@ -91,30 +90,17 @@ export function TriggersScreen({ onBack }: { onBack: () => void }) {
               { key: 'all', label: 'All', count: state.routines.length + state.places.length },
               { key: 'routines', label: 'Routines', count: state.routines.length },
               { key: 'places', label: 'Places', count: state.places.length },
-            ].map((tab) => {
-              const active = activeTab === tab.key;
-              return (
-                <Pressable
-                  key={tab.key}
-                  onPress={() => setActiveTab(tab.key as 'all' | 'routines' | 'places')}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  accessibilityLabel={`${tab.label}, ${tab.count}`}
-                  style={({ pressed }) => [
-                    styles.filterChip,
-                    active && styles.filterChipActive,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                    {tab.label}
-                  </Text>
-                  <Text style={[styles.chipCount, active && styles.chipCountActive]}>
-                    {tab.count}
-                  </Text>
-                </Pressable>
-              );
-            })}
+            ].map((tab) => (
+              <RailChip
+                key={tab.key}
+                role="tab"
+                label={tab.label}
+                count={tab.count}
+                on={activeTab === tab.key}
+                onPress={() => setActiveTab(tab.key as 'all' | 'routines' | 'places')}
+                accessibilityLabel={`${tab.label}, ${tab.count}`}
+              />
+            ))}
           </FilterRail>
         </View>
       </View>
@@ -208,7 +194,7 @@ function Routines({ adding, onDone }: { adding: boolean; onDone: () => void }) {
       {adding && (
         <Card style={styles.formCard}>
           <View style={styles.newQuestion}>
-            <TextInput
+            <VoiceField
               value={draft}
               onChangeText={setDraft}
               placeholder="e.g. Workday, Weekend, Exercise Routine"
@@ -216,7 +202,9 @@ function Routines({ adding, onDone }: { adding: boolean; onDone: () => void }) {
               onSubmitEditing={add}
               returnKeyType="done"
               autoFocus
-              style={[styles.nameInput, styles.newQuestionInput]}
+              boxed
+              rowStyle={styles.newQuestionInput}
+              style={styles.nameInput}
             />
             <Pressable
               onPress={add}
@@ -245,7 +233,6 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
   const [confirming, setConfirming] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   /** Whether the optional label controls are open. Shut to begin with. */
-  const [tagging, setTagging] = React.useState(false);
   const [draft, setDraft] = React.useState('');
 
   const held = state.triggers.filter((t) => t.routineId === routine.id);
@@ -261,10 +248,6 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
    */
   const asked = state.asks.filter((ask) => ask.routineId === routine.id);
 
-  /** The labels already on it, for the shut header — see `optionalNote`. */
-  const worn = (routine.tagIds ?? [])
-    .map((id) => state.tags.find((t) => t.id === id)?.label)
-    .filter((label): label is string => !!label);
   const inside =
     held.length === 0 && times.length === 0 && asked.length === 0
       ? 'Nothing in it yet — add a time slot below'
@@ -343,6 +326,10 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
 
       {open && (
         <>
+          <EntryFiling scope="routine" tagIds={routine.tagIds ?? []}
+            onChange={(tagIds) => { actions.updateRoutine(routine.id, { tagIds }); onChanged(); }} />
+          {/* Everything under the filing, faded until it is filed. */}
+          <AfterFiling filed={isFiled(state, routine.tagIds ?? [], 'routine')} style={styles.editorRest}>
           <DayPicker
             label="Runs on"
             days={routine.days}
@@ -351,43 +338,6 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
               onChanged();
             }}
           />
-
-          <View style={styles.routineTags}>
-            {/* Opt-in, like the same controls on a question. A routine works
-                perfectly well carrying no labels at all, and this sat open
-                above the thing people actually come here for — what the
-                routine asks. */}
-            <Pressable
-              onPress={() => setTagging((was) => !was)}
-              accessibilityRole="button"
-              accessibilityState={{ expanded: tagging }}
-              accessibilityLabel="Tags on everything it raises, optional"
-              style={({ pressed }) => [styles.optionalHead, pressed && styles.pressed]}
-            >
-              <Text style={styles.sectionHeader}>TAGS ON EVERYTHING IT RAISES</Text>
-              <Text style={styles.optionalNote} numberOfLines={1}>
-                {worn.length > 0 ? worn.join(' · ') : 'Optional'}
-              </Text>
-              <Text style={styles.optionalChevron}>{tagging ? '⌃' : '⌄'}</Text>
-            </Pressable>
-
-            {/* A routine's own vocabulary, not the questions' — see
-                `TagScope`. A part of your day is a Workday or a Weekend; the
-                headings a question is filed under are about something else,
-                and scrolling past all of them to find one word was the cost
-                of keeping the two in one pool. */}
-            {tagging && (
-              <TagRow
-                tags={tagsIn(state.tags, 'routine')}
-                categories={categoriesOf(tagsIn(state.tags, 'routine'))}
-                chosen={routine.tagIds ?? []}
-                onToggle={(tagId) => {
-                  actions.toggleTagOn({ kind: 'routine', id: routine.id }, tagId);
-                  onChanged();
-                }}
-              />
-            )}
-          </View>
 
           <View style={styles.routineTags}>
             <Text style={styles.sectionHeader}>QUESTIONS IT ASKS</Text>
@@ -473,14 +423,16 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
           ))}
 
           <View style={styles.newQuestion}>
-            <TextInput
+            <VoiceField
               value={draft}
               onChangeText={setDraft}
               placeholder="e.g. Work time, Lunch break, Workout"
               placeholderTextColor={color.inkFaint}
               onSubmitEditing={addTime}
               returnKeyType="done"
-              style={[styles.nameInput, styles.newQuestionInput]}
+              boxed
+              rowStyle={styles.newQuestionInput}
+              style={styles.nameInput}
             />
             <Pressable
               onPress={addTime}
@@ -534,6 +486,7 @@ function RoutineRow({ routine, onChanged }: { routine: Routine; onChanged: () =>
               </Pressable>
             )}
           </View>
+          </AfterFiling>
         </>
       )}
     </Card>
@@ -671,6 +624,14 @@ function Places({
   onDone: () => void;
 }) {
   const state = useStore();
+  /** The kind the menu has narrowed the list to, or `all`. */
+  const [narrow, setNarrow] = React.useState<PlaceKind | 'all'>('all');
+  const menu = kindMenu(state.places);
+  // A kind whose last place was moved to another has nothing left to show,
+  // so the list goes back to all of them rather than to an empty card.
+  const lit = menu.some((row) => row.kind === narrow) ? narrow : 'all';
+  const shown = state.places.filter((place) => lit === 'all' || kindOfPlace(place) === lit);
+
   return (
     <View style={styles.placesSection}>
       {/* The full editor, not a stub row: a place is an address and a radius,
@@ -678,18 +639,60 @@ function Places({
       {adding && (
         <NewPlace
           onSaved={() => {
+            // Back to all of them, or a new place of another kind is saved
+            // out of sight.
+            setNarrow('all');
             onChanged();
             onDone();
           }}
         />
       )}
 
+      {/* The kinds as a menu, once there are two to tell apart — a menu of
+          one kind has nothing to choose. A mark and a count each; the lit one
+          says its word, so the list says what it has been narrowed to. */}
+      {menu.length > 1 && (
+        <FilterRail bare>
+          <RailChip
+            role="radio"
+            label="All"
+            count={state.places.length}
+            on={lit === 'all'}
+            onPress={() => setNarrow('all')}
+            accessibilityLabel={`All places, ${state.places.length}`}
+          />
+          {menu.map(({ kind, count }) => (
+            <RailChip
+              key={kind}
+              role="radio"
+              kind={kind}
+              label={lit === kind ? PLACE_LABEL[kind] : undefined}
+              count={count}
+              on={lit === kind}
+              onPress={() => setNarrow(lit === kind ? 'all' : kind)}
+              accessibilityLabel={`${PLACE_LABEL[kind]}, ${count} ${count === 1 ? 'place' : 'places'}`}
+            />
+          ))}
+        </FilterRail>
+      )}
+
       <Card style={styles.listCard}>
         {state.places.length === 0 ? (
           <Text style={styles.emptyText}>No saved places yet — add one with ⊕.</Text>
         ) : (
-          state.places.map((place, i) => (
-            <PlaceRow key={place.id} place={place} first={i === 0} onChanged={onChanged} />
+          shown.map((place, i) => (
+            <PlaceRow
+              key={place.id}
+              place={place}
+              first={i === 0}
+              onChanged={onChanged}
+              // A place given another kind while the list is narrowed takes
+              // the menu with it, rather than vanishing from under the thumb
+              // that moved it.
+              onKind={(kind) => {
+                if (lit !== 'all') setNarrow(kind);
+              }}
+            />
           ))
         )}
       </Card>
@@ -697,19 +700,57 @@ function Places({
   );
 }
 
+/**
+ * One chip on either of this screen's rails — the three lists at the top, and
+ * the kinds over the places: a word or a kind's mark, and how many it holds.
+ */
+function RailChip({
+  role,
+  kind,
+  label,
+  count,
+  on,
+  onPress,
+  accessibilityLabel,
+}: {
+  role: 'tab' | 'radio';
+  kind?: PlaceKind;
+  label?: string;
+  count: number;
+  on: boolean;
+  onPress: () => void;
+  accessibilityLabel: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole={role}
+      accessibilityState={{ selected: on }}
+      accessibilityLabel={accessibilityLabel}
+      style={({ pressed }) => [styles.filterChip, on && styles.filterChipActive, pressed && styles.pressed]}
+    >
+      {kind && <PlaceGlyph kind={kind} color={on ? color.ink : color.inkSoft} />}
+      {label && <Text style={[styles.filterChipText, on && styles.filterChipTextActive]}>{label}</Text>}
+      <Text style={[styles.chipCount, on && styles.chipCountActive]}>{count}</Text>
+    </Pressable>
+  );
+}
+
 function PlaceRow({
   place,
   first,
   onChanged,
+  onKind,
 }: {
   place: Place;
   first: boolean;
   onChanged: () => void;
+  /** Told when the place is given another kind, so the menu can follow it. */
+  onKind: (kind: PlaceKind) => void;
 }) {
   const state = useStore();
   const [confirming, setConfirming] = React.useState(false);
   const [open, setOpen] = React.useState(false);
-  const [tagging, setTagging] = React.useState(false);
 
   const worn = (place.tagIds ?? [])
     .map((id) => state.tags.find((t) => t.id === id)?.label)
@@ -722,7 +763,7 @@ function PlaceRow({
     <View style={!first && styles.divided}>
       <View style={styles.pick}>
         <View style={styles.placeBadge}>
-          <Text style={styles.placeBadgeIcon}>📍</Text>
+          <PlaceGlyph kind={kindOfPlace(place)} color={color.inkSoft} />
         </View>
         <Pressable
           onPress={() => setOpen((was) => !was)}
@@ -774,12 +815,16 @@ function PlaceRow({
 
       {open && (
         <View style={styles.placeKind}>
+          <EntryFiling scope="place" tagIds={place.tagIds ?? []}
+            onChange={(tagIds) => { actions.updatePlace(place.id, { tagIds }); onChanged(); }} />
+          <AfterFiling filed={isFiled(state, place.tagIds ?? [], 'place')}>
           <KindStrip
             name={place.name}
-            value={place.kind ?? PLACE_FALLBACK}
+            value={kindOfPlace(place)}
             onChange={(kind) => {
               actions.updatePlace(place.id, { kind });
               onChanged();
+              onKind(kind);
             }}
           />
 
@@ -793,34 +838,7 @@ function PlaceRow({
               onChange={(rating) => actions.updatePlace(place.id, { rating })}
             />
           </View>
-
-          <View style={styles.routineTags}>
-            <Pressable
-              onPress={() => setTagging((was) => !was)}
-              accessibilityRole="button"
-              accessibilityState={{ expanded: tagging }}
-              accessibilityLabel="Tags on this place, optional"
-              style={({ pressed }) => [styles.optionalHead, pressed && styles.pressed]}
-            >
-              <Text style={styles.sectionHeader}>TAGS ON THIS PLACE</Text>
-              <Text style={styles.optionalNote} numberOfLines={1}>
-                {worn.length > 0 ? worn.join(' · ') : 'Optional'}
-              </Text>
-              <Text style={styles.optionalChevron}>{tagging ? '⌃' : '⌄'}</Text>
-            </Pressable>
-
-            {tagging && (
-              <TagRow
-                tags={tagsIn(state.tags, 'place')}
-                categories={categoriesOf(tagsIn(state.tags, 'place'))}
-                chosen={place.tagIds ?? []}
-                onToggle={(tagId) => {
-                  actions.toggleTagOnEntry({ kind: 'place', id: place.id }, tagId);
-                  onChanged();
-                }}
-              />
-            )}
-          </View>
+          </AfterFiling>
         </View>
       )}
     </View>
@@ -899,30 +917,20 @@ const styles = StyleSheet.create({
   // flexGrow, not flex: the container still grows past the viewport when the
   // list is long — it only claims the *spare* room when the page is short, so
   // there is something for the button below to be pushed to the bottom of.
-  content: { paddingHorizontal: 16, paddingTop: 16, gap: 16, flexGrow: 1 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, gap: layout.sectionGap, flexGrow: 1 },
 
-  tabContent: { gap: 16, flexGrow: 1 },
+  tabContent: { gap: layout.sectionGap, flexGrow: 1 },
   routineTags: { gap: 8, marginTop: 4 },
 
   // Empty State
   emptyText: { ...type.bodyMuted, fontSize: 13, textAlign: 'center', lineHeight: 18 },
 
   // Forms
-  formCard: { padding: 18, gap: 16, borderRadius: radius.xl, backgroundColor: color.card },
+  formCard: { padding: layout.pageGutter, gap: layout.sectionGap, borderRadius: radius.xl, backgroundColor: color.card },
 
   sectionHeader: { ...type.eyebrow, fontSize: 10, color: color.inkSoft, letterSpacing: 0.8 },
 
-  nameInput: {
-    ...type.body,
-    fontFamily: font.semibold,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    backgroundColor: color.surface,
-    color: color.ink,
-  },
+  nameInput: { ...type.body, fontFamily: font.semibold, color: color.ink },
 
 
   /**
@@ -941,6 +949,8 @@ const styles = StyleSheet.create({
   // Cards & Rows
   listCard: { borderRadius: radius.xl, overflow: 'hidden' },
   rowCard: { padding: 16, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
+  /** A routine's editor under its filing, spaced as the card is. */
+  editorRest: { gap: 12 },
   rowHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   routineBadge: {
     width: 34,
@@ -960,7 +970,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 8,
   },
-  placeBadgeIcon: { fontSize: 15 },
   rowText: { flex: 1, gap: 2 },
   rowLabel: { ...type.body, fontFamily: font.semibold, color: color.ink },
   off: { color: color.inkFaint },

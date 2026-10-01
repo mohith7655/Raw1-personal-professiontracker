@@ -1,40 +1,38 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
 import { isClockTime, isDayKey, shortDate } from '../lib/date';
-import { dueTone, owedLabel } from '../lib/deadline';
-import {
-  captureEntryLocation,
-  placeAt,
-  saveEntryLocation,
-  type PendingEntryLocation,
-} from '../lib/entryLocation';
-import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
+import { owedLabel } from '../lib/deadline';
+import { isFiled } from '../lib/filing';
+import { saveEntryLocation, type EntryPlace } from '../lib/entryLocation';
 import { sourceMark, type TimelineEvent } from '../lib/timeline';
-import { uuid } from '../lib/uuid';
 import { armDeadline, cancelDeadline, cancelFollowUp } from '../notify';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, hairline, layout, radius, space, type } from '../theme';
 import {
   ENERGY_FACES,
   ENERGY_WORDS,
   MOOD_FACES,
   MOOD_WORDS,
-  categoriesOf,
-  tagsIn,
   type ChecklistItem,
   type Dated,
 } from '../types';
-import { joinDraft } from '../voice';
-import { Checkbox } from './Checkbox';
+import { ChecklistField } from './ChecklistField';
 import { BottomSheet } from './BottomSheet';
+import { ActionPill } from './ActionPill';
 import { DueSheet } from './DueSheet';
+import { AfterFiling } from './AfterFiling';
+import { EntryFiling } from './EntryFiling';
 import { FeelScale } from './FeelScale';
-import { FilingPicker } from './FilingPicker';
+import { CalendarIcon } from './MonthPicker';
+import { ClockGlyph } from './ClockGlyph';
 import { LocationGlyph } from './LocationGlyph';
-import { MicButton } from './MicButton';
+import { TaskGlyph } from './TaskGlyph';
+import { PillRow } from './PillRow';
+import { PlaceField } from './PlaceField';
+import { PullToClose } from './PullToClose';
 import { toast } from './Toast';
+import { VoiceField } from './VoiceField';
 
 /**
  * What you can do to one record, once it is written.
@@ -46,19 +44,26 @@ import { toast } from './Toast';
  * take a tap. A record you cannot correct is a record you stop trusting, and
  * a journal you stop trusting is one you stop writing in.
  *
- * A sheet rather than a popover menu, because the commonest action here is
- * editing the words and a popover has nowhere to put a text field. Filing is
- * first, so the category and tags are never hidden behind a second tab; the
- * entry's words and less-frequent properties follow beneath it.
+ * A sheet as tall as what it holds, up to most of the screen. It was
+ * full-screen for a while, on the argument that the words, the note and the
+ * checklist need room together — and they do, once they are long, but most
+ * entries are one line, and full-screen left a one-line task floating over
+ * half a display of nothing with Done at the far end of it.
  */
 /**
  * The kinds that can produce a task.
  *
- * A meeting and an idea are where work gets decided; the rest are records of
- * something that already happened. A task spawned from a meal is not a thing
- * anybody has ever wanted.
+ * Every kind, now. It was meetings and ideas only, on the argument that those
+ * are where work gets decided and the rest are records of something that
+ * already happened — which is true, and not the point: the task is a *new*
+ * record made from these words, not a claim about this one. "Stir fry with
+ * tofu" is where somebody remembers they are out of tofu, and the alternative
+ * was typing the sentence again somewhere else.
+ *
+ * It is also how the kinds that cannot carry a deadline reach one. A meal has
+ * nowhere to keep an hour it is owed by — see `OWEABLE` — but the task this
+ * makes does, and the composer it opens asks for it.
  */
-const SPAWNS = new Set(['Idea', 'Meeting']);
 
 /**
  * The kinds that can be owed by an hour.
@@ -92,9 +97,6 @@ const owedOf = (record?: Dated): Dated => ({
   ...(record?.repeat ? { repeat: record.repeat } : {}),
 });
 
-const sameIds = (left: string[], right: string[]) =>
-  left.length === right.length && left.every((id, index) => id === right[index]);
-
 const sameChecklist = (left: ChecklistItem[], right: ChecklistItem[]) =>
   left.length === right.length &&
   left.every(
@@ -103,6 +105,10 @@ const sameChecklist = (left: ChecklistItem[], right: ChecklistItem[]) =>
       item.text === right[index].text &&
       item.checked === right[index].checked,
   );
+
+/** The same filing, whatever order the ids were picked in. */
+const sameIds = (left: string[], right: string[]) =>
+  left.length === right.length && left.every((id) => right.includes(id));
 
 export function EntryActions({
   event,
@@ -125,7 +131,16 @@ export function EntryActions({
   const editable = EDITABLE.has(event.kind);
   const objectKind =
     event.kind === 'Sleep' || event.kind === 'Emotion' ? undefined : event.kind;
-  const [tab, setTab] = React.useState<'content' | 'properties'>('content');
+  /**
+   * Which property is open under the row of icons, or null for none.
+   *
+   * This was a pair of tabs — Content and Properties — which is two pages for
+   * one short record: the words on one, where and when it happened on the
+   * other, and no way to see both at once. The properties are four glyphs on
+   * one line now, and the one you press opens under it. Nothing is a page
+   * away from anything.
+   */
+  const [openProp, setOpenProp] = React.useState<'when' | 'where' | null>(null);
   const [draft, setDraft] = React.useState(event.title);
   const [date, setDate] = React.useState(event.date);
   const [time, setTime] = React.useState(event.time);
@@ -159,13 +174,23 @@ export function EntryActions({
    * and a face cannot be read back as the number it stands for.
    */
   const state = useStore();
-  const [placeId, setPlaceId] = React.useState(event.placeId);
-  const [pendingPlace, setPendingPlace] = React.useState<PendingEntryLocation | null>(null);
-  const [locating, setLocating] = React.useState(false);
-  const linkedPlace = placeId ? state.places.find((place) => place.id === placeId) : undefined;
+  /**
+   * The place as the sheet opened on it, and as it stands now.
+   *
+   * Compared by identity: every choice in `PlaceField` is a fresh object, so
+   * an untouched place is the one it opened with, and a record whose place
+   * was deleted elsewhere is not "changed" by being looked at.
+   */
+  const [openedPlace] = React.useState<EntryPlace | null>(() => {
+    const linked = state.places.find((place) => place.id === event.placeId);
+    return linked ? { id: linked.id, label: linked.name } : null;
+  });
+  const [place, setPlace] = React.useState(openedPlace);
   const night = state.nights.find((item) => item.date === event.rowId);
   const [mood, setMood] = React.useState<number | undefined>(night?.feel?.mood);
   const [energy, setEnergy] = React.useState<number | undefined>(night?.feel?.energy);
+  // The full five-face choices need their own width; settled answers fit side by side.
+  const scalesInline = mood !== undefined && energy !== undefined;
 
   /**
    * What this record is owed by, where it is the kind that can owe anything.
@@ -188,14 +213,12 @@ export function EntryActions({
    */
   const [owed, setOwed] = React.useState<Dated>(() => owedOf(record));
   const [asking, setAsking] = React.useState(false);
-  const deadlineTone = owed.due !== undefined ? dueTone(owed.due) : undefined;
 
   const wordsChanged = editable && draft.trim().length > 0 && draft.trim() !== event.title;
   const asideChanged =
     (annotatable || !!objectKind) && aside.trim() !== (event.aside ?? '').trim();
   const tagsChanged = !!objectKind && !sameIds(tagIds, event.tagIds ?? []);
-  const placeChanged =
-    !!objectKind && (pendingPlace !== null || placeId !== event.placeId);
+  const placeChanged = !!objectKind && place !== openedPlace;
   const checklistChanged = !!objectKind && !sameChecklist(checklist, event.checklist ?? []);
   const whenChanged =
     !!objectKind && isDayKey(date) && isClockTime(time) && (date !== event.date || time !== event.time);
@@ -203,9 +226,8 @@ export function EntryActions({
    * Staged like the words, not written as they are tapped.
    *
    * The check-in timeline writes a scale the instant it is touched, which is
-   * right there — the page is the answer. This sheet has a Cancel, and a
-   * Cancel that put back the note and kept the mood would be a button that
-   * undoes some of what you did.
+   * right there — the page is the answer. This sheet stages its edits until
+   * Done, so a changed scale can be saved with the rest of the record.
    */
   const feelChanged =
     annotatable && (mood !== night?.feel?.mood || energy !== night?.feel?.energy);
@@ -217,21 +239,14 @@ export function EntryActions({
       owed.early !== record.early ||
       owed.repeat !== record.repeat);
   const changed =
-    wordsChanged || asideChanged || tagsChanged || placeChanged || checklistChanged || whenChanged || feelChanged || owedChanged;
-
-  const locate = async () => {
-    if (locating) return;
-    setLocating(true);
-    const at = await captureEntryLocation();
-    setLocating(false);
-    if (!at) {
-      toast('No location fix. Allow location, then try again outdoors.');
-      return;
-    }
-    const known = placeAt(state.places, at);
-    setPendingPlace(known ? null : at);
-    setPlaceId(known?.id);
-  };
+    wordsChanged ||
+    asideChanged ||
+    tagsChanged ||
+    placeChanged ||
+    checklistChanged ||
+    whenChanged ||
+    feelChanged ||
+    owedChanged;
 
   const save = () => {
     if (!changed) return onClose();
@@ -243,9 +258,11 @@ export function EntryActions({
     if (whenChanged && objectKind) actions.setEntryWhen(objectKind, event.rowId, date, time);
     if (tagsChanged && objectKind) actions.setEntryTagIds(objectKind, event.rowId, tagIds);
     if (placeChanged && objectKind) {
-      const nextPlaceId = pendingPlace
-        ? saveEntryLocation(state.places, pendingPlace, draft.trim() || event.title).id
-        : placeId;
+      const nextPlaceId = !place
+        ? undefined
+        : 'id' in place
+          ? place.id
+          : saveEntryLocation(state.places, place.pending, draft.trim() || event.title).id;
       actions.setEntryPlace(objectKind, event.rowId, nextPlaceId);
     }
     if (checklistChanged && objectKind) actions.setEntryChecklist(objectKind, event.rowId, checklist);
@@ -264,23 +281,23 @@ export function EntryActions({
     toast(
       wordsChanged
         ? 'Entry updated'
-        : checklistChanged
+        : tagsChanged
+          ? 'Filing updated'
+          : checklistChanged
           ? 'Checklist saved'
-          : tagsChanged
-            ? 'Properties saved'
-            : placeChanged
-              ? 'Location saved'
+          : placeChanged
+            ? 'Location saved'
             : whenChanged
               ? 'Date and time updated'
-            : owedChanged && !asideChanged && !feelChanged
-          ? owed.due === undefined
-            ? 'Deadline cleared'
-            : `Due ${owedLabel(owed)}`
-          : feelChanged && !asideChanged
-            ? 'Night updated'
-            : aside.trim()
-              ? 'Note saved'
-              : 'Note removed',
+              : owedChanged && !asideChanged && !feelChanged
+                ? owed.due === undefined
+                  ? 'Deadline cleared'
+                  : `Due ${owedLabel(owed)}`
+                : feelChanged && !asideChanged
+                  ? 'Night updated'
+                  : aside.trim()
+                    ? 'Note saved'
+                    : 'Note removed',
     );
     onClose();
   };
@@ -322,25 +339,38 @@ export function EntryActions({
    * sentence here can never say two different things about one entry.
    */
   const mark = sourceMark(event);
-  const vocabulary = tagsIn(state.tags, 'question');
-  const categories = categoriesOf(vocabulary);
-
-  const changeChecklist = (id: string, patch: Partial<ChecklistItem>) => {
-    setChecklist((items) => items.map((item) => (item.id === id ? { ...item, ...patch } : item)));
-  };
 
   return (
     <BottomSheet
       onClose={onClose}
-      sheetStyle={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}
+      closeLabel="Close without saving"
+      sheetStyle={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}
     >
-          <View style={styles.head}>
-            <Text style={styles.kind}>{event.kind}</Text>
-            <Text style={styles.when}>
-              {shortDate(event.date)}
-              {event.time ? ` · ${event.time}` : ''}
-            </Text>
-          </View>
+          {/* Where it files, before anything else — above even the kind and
+              the date, the same control in the same place as every other form
+              that writes an entry. Outside the scroll, so a long entry never
+              pushes its filing off the sheet. Staged like the words: written
+              by the tick, dropped by closing. Sleep and a day's moods file on
+              their check-in pages, so there is nothing here to wait on.
+
+              The filing and the heading both pull the sheet closed: together
+              they are its top edge, where a thumb swipes it away. */}
+          {objectKind && (
+            <PullToClose onClose={onClose}>
+              <EntryFiling tagIds={tagIds} onChange={setTagIds} />
+            </PullToClose>
+          )}
+
+          <AfterFiling filed={!objectKind || isFiled(state, tagIds)} style={styles.afterFiling}>
+          <PullToClose onClose={onClose}>
+            <View style={styles.head}>
+              <Text style={styles.kind}>{event.kind}</Text>
+              <Text style={styles.when}>
+                {shortDate(event.date)}
+                {event.time ? ` · ${event.time}` : ''}
+              </Text>
+            </View>
+          </PullToClose>
 
           {/* Who put it there, spelled out — see `EntrySource`.
 
@@ -363,69 +393,21 @@ export function EntryActions({
             </View>
           )}
 
-          {objectKind && (
-            <View style={styles.tabs} accessibilityRole="tablist">
-              <Pressable
-                onPress={() => setTab('content')}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab === 'content' }}
-                style={[styles.tab, tab === 'content' && styles.tabOn]}
-              >
-                <Text style={[styles.tabText, tab === 'content' && styles.tabTextOn]}>Content</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setTab('properties')}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab === 'properties' }}
-                style={[styles.tab, tab === 'properties' && styles.tabOn]}
-              >
-                <Text style={[styles.tabText, tab === 'properties' && styles.tabTextOn]}>Properties</Text>
-              </Pressable>
-            </View>
-          )}
-
           <ScrollView
             style={styles.body}
             contentContainerStyle={styles.bodyContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {/* Filing is the first decision on every editable object. It used
-                to live below date and location on a second tab, so the two
-                things that give an entry its home were the least visible part
-                of this editor. The remaining properties stay below the words
-                in their own tab. */}
-            {objectKind && (
-              <View style={styles.propertiesBlock}>
-                <Text style={styles.noteLabel}>FILED UNDER</Text>
-                <FilingPicker
-                  categories={categories}
-                  tags={offeredTags(vocabulary)}
-                  categoryId={chosenCategory(state, tagIds)}
-                  tagIds={tagIds}
-                  locked={false}
-                  requireCategoryForTags
-                  onCategory={(categoryId) => setTagIds(withCategory(state, tagIds, categoryId))}
-                  onToggleTag={(tagId) =>
-                    setTagIds((ids) =>
-                      ids.includes(tagId)
-                        ? ids.filter((current) => current !== tagId)
-                        : [...ids, tagId],
-                    )
-                  }
-                  onCreateTag={(label) => makeLabel(label, chosenCategory(state, tagIds))}
-                />
-              </View>
-            )}
-
-            {(!objectKind || tab === 'content') && (editable ? (
-              <TextInput
+            {editable ? (
+              <VoiceField
                 value={draft}
                 onChangeText={setDraft}
                 multiline
                 accessibilityLabel="Entry wording"
                 placeholder="What happened?"
                 placeholderTextColor={color.inkFaint}
+                boxed
                 style={styles.input}
               />
             ) : (
@@ -436,7 +418,7 @@ export function EntryActions({
                 <Text style={type.body}>{event.title}</Text>
                 {!!event.detail && <Text style={styles.detail}>{event.detail}</Text>}
               </View>
-            ))}
+            )}
 
             {/* How the night left you, above the note, because the note is
                 usually written to explain what the scales just said.
@@ -448,20 +430,24 @@ export function EntryActions({
             {annotatable && (
               <View style={styles.feelBlock}>
                 <Text style={styles.noteLabel}>HOW THE NIGHT LEFT YOU</Text>
-                <FeelScale
-                  label="Mood"
-                  faces={MOOD_FACES}
-                  words={MOOD_WORDS}
-                  value={mood}
-                  onChange={setMood}
-                />
-                <FeelScale
-                  label="Energy"
-                  faces={ENERGY_FACES}
-                  words={ENERGY_WORDS}
-                  value={energy}
-                  onChange={setEnergy}
-                />
+                <View style={[styles.feelScales, scalesInline && styles.feelScalesInline]}>
+                  <FeelScale
+                    label="Mood"
+                    faces={MOOD_FACES}
+                    words={MOOD_WORDS}
+                    value={mood}
+                    onChange={setMood}
+                    inline={scalesInline}
+                  />
+                  <FeelScale
+                    label="Energy"
+                    faces={ENERGY_FACES}
+                    words={ENERGY_WORDS}
+                    value={energy}
+                    onChange={setEnergy}
+                    inline={scalesInline}
+                  />
+                </View>
               </View>
             )}
 
@@ -473,51 +459,44 @@ export function EntryActions({
             {annotatable && (
               <View style={styles.noteBlock}>
                 <Text style={styles.noteLabel}>A NOTE ON THIS NIGHT</Text>
-                <TextInput
+                {/* Spoken rather than typed, which is the point of it. A note on a
+                    night is written at the two hours of the day when typing is least
+                    likely — just awake, or about to not be — and "the cat woke me at
+                    four" is a sentence said in two seconds and thumbed in in twenty.
+                    The microphone floats inside the box, as it does in every boxed
+                    field — see `VoiceField` — and adds to what is typed rather than
+                    replacing it. It stays a draft: nothing is written until Save. */}
+                <VoiceField
                   value={aside}
                   onChangeText={setAside}
                   multiline
                   accessibilityLabel="A note on this night"
+                  speakLabel="Say the note out loud"
                   placeholder="Woke at four, back to sleep by five…"
                   placeholderTextColor={color.inkFaint}
-                  style={styles.noteInput}
+                  boxed
+                  style={styles.input}
                 />
-                {/* Spoken rather than typed, which is the point of it.
-                    A note on a night is written at the two hours of the day
-                    when typing is least likely — just awake, or about to not
-                    be — and "the cat woke me at four" is a sentence said in
-                    two seconds and thumbed in in twenty.
-
-                    Appended to whatever is already in the box rather than
-                    replacing it, so speaking twice adds a second sentence and
-                    a note half-typed survives reaching for the microphone —
-                    see `joinDraft`. It stays a draft either way: nothing here
-                    is written to the night until Save. */}
-                <View style={styles.noteVoice}>
-                  <MicButton
-                    label="Say it"
-                    onText={(text) => setAside((current) => joinDraft(current, text))}
-                  />
-                </View>
               </View>
             )}
 
-            {objectKind && tab === 'content' && (
+            {objectKind && (
               <View style={styles.noteBlock}>
                 <Text style={styles.noteLabel}>ADDITIONAL NOTE</Text>
-                <TextInput
+                <VoiceField
                   value={aside}
                   onChangeText={setAside}
                   multiline
                   accessibilityLabel="Additional note"
-                  placeholder="Context, decisions, or detailsâ€¦"
+                  placeholder="Context, decisions, or details…"
                   placeholderTextColor={color.inkFaint}
-                  style={styles.noteInput}
+                  boxed
+                  style={styles.input}
                 />
               </View>
             )}
 
-            {objectKind && tab === 'content' && (
+            {objectKind && (
               <View style={styles.checklistBlock}>
                 <View style={styles.checklistHead}>
                   <Text style={styles.noteLabel}>CHECKLIST</Text>
@@ -525,51 +504,12 @@ export function EntryActions({
                     {checklist.filter((item) => item.checked).length}/{checklist.length}
                   </Text>
                 </View>
-                {checklist.map((item) => (
-                  <View key={item.id} style={styles.checklistItem}>
-                    <Pressable
-                      onPress={() => changeChecklist(item.id, { checked: !item.checked })}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: item.checked }}
-                      accessibilityLabel={`${item.checked ? 'Uncheck' : 'Check'} ${item.text || 'checklist item'}`}
-                      hitSlop={8}
-                    >
-                      <Checkbox on={item.checked} tint={color.primary} size={20} />
-                    </Pressable>
-                    <TextInput
-                      value={item.text}
-                      onChangeText={(text) => changeChecklist(item.id, { text })}
-                      accessibilityLabel="Checklist item"
-                      placeholder="List item"
-                      placeholderTextColor={color.inkFaint}
-                      style={[styles.checklistInput, item.checked && styles.checklistInputChecked]}
-                    />
-                    <Pressable
-                      onPress={() => setChecklist((items) => items.filter((current) => current.id !== item.id))}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove ${item.text || 'checklist item'}`}
-                      hitSlop={8}
-                    >
-                      <Text style={styles.removeChecklist}>×</Text>
-                    </Pressable>
-                  </View>
-                ))}
-                <Pressable
-                  onPress={() =>
-                    setChecklist((items) => [...items, { id: uuid(), text: '', checked: false }])
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel="Add checklist item"
-                  style={({ pressed }) => [styles.addChecklist, pressed && styles.pressed]}
-                >
-                  <Text style={styles.addChecklistText}>+ Add checklist item</Text>
-                </Pressable>
+                <ChecklistField items={checklist} onChange={setChecklist} />
               </View>
             )}
 
-            {objectKind && tab === 'properties' && (
+            {objectKind && openProp === 'when' && (
               <View style={styles.propertiesBlock}>
-                <Text style={styles.noteLabel}>DATE & TIME</Text>
                 <View style={styles.whenFields}>
                   <TextInput
                     value={date}
@@ -590,124 +530,98 @@ export function EntryActions({
                     style={styles.whenInput}
                   />
                 </View>
-                <Text style={styles.noteLabel}>LOCATION</Text>
-                {(linkedPlace || pendingPlace) && (
-                  <View style={styles.savedLocation}>
-                    <LocationGlyph tint={color.primaryInk} />
-                    <Text numberOfLines={1} style={styles.savedLocationText}>
-                      {linkedPlace?.name ?? pendingPlace?.address ?? 'Current location'}
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        setPlaceId(undefined);
-                        setPendingPlace(null);
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel="Clear saved location"
-                    >
-                      <Text style={styles.clearLocation}>Clear</Text>
-                    </Pressable>
-                  </View>
-                )}
-                <Pressable
-                  onPress={() => void locate()}
-                  accessibilityRole="button"
-                  accessibilityLabel="Save current location"
-                  style={({ pressed }) => [styles.locationAction, pressed && styles.pressed]}
-                >
-                  <LocationGlyph tint={color.primaryInk} />
-                  <Text style={styles.locationActionText}>
-                    {locating ? 'Finding current location…' : 'Use current location'}
-                  </Text>
-                </Pressable>
               </View>
             )}
 
-            {/* When it is owed, and everything that hangs off that hour.
-                The one thing about a record that could be set and never
-                changed: a deadline was fixed at the moment of writing, and a
-                task you meant for Tuesday and now need by Friday had to be
-                deleted and typed again. The same sheet the composer opens, so
-                a deadline moved reads exactly like a deadline set. */}
-            {oweable && (
-              <Pressable
-                onPress={() => setAsking(true)}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  owed.due !== undefined
-                    ? `Due ${owedLabel(owed)} — change when it is owed`
-                    : 'Set when it is owed'
-                }
-                style={({ pressed }) => [
-                  styles.dueAction,
-                  deadlineTone && styles[`dueAction_${deadlineTone}`],
-                  pressed && styles.pressed,
-                ]}
-              >
-                <DeadlineGlyph
-                  tint={deadlineTone === 'overdue' ? color.overdue : color.primaryInk}
-                  set={owed.due !== undefined}
-                />
-              </Pressable>
+            {/* Said back whenever the record has a place, and its saved
+                places offered while the pin below is open. */}
+            {objectKind && (
+              <PlaceField
+                value={place}
+                onChange={setPlace}
+                choosing={openProp === 'where'}
+                onChoosing={(open) => setOpenProp(open ? 'where' : null)}
+              />
             )}
 
-            {/* The thing this record turns into.
-                A meeting and an idea are both places where work gets decided
-                and neither could produce any: "I said I would send the deck"
-                lived in a sentence, and the only way to make it a task was to
-                type it a second time somewhere else. This opens the composer
-                with the words already in it, so what is left to say is when. */}
-            {SPAWNS.has(event.kind) && (
-              <Pressable
-                onPress={() => onSpawnTask?.(event.title)}
-                accessibilityRole="button"
-                accessibilityLabel="Make a task out of this"
-                style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-              >
-                <Text style={styles.actionGlyph}>☑</Text>
-                <Text style={styles.actionText}>Make a task from this</Text>
-              </Pressable>
-            )}
-
-            <Pressable
-              onPress={remove}
-              accessibilityRole="button"
-              accessibilityLabel={confirming ? 'Confirm delete' : 'Delete this entry'}
-              style={({ pressed }) => [
-                styles.action,
-                styles.danger,
-                confirming && styles.dangerArmed,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={[styles.actionGlyph, styles.dangerText]}>🗑</Text>
-              <Text style={[styles.actionText, styles.dangerText]}>
-                {confirming ? 'Delete for good?' : 'Delete this entry'}
-              </Text>
-            </Pressable>
           </ScrollView>
 
-          <View style={styles.foot}>
-            <Pressable
-              onPress={onClose}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Cancel</Text>
-            </Pressable>
-            <Pressable
+          <View style={objectKind ? styles.footWithTools : undefined}>
+          {/* What the record *is*, as four glyphs on one line.
+
+              These were two labelled sections on a second tab — DATE & TIME
+              above two boxes, LOCATION above a button — which is four lines
+              of chrome for two facts that are usually already right. A
+              calendar, a pin, a clock and a tick say the same, and the one
+              pressed opens its field above them. A glyph that is *set* wears
+              the accent, so the row doubles as a summary of what this record
+              already carries.
+
+              At the foot of the sheet rather than under the filing: these
+              are the controls of the thing, and the thing itself — where it
+              files, what it says, the note and the list — reads top to
+              bottom without a row of buttons cutting across it two lines
+              in.
+
+              The bin and the tick end this line at its right — the owner's
+              call — rather than standing centred on a row of their own under
+              it: one line of controls at the foot, the thing's own on the left
+              and the way out on the right. On a phone too narrow for both
+              the line wraps, and the two keep to the right. */}
+          {objectKind && (
+            <View style={[styles.props, styles.propsBeside]}>
+              <PropIcon
+                draw={(tint) => <CalendarIcon tint={tint} />}
+                label={`Date and time: ${date} ${time}`}
+                on={openProp === 'when'}
+                onPress={() => setOpenProp((open) => (open === 'when' ? null : 'when'))}
+              />
+              <PropIcon
+                draw={(tint) => <LocationGlyph size={20} tint={tint} />}
+                label={place ? `Location ${place.label} — change it` : 'Add a location'}
+                set={!!place}
+                on={openProp === 'where'}
+                onPress={() => setOpenProp((open) => (open === 'where' ? null : 'where'))}
+              />
+              {oweable && (
+                <PropIcon
+                  draw={(tint) => <ClockGlyph tint={tint} />}
+                  label={
+                    owed.due !== undefined
+                      ? `Due ${owedLabel(owed)} — change when it is owed`
+                      : 'Set when it is owed'
+                  }
+                  set={owed.due !== undefined}
+                  onPress={() => setAsking(true)}
+                />
+              )}
+              <PropIcon
+                draw={(tint) => <TaskGlyph tint={tint} />}
+                label="Make a task out of this"
+                onPress={() => onSpawnTask?.(event.title)}
+              />
+            </View>
+          )}
+          <PillRow style={objectKind ? styles.pillsBeside : undefined}>
+            <ActionPill
+              kind="delete"
+              compact={!!objectKind}
+              armed={confirming}
+              onPress={remove}
+              accessibilityLabel={confirming ? 'Delete for good?' : 'Delete this entry'}
+            />
+            {/* It was a full-width "Done" that sat greyed out and disabled until
+                something changed — the widest thing on the sheet, and the one
+                you could not press. It always does something now: saves what
+                changed, or closes if nothing did. */}
+            <ActionPill
+              compact={!!objectKind}
               onPress={save}
-              disabled={!changed}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.primary,
-                !changed && styles.primaryOff,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.primaryText}>{changed ? 'Save changes' : 'Done'}</Text>
-            </Pressable>
+              accessibilityLabel={changed ? 'Save changes' : 'Done'}
+            />
+          </PillRow>
           </View>
+          </AfterFiling>
       {/* The same sheet the composer and the assistant open. Staged: what it
           hands back is written by this sheet's own Save. */}
       {asking && (
@@ -721,22 +635,6 @@ export function EntryActions({
   );
 }
 
-/** Lucide-style calendar-check, matching the timeline reference's icon treatment. */
-function DeadlineGlyph({ tint, set }: { tint: string; set: boolean }) {
-  const line = {
-    stroke: tint,
-    strokeWidth: 1.8,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    fill: 'none',
-  };
-  return (
-    <Svg width={22} height={22} viewBox="0 0 24 24">
-      <Path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" {...line} />
-      {set && <Path d="m8.5 14 2.1 2.1 4.9-5" {...line} />}
-    </Svg>
-  );
-}
 
 /**
  * The kinds whose record is words, and so can be rewritten here.
@@ -749,11 +647,63 @@ function DeadlineGlyph({ tint, set }: { tint: string; set: boolean }) {
  */
 const EDITABLE = new Set(['Meal', 'Person', 'Idea', 'Task', 'Meeting', 'Emotion']);
 
+/**
+ * One property, as a glyph you can aim at.
+ *
+ * The word that used to sit beside each of these named the glyph — "Date &
+ * time" over a calendar — and the row is four of them on a sheet that is
+ * mostly somebody's sentence. The sentence for a screen reader is on the
+ * button, where it costs no room at all.
+ */
+function PropIcon({
+  draw,
+  label,
+  /** The record already carries this one: the glyph wears the accent. */
+  set = false,
+  /** Its field is open underneath right now. */
+  on = false,
+  /** The one that does not come back. */
+  danger = false,
+  onPress,
+}: {
+  /** Given the tint the state calls for, so one glyph serves every state. */
+  draw: (tint: string) => React.ReactNode;
+  label: string;
+  set?: boolean;
+  on?: boolean;
+  danger?: boolean;
+  onPress: () => void;
+}) {
+  const lit = set || on;
+  const tint = danger ? color.dangerInk : lit ? color.primaryInk : color.inkSoft;
+  return (
+    <Pressable
+      onPress={onPress}
+      // Drawn at 36 so four of them, the bin and the tick fit one line; the
+      // target stays a thumb's width.
+      hitSlop={4}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: on, selected: set }}
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        styles.prop,
+        lit && styles.propOn,
+        danger && styles.propDanger,
+        danger && lit && styles.propDangerArmed,
+        pressed && styles.pressed,
+      ]}
+    >
+      {draw(tint)}
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  /** Sized to its content; past this it stops growing and the body scrolls. */
   sheet: {
     backgroundColor: color.surface,
     paddingHorizontal: 16,
-    maxHeight: '82%',
+    maxHeight: '88%',
   },
 
   head: { flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingBottom: 12 },
@@ -772,37 +722,28 @@ const styles = StyleSheet.create({
   sourceGlyph: { ...type.small, fontSize: 12, color: color.inkFaint },
   sourceText: { ...type.small, fontSize: 11.5, color: color.inkFaint },
 
-  tabs: {
+  /** The property row: glyphs, centred, at a thumb's size — see `PropIcon`. */
+  props: { flexDirection: 'row', justifyContent: 'center', gap: 12, paddingVertical: 4 },
+  /** In the footer, beside the bin and the tick: from the left, closer together. */
+  propsBeside: { justifyContent: 'flex-start', gap: space(1.5) },
+  /** With the record's own controls: those left, the way out right, wrapping if it must. */
+  footWithTools: {
     flexDirection: 'row',
-    gap: 6,
-    padding: 4,
-    marginBottom: 10,
-    borderRadius: radius.lg,
-    backgroundColor: color.card,
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    rowGap: space(2),
+    columnGap: space(2),
+    paddingTop: space(2.5),
   },
-  tab: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: radius.md },
-  tabOn: { backgroundColor: color.surface, borderWidth: hairline.borderWidth, borderColor: color.line },
-  tabText: { ...type.small, color: color.inkSoft, fontFamily: font.medium },
-  tabTextOn: { color: color.ink },
-
-  body: { flexGrow: 0 },
-  bodyContent: { gap: 10, paddingBottom: 12 },
-
-  input: {
-    ...type.body,
-    minHeight: 74,
-    textAlignVertical: 'top',
-    padding: 14,
-    borderRadius: radius.lg,
-    backgroundColor: color.card,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  /** The timeline reference uses a quiet, circular Lucide icon action. */
-  dueAction: {
-    alignSelf: 'flex-start',
-    width: 40,
-    height: 40,
+  pillsBeside: { paddingTop: 0, marginLeft: 'auto', gap: space(1.5) },
+  /**
+   * 36 across, with a hit slop making up the rest of a thumb: four of these,
+   * the bin and the tick on one line — the owner's call, 30 Sep.
+   */
+  prop: {
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.full,
@@ -810,15 +751,32 @@ const styles = StyleSheet.create({
     borderColor: color.line,
     backgroundColor: color.card,
   },
-  dueAction_overdue: { borderColor: color.overdue, backgroundColor: color.dangerSoft },
-  dueAction_today: { borderColor: color.late, backgroundColor: color.sunken },
-  dueAction_soon: { borderColor: color.primary, backgroundColor: color.primaryFixed },
-  dueAction_later: { borderColor: color.line, backgroundColor: color.card },
-  /** The two scales, spaced so each reads as its own row of faces. */
-  feelBlock: { gap: 10 },
+  propOn: { backgroundColor: color.primarySoft, borderColor: color.primary },
+  propDanger: { borderColor: color.overdueFixed },
+  /** Armed: the next press deletes, and the button says so without a word. */
+  propDangerArmed: { backgroundColor: color.dangerSoft, borderColor: color.danger },
+
+  /**
+   * Grows to what it holds rather than to the sheet — `flex: 1` here is what
+   * stretched a one-line entry down the whole display. It still shrinks, so a
+   * long one scrolls inside the sheet's cap.
+   */
+  body: { flexGrow: 0, flexShrink: 1 },
+  /** Shrinks with the scroll inside it, so a long entry still scrolls. */
+  afterFiling: { flexShrink: 1 },
+  bodyContent: { gap: layout.controlGap, paddingBottom: layout.sectionGap },
+
+  input: {
+    ...type.body,
+    /** Starts as a compact line; `VoiceField` grows with the saved wording. */
+    minHeight: space(10),
+    textAlignVertical: 'top',
+  },
+  /** The two scales sit together under their one heading. */
+  feelBlock: { gap: space(1) },
+  feelScales: { gap: space(1) },
+  feelScalesInline: { flexDirection: 'row', gap: space(1) },
   noteBlock: { gap: 6 },
-  /** The microphone under the box, sized to itself rather than to the row. */
-  noteVoice: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   noteLabel: { ...type.eyebrow, fontSize: 10, color: color.inkSoft, letterSpacing: 0.8 },
   /**
    * Shorter than the entry box above it, and it is the only box on a night.
@@ -827,31 +785,7 @@ const styles = StyleSheet.create({
    * were — not a record in its own right — and a field the size of the entry
    * box invites one the length of an entry.
    */
-  noteInput: {
-    ...type.body,
-    fontSize: 14,
-    minHeight: 56,
-    textAlignVertical: 'top',
-    padding: 14,
-    borderRadius: radius.lg,
-    backgroundColor: color.card,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
   propertiesBlock: { gap: 8 },
-  savedLocation: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: radius.md,
-    backgroundColor: color.sunken,
-  },
-  savedLocationText: { ...type.small, flex: 1, color: color.inkSoft },
-  clearLocation: { ...type.small, color: color.primaryInk, fontFamily: font.semibold },
-  locationAction: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start' },
-  locationActionText: { ...type.small, color: color.primaryInk, fontFamily: font.semibold },
   whenFields: { flexDirection: 'row', gap: 8 },
   whenInput: {
     ...type.body,
@@ -873,12 +807,6 @@ const styles = StyleSheet.create({
   },
   checklistHead: { flexDirection: 'row', alignItems: 'center' },
   checklistCount: { ...type.small, marginLeft: 'auto', color: color.inkFaint },
-  checklistItem: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 34 },
-  checklistInput: { ...type.body, flex: 1, paddingVertical: 5, color: color.ink },
-  checklistInputChecked: { color: color.inkSoft, textDecorationLine: 'line-through' },
-  removeChecklist: { ...type.body, width: 20, textAlign: 'center', color: color.inkFaint },
-  addChecklist: { alignSelf: 'flex-start', paddingTop: 4, paddingBottom: 2 },
-  addChecklistText: { ...type.small, color: color.primary, fontFamily: font.medium },
   readOnly: {
     gap: 4,
     padding: 14,
@@ -889,44 +817,7 @@ const styles = StyleSheet.create({
   },
   detail: { ...type.small, color: color.inkFaint },
 
-  action: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 13,
-    paddingHorizontal: 14,
-    borderRadius: radius.lg,
-    backgroundColor: color.card,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  actionGlyph: { ...type.body, fontSize: 15, width: 18, textAlign: 'center' },
-  actionText: { ...type.body, fontSize: 14, fontFamily: font.medium },
-  danger: { borderColor: color.overdueFixed, backgroundColor: color.dangerSoft },
-  /** Asked once already: the second press is the one that deletes. */
-  dangerArmed: { borderColor: color.danger, backgroundColor: color.overdueFixed },
-  dangerText: { color: color.dangerInk },
 
-  foot: { flexDirection: 'row', gap: 10, paddingTop: 12 },
-  secondary: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 14,
-    borderRadius: radius.lg,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
-  },
-  secondaryText: { ...type.button, color: color.inkSoft },
-  primary: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 14,
-    borderRadius: radius.lg,
-    backgroundColor: color.primary,
-  },
-  primaryOff: { backgroundColor: color.inkFaint, opacity: 0.5 },
-  primaryText: { ...type.button, color: color.onAccent },
 
   pressed: { opacity: 0.75 },
 });

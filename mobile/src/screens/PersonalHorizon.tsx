@@ -8,7 +8,7 @@ import { emotionLabel } from '../lib/emotion';
 import { agoLabel, hoursLabel } from '../lib/date';
 import { cancelFollowUp } from '../notify';
 import { actions, todayEmotions, todayMeals, todayNight, useStore } from '../store';
-import { color, hairline, radius, type } from '../theme';
+import { color, hairline, layout, radius, type } from '../theme';
 import { EMOTIONS, MEAL_LABEL } from '../types';
 
 type Props = {
@@ -181,7 +181,7 @@ function Legend({ swatch, label }: { swatch: string; label: string }) {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 24 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop },
 
   card: { padding: 16 },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },

@@ -1,5 +1,5 @@
 import { buildTimeline } from '../timeline';
-import { actions, getState, unloadStore } from '../../store';
+import { actions, applyPulled, getState, unloadStore } from '../../store';
 import { dayKey } from '../date';
 
 /**
@@ -192,6 +192,71 @@ describe('settling what a record claims', () => {
  * `rowId` is what makes it land on the right night.
  */
 describe('a note on a night', () => {
+  it('files manual and imported sleep under Health / Sleep by default', () => {
+    const health = actions.addTag('Health', 'heart', '#00a878', undefined, 'category')!;
+    const sleep = actions.addTag('Sleep', 'tag', '#38a7a0', health.id, 'tag')!;
+
+    actions.logSleep(8.3, 1, '2026-09-10');
+    actions.importNights([
+      {
+        date: '2026-09-11',
+        total: 7.5,
+        deep: 1.2,
+        bed: '22:00',
+        wake: '05:30',
+        source: 'health',
+      },
+    ]);
+
+    expect(getState().nights.find((night) => night.date === '2026-09-10')?.feel?.tagIds).toEqual([
+      health.id,
+      sleep.id,
+    ]);
+    expect(getState().nights.find((night) => night.date === '2026-09-11')?.feel?.tagIds).toEqual([
+      health.id,
+      sleep.id,
+    ]);
+  });
+
+  it('rewrites a saved Work filing to Health / Sleep and keeps the night scores', () => {
+    const health = actions.addTag('Health', 'heart', '#00a878', undefined, 'category')!;
+    const sleep = actions.addTag('Sleep', 'tag', '#38a7a0', health.id, 'tag')!;
+    const work = actions.addTag('Work', 'box', '#222', undefined, 'category')!;
+    const deepWork = actions.addTag('Deep work', 'tag', '#333', work.id, 'tag')!;
+
+    applyPulled({
+      ...getState(),
+      nights: [
+        {
+          date: '2026-09-10',
+          total: 8.3,
+          deep: 1,
+          bed: '22:00',
+          wake: '06:18',
+          feel: { mood: 2, energy: 3, tagIds: [work.id, deepWork.id] },
+        },
+      ],
+    });
+
+    expect(getState().nights[0].feel).toEqual({
+      mood: 2,
+      energy: 3,
+      tagIds: [health.id, sleep.id],
+    });
+  });
+
+  it('keeps the fixed sleep filing when a caller tries to replace it', () => {
+    const health = actions.addTag('Health', 'heart', '#00a878', undefined, 'category')!;
+    const sleep = actions.addTag('Sleep', 'tag', '#38a7a0', health.id, 'tag')!;
+    const work = actions.addTag('Work', 'box', '#222', undefined, 'category')!;
+    const deepWork = actions.addTag('Deep work', 'tag', '#333', work.id, 'tag')!;
+    actions.logSleep(8.3, 1, '2026-09-10');
+
+    actions.setNightFeel('2026-09-10', { tagIds: [work.id, deepWork.id] });
+
+    expect(getState().nights[0].feel?.tagIds).toEqual([health.id, sleep.id]);
+  });
+
   it('files against the date the row is keyed by', () => {
     actions.logSleep(8.3, 1, '2026-09-10');
     const row = rowFor('Sleep');

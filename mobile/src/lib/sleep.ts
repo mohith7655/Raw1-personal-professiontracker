@@ -1,4 +1,19 @@
-import type { Night } from '../types';
+import { categoriesOf, isCategory, tagsIn, type Night, type Tag } from '../types';
+
+/** The one filing every sleep record starts with: the Sleep label under Health. */
+export function sleepFiling(tags: Tag[]): string[] {
+  const vocabulary = tagsIn(tags, 'question');
+  const health = categoriesOf(vocabulary).find((tag) => tag.label.trim().toLowerCase() === 'health');
+  if (!health) return [];
+
+  const sleep = vocabulary.find(
+    (tag) =>
+      tag.parentId === health.id &&
+      !isCategory(vocabulary, tag) &&
+      tag.label.trim().toLowerCase() === 'sleep',
+  );
+  return sleep ? [health.id, sleep.id] : [health.id];
+}
 
 /** Depth levels, plotted top-to-bottom on the chronogram. */
 export const AWAKE = 0;

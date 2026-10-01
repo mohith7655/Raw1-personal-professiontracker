@@ -4,6 +4,7 @@ import {
   dayFor,
   dayOf,
   hoursSaid,
+  sleepSaid,
   localPlan,
   matchTask,
   measureAsked,
@@ -669,5 +670,25 @@ describe('saying a list the way a person says one', () => {
     expect(saidList(['one'])).toBe('one');
     expect(saidList(['one', 'two'])).toBe('one, and two');
     expect(saidList(['one', 'two', 'three'])).toBe('one, two, and three');
+  });
+});
+
+/**
+ * A night said in words, for the check-in's two boxes.
+ *
+ * The deep hours are read out first, so "seven hours, two deep" is seven and
+ * two rather than two and two. If this stopped holding, a spoken night would
+ * fill the box for the night with its deep sleep.
+ */
+describe('reading a night out of a sentence', () => {
+  it('takes the night and the deep hours in it, however they are said', () => {
+    expect(sleepSaid('seven and a half hours, two deep')).toEqual({ total: 7.5, deep: 2 });
+    expect(sleepSaid('slept 6 hours with 1.5 hours of deep')).toEqual({ total: 6, deep: 1.5 });
+    expect(sleepSaid('two hours deep and eight hours in all')).toEqual({ total: 8, deep: 2 });
+  });
+
+  it('gives back only what was said', () => {
+    expect(sleepSaid('slept eight hours')).toEqual({ total: 8 });
+    expect(sleepSaid('slept badly')).toEqual({});
   });
 });

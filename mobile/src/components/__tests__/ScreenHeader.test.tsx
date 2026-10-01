@@ -1,6 +1,8 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react-native';
-import { ScreenHeader, isPullDown, pullsBack } from '../ScreenHeader';
+import { Text } from 'react-native';
+import { render, screen, within } from '@testing-library/react-native';
+import { ScreenHeader } from '../ScreenHeader';
+import { isPullDown, pullsBack } from '../../lib/pull';
 
 /**
  * Pulling the header down goes back, the same as the chevron.
@@ -60,5 +62,33 @@ describe('the header itself', () => {
     // did nothing would read as one that broke.
     expect(screen.queryByLabelText('Back')).not.toBeOnTheScreen();
     expect(screen.queryByHintText('Pull this header down to go back.')).not.toBeOnTheScreen();
+  });
+});
+
+/**
+ * Something sharing the title's line — the filing on the interview.
+ *
+ * It sits inside the header, between the title and the trailing control, so
+ * one line carries all three. If it fell out of the header it would be a band
+ * of its own again, and the sheet would spend two rows on one line's work.
+ */
+describe('what shares the title’s line', () => {
+  it('sits in the header, after the title and before the trailing control', async () => {
+    await render(
+      <ScreenHeader
+        title="Idea"
+        onBack={() => {}}
+        compact
+        inSheet
+        beside={<Text>#sleep</Text>}
+        right={<Text>1 of 3</Text>}
+      />,
+    );
+
+    const header = within(screen.getByHintText('Pull this header down to go back.'));
+    expect(header.getByText('#sleep')).toBeOnTheScreen();
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.indexOf('"Idea"')).toBeLessThan(drawn.indexOf('#sleep'));
+    expect(drawn.indexOf('#sleep')).toBeLessThan(drawn.indexOf('1 of 3'));
   });
 });

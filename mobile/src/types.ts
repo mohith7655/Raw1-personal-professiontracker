@@ -391,8 +391,8 @@ export type Idea = Dated & Located & {
    * came from. A list on the meeting would have to be pruned by every delete
    * in the app.
    *
-   * Local only, like `tagIds`, `due` and `aside` beside it: the cloud schema
-   * has columns for the words and the date and nothing else.
+   * Saved to the cloud in its row's `extra`, like `tagIds`, `due` and `aside`
+   * beside it — the schema has columns for the words and the date only.
    *
    * Absent on everything filed before this, and on everything written on its
    * own, which is most of it.
@@ -602,8 +602,8 @@ export type Task = Dated & Located & {
    * came from. A list on the meeting would have to be pruned by every delete
    * in the app.
    *
-   * Local only, like `tagIds`, `due` and `aside` beside it: the cloud schema
-   * has columns for the words and the date and nothing else.
+   * Saved to the cloud in its row's `extra`, like `tagIds`, `due` and `aside`
+   * beside it — the schema has columns for the words and the date only.
    *
    * Absent on everything filed before this, and on everything written on its
    * own, which is most of it.
@@ -925,16 +925,23 @@ export type AutomationThen =
     }
   | { kind: 'ask'; question: string };
 
+/**
+ * A short interview: questions read out in order, whose answers become one
+ * entry.
+ *
+ * It has no kind and no voice of its own any more. Which record a run becomes
+ * is read off its filing — see `kindOfFiling` — because a "record type" beside
+ * a category and its tags was a second set of categories (RULES §10). And every
+ * run is read in `DEFAULT_VOICE`: ten voice names on every template was a
+ * choice nobody could make by reading them. Journals written before still
+ * carry `type` and `voice` on their templates; nothing reads either.
+ */
 export type Template = {
   id: string;
   /** What it is called, and what the list of them is read by. */
   label: string;
-  /** Which record a finished run becomes — the same set Universal Capture files. */
-  type: EntryType;
   /** The questions, in the order they are asked. */
   questions: string[];
-  /** The voice that reads them aloud. */
-  voice: Voice;
   /**
    * Where a run of it files, before a word is said.
    *
@@ -1132,7 +1139,8 @@ export type Place = {
    * what you call a subject, and this is what a place *is* — the same handful
    * of answers for everybody, which is why the app can name them. Twenty saved
    * places is a list you scan; twenty saved places under five headings is a
-   * list you read.
+   * list you read. Each is drawn by `PlaceGlyph`, and the Places list is
+   * narrowed by them — see `kindMenu`.
   */
   kind?: PlaceKind;
   /** Ids from `state.tags`, so saved places can be filed with the journal. */
@@ -1590,7 +1598,11 @@ export type Tag = {
   label: string;
   /** One of `TAG_ICONS`. Stored by name so the set can grow without migration. */
   icon: string;
-  /** One of `TAG_COLORS`. Applied to the tag's own text, never to a surface. */
+  /**
+   * One of `TAG_COLORS`. A category is filled with it, solid, and says its
+   * name in white on top; a tag carries it only in its own word and icon, with
+   * nothing behind them. See `solid` in the theme, `TagWord`, and RULES.md §10.
+   */
   color: string;
   parentId?: string;
   /** Explicitly distinguishes a Category from a Tag. */
@@ -1809,44 +1821,21 @@ export type Trip = {
 };
 
 /**
- * What the two rings show when the microphone is held down.
+ * What the seats show when the microphone is held down.
  *
- * The dial had both rings decided in code: three fixed shortcuts inside, and
- * outside whatever four things the day was still waiting on. Both were
- * reasonable defaults and neither was anyone's in particular — the shortcuts
- * are the two entries *most people* reach for, and the questions are whichever
- * ones happened to come due first.
+ * The dial had them decided in code: three fixed shortcuts, the two entries
+ * *most people* reach for and a door to the rest — reasonable, and nobody's in
+ * particular. It also carried a second ring of the day's unanswered questions,
+ * with settings of its own for how many and which; the questions came off the
+ * dial and those settings went with them.
  *
- * `basics` is the inner ring, in the order it is drawn: nearest the thumb is
+ * `basics` is the seats, in the order they are drawn: nearest the thumb is
  * filed most. `custom` is a seat like any other rather than a fixed last one —
  * someone who never uses the sheet should not be made to keep its seat.
  */
 export type DialSettings = {
   /** Entry types, or `custom` for the sheet. Drawn in this order. */
   basics: string[];
-  /** How many questions the outer ring will hold. */
-  seats: number;
-  /**
-   * Which questions may take one of those seats.
-   *
-   * `all` is anything outstanding; `mine` leaves the app's own off; `picked`
-   * narrows it to `questionIds`. All three still fill from what is actually
-   * due — the ring is a queue rather than a list, and choosing *which*
-   * questions may appear is not the same as choosing what appears today.
-   */
-  fill: 'all' | 'mine' | 'picked';
-  /**
-   * Prompt ids eligible for the ring under `picked`.
-   *
-   * Prompt ids, not question ids: one of the user's own is raised as
-   * `ask:<uuid>` and one of the app's under its own name, and storing the form
-   * the queue actually carries keeps the filter a set lookup rather than a
-   * translation at every read.
-   *
-   * An id whose question has since been deleted simply never matches. There is
-   * nothing to clean up, and nothing to go wrong if it is not.
-   */
-  questionIds: string[];
   /**
    * The labels offered when a seat on the inner ring is held down.
    *
@@ -2022,14 +2011,10 @@ export type DialSeat = {
 
 /**
  * Idea and Mood, because they are the two things people file mid-day without
- * being asked; Custom for everything that can afford the sheet. Four seats
- * outside, which is what the arc holds before two cards meet edge to edge.
+ * being asked; Custom for everything that can afford the sheet.
  */
 export const DEFAULT_DIAL: DialSettings = {
   basics: ['idea', 'emotion', 'custom'],
-  seats: 4,
-  fill: 'all',
-  questionIds: [],
   // Nothing, so holding a seat does nothing until somebody says what it should
   // offer. A layer that guessed would put labels under the thumb that were
   // never asked for.
@@ -2078,7 +2063,17 @@ export const DIAL_BASICS: { key: string; label: string; type?: EntryType }[] = [
  * a run of it ends the moment it opens, and a seat that flashes a screen and
  * files nothing reads as the dial being broken.
  */
-export function dialSeats(dial: DialSettings, templates: Template[] = []): DialSeat[] {
+export function dialSeats(
+  dial: DialSettings,
+  templates: Template[] = [],
+  /**
+   * Which kind a template's seat files as. A template has no kind of its own
+   * — it is read off its filing, which needs the journal's tags (`kindOfFiling`),
+   * and this module cannot import the one that reads them. A caller that only
+   * wants names and keys can leave it; the seat is then an idea.
+   */
+  kindOf: (template: Template) => EntryType = () => 'idea',
+): DialSeat[] {
   const filed = (seat: DialSeat): DialSeat => {
     const filing = dial.seatFiling?.[seat.key];
     return {
@@ -2102,7 +2097,7 @@ export function dialSeats(dial: DialSettings, templates: Template[] = []): DialS
     .map((template) => ({
       key: templateSeatKey(template.id),
       label: template.label,
-      type: template.type,
+      type: kindOf(template),
       tagIds: template.tagIds,
     }));
 
@@ -2148,9 +2143,13 @@ export function seatTemplateId(key: string): string | undefined {
  * the ring cannot disagree with the list you arranged it from — there is one
  * order and both read it.
  */
-export function ringSeats(dial: DialSettings, templates: Template[] = []): DialSeat[] {
+export function ringSeats(
+  dial: DialSettings,
+  templates: Template[] = [],
+  kindOf?: (template: Template) => EntryType,
+): DialSeat[] {
   const chosen = new Set(dial.basics);
-  return dialSeats(dial, templates).filter((seat) => chosen.has(seat.key));
+  return dialSeats(dial, templates, kindOf).filter((seat) => chosen.has(seat.key));
 }
 
 /** One seat by key, or undefined once it has been deleted from under a ring. */
@@ -2181,9 +2180,6 @@ export const MAX_DIAL_BASICS = 3;
  * exists instead of.
  */
 export const MAX_DIAL_HOLD_TAGS = 4;
-
-/** What the outer ring can be asked to hold. Four is what the arc fits. */
-export const DIAL_SEATS = [1, 2, 3, 4];
 
 /**
  * A day, read back as a few lines once it is over.
@@ -2285,7 +2281,7 @@ export type State = {
    * is a fact about a day.
    */
   automationRuns?: Record<string, string[]>;
-  /** What the two rings hold when the microphone is held — see `DialSettings`. */
+  /** What the seats hold when the microphone is held — see `DialSettings`. */
   dial: DialSettings;
   /** Places the phone should recognise, for location triggers. */
   places: Place[];

@@ -1,6 +1,5 @@
 // Deep imports: the package root re-exports every weight and italic, which
 // drags megabytes of unused .ttf into the bundle.
-import { DancingScript_600SemiBold } from '@expo-google-fonts/dancing-script/600SemiBold';
 import { Poppins_400Regular } from '@expo-google-fonts/poppins/400Regular';
 import { Poppins_500Medium } from '@expo-google-fonts/poppins/500Medium';
 import { Poppins_600SemiBold } from '@expo-google-fonts/poppins/600SemiBold';
@@ -34,15 +33,17 @@ import { EntryComposer } from './src/components/EntryComposer';
 import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
 import { NotificationsSheet } from './src/components/NotificationsSheet';
 import { toast, ToastHost } from './src/components/Toast';
-import { CaptureIntent, UniversalCapture } from './src/components/UniversalCapture';
+import { SleepMoodCapture, type SleepMoodIntent } from './src/components/SleepMoodCapture';
 import { VoiceEntry } from './src/components/VoiceEntry';
 import { CaptureDial } from './src/components/CaptureDial';
 import { dayKey, fromMinutes } from './src/lib/date';
+import type { LibraryHalf } from './src/lib/library';
 import type { MetricKey } from './src/lib/metrics';
 import {
   DISMISSED_ID,
   pendingPrompts,
   Prompt,
+  promptOf,
   shouldAutoOpen,
   slotOf,
   slotSeenId,
@@ -61,6 +62,7 @@ import { AccountScreen } from './src/screens/AccountScreen';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { CalendarScreen, MonthCursor } from './src/screens/CalendarScreen';
 import { DayDetail } from './src/screens/DayDetail';
+import { InsightsScreen } from './src/screens/InsightsScreen';
 import { MetricDetail } from './src/screens/MetricDetail';
 import { PersonalDashboard } from './src/screens/PersonalDashboard';
 import { ProfessionalDashboard } from './src/screens/ProfessionalDashboard';
@@ -74,6 +76,7 @@ import { CategoryLogScreen } from './src/screens/CategoryLogScreen';
 import { TagsScreen } from './src/screens/TagsScreen';
 import { TriggersScreen } from './src/screens/TriggersScreen';
 import { TemplatesScreen } from './src/screens/TemplatesScreen';
+import { LibraryScreen } from './src/screens/LibraryScreen';
 import { InterviewScreen } from './src/screens/InterviewScreen';
 import { runDueAutomations, syncSleep } from './src/sleepSync';
 import { applyPulled, actions, getState, hydrate, isEmptyJournal, subscribeStore, unloadStore } from './src/store';
@@ -94,6 +97,7 @@ type Screen =
   | 'questions'
   | 'triggers'
   | 'templates'
+  | 'library'
   | 'tags'
   | 'categoryLog'
   | 'dial';
@@ -156,10 +160,9 @@ export default function App() {
   // are what carries its hierarchy, so all four have to be present before
   // paint.
   //
-  // Dancing Script is the exception and appears in exactly one place: the
-  // second half of the wordmark. A script face is a logo, not a typeface for
-  // reading, and letting it anywhere else would make the app look like two
-  // apps.
+  // A script face was loaded for the second half of the wordmark until that
+  // half became a badge and a tagline set in the app's own face — see
+  // `AppHeader`. One face, and a download fewer before first paint.
   // Registered under the weight-neutral names the theme uses, not under the
   // family's own — every `fontFamily` in the app comes from `font` in
   // theme.ts, so the face can be changed here and in that one object without
@@ -170,7 +173,6 @@ export default function App() {
     SansMedium: Poppins_500Medium,
     SansSemiBold: Poppins_600SemiBold,
     SansBold: Poppins_700Bold,
-    Script: DancingScript_600SemiBold,
   });
 
   const auth = useAuth();
@@ -192,6 +194,17 @@ export default function App() {
   const [tab, setTab] = React.useState<Tab>('timeline');
   /** Fixed controls step out of the way while the current tab is being read. */
   const [floatingChromeVisible, setFloatingChromeVisible] = React.useState(true);
+  /** The top wordmark stays out of the way for the whole downward read. */
+  const [headerVisible, setHeaderVisible] = React.useState(true);
+  /**
+   * How tall the header is, measured by the header itself.
+   *
+   * It is the one figure two parts of the shell need: how far the bar travels
+   * to clear the top edge, and how far down a page has to start so the bar is
+   * not standing on its first card. Both follow the status bar inset and the
+   * font, so neither can be a constant — see `AppHeader`.
+   */
+  const [headerHeight, setHeaderHeight] = React.useState(0);
   // The hamburger's sheet: everything the four tabs do not hold.
   const [menuOpen, setMenuOpen] = React.useState(false);
   /**
@@ -204,11 +217,12 @@ export default function App() {
    * somewhere rather than simply starting it.
    */
   const [interview, setInterview] = React.useState<
-    { template: Template; tagIds?: string[]; handsFree?: boolean } | null
+    { template: Template; tagIds?: string[]; handsFree?: boolean; kind?: EntryType } | null
   >(null);
   /** The bell's sheet: what was asked and never answered. */
   const [noticesOpen, setNoticesOpen] = React.useState(false);
-  const [intent, setIntent] = React.useState<CaptureIntent | null>(null);
+  /** The typed sheet for the two kinds that are not a sentence — see `SleepMoodCapture`. */
+  const [intent, setIntent] = React.useState<SleepMoodIntent | null>(null);
   /**
    * The microphone, and what it is being held for.
    *
@@ -231,6 +245,11 @@ export default function App() {
   /** How much room each live conversation has earned by what was said. */
   const [assistantDepth, setAssistantDepth] = React.useState(0);
   const [interviewDepth, setInterviewDepth] = React.useState(0);
+  /** Its back arrow and its grip both end it here. */
+  const closeInterview = React.useCallback(() => {
+    setInterview(null);
+    setInterviewDepth(0);
+  }, []);
   /**
    * The composer, and what the door that opened it already knew.
    *
@@ -250,6 +269,8 @@ export default function App() {
   const [composing, setComposing] = React.useState<{
     kind: EntryType;
     tagIds?: string[];
+    /** Words it opens holding — a transcript the recorder could not sort. */
+    draft?: string;
   } | null>(null);
   const [speaking, setSpeaking] = React.useState<
     {
@@ -264,31 +285,18 @@ export default function App() {
   const [dialOpen, setDialOpen] = React.useState(false);
 
   /**
-   * What the day is still waiting on — the dial's outer ring.
+   * What the day is still waiting on, for the dial to tone the seats it is
+   * owed on.
    *
-   * The same queue the check-in raises, so a question standing on the dial and
-   * one raised by the app can never disagree about what is outstanding. Only
+   * The same queue the check-in raises, so a seat marked owed and a question
+   * raised by the app can never disagree about what is outstanding. Only
    * computed while the dial is open: it walks the day, and nothing looks at it
    * the rest of the time.
    */
-  const pendingAsks = React.useMemo(() => {
-    if (!dialOpen) return undefined;
-    const state = getState();
-    const due = pendingPrompts(state);
-    // Which of what is due may take a seat. The ids give the source away: a
-    // question the user wrote is raised as `ask:<uuid>`, and everything else in
-    // the queue is the app's — a slot question, a follow-up, one of the two
-    // that close every check-in.
-    if (state.dial.fill === 'mine') return due.filter((p) => p.id.startsWith('ask:'));
-    if (state.dial.fill === 'picked') {
-      const picked = new Set(state.dial.questionIds ?? []);
-      // Nothing picked yet is not "show nothing" — it is a setting mid-way
-      // through being made, and an empty ring gives no clue why.
-      if (picked.size === 0) return due;
-      return due.filter((p) => picked.has(p.id));
-    }
-    return due;
-  }, [dialOpen]);
+  const pendingAsks = React.useMemo(
+    () => (dialOpen ? pendingPrompts(getState()) : undefined),
+    [dialOpen],
+  );
   // The check-in's queue, frozen for the duration of the check-in; null closed.
   /**
    * The check-in on screen: its questions, and which point on the day it is
@@ -296,9 +304,20 @@ export default function App() {
    * target set beside the queue could be replaced while the queue it describes
    * was still up, and the answers would be marked against the wrong hour.
    */
-  const [checkIn, setCheckIn] = React.useState<{ prompts: Prompt[]; at: CheckInAt | null } | null>(
-    null,
-  );
+  const [checkIn, setCheckIn] = React.useState<{
+    prompts: Prompt[];
+    at: CheckInAt | null;
+    focusPromptId?: string;
+  } | null>(null);
+  /**
+   * A question being previewed from the Questions screen — the check-in page
+   * asking that one question and keeping nothing. See `CheckIn`'s `preview`.
+   *
+   * Its own value rather than a flag on `checkIn`: every way out of the real
+   * one marks something — a slot seen, a day dismissed — and none of them may
+   * run because somebody wanted to see how a question looks.
+   */
+  const [previewing, setPreviewing] = React.useState<Prompt | null>(null);
   // Which horizon the calendar, day and metric views are reading.
   const [focus, setFocus] = React.useState<Domain>('personal');
   const [focusDay, setFocusDay] = React.useState<string>(dayKey());
@@ -327,6 +346,9 @@ export default function App() {
     'personal' | 'professional' | 'dashboard'
   >('personal');
   const [sleepOrigin, setSleepOrigin] = React.useState<'personal' | 'dashboard'>('personal');
+  // Which half of the Library a door opened. Questions has one for each; the
+  // menu's single door opens on your own.
+  const [libraryHalf, setLibraryHalf] = React.useState<LibraryHalf>('private');
 
   // Whether this session is allowed to write to the cloud. A pull that failed
   // leaves this false, so a journal that is empty only because the download did
@@ -429,37 +451,60 @@ export default function App() {
    * just been dismissed, on a loop.
    */
   const openCheckIn = React.useCallback(
-    (force = false, triggerId?: string, target?: CheckInAt, slotId?: string) => {
+    (
+      force = false,
+      triggerId?: string,
+      target?: CheckInAt,
+      slotId?: string,
+      focusPromptId?: string,
+    ) => {
     // Which check-in is on screen, so closing it marks that one rather than
     // whichever slot the clock happens to be in by the time Done is tapped.
     // Answering the afternoon's questions at nine in the evening used to write
     // the evening's marker: the point you answered stayed red for good, and a
     // point you had not reached went green.
     setCheckIn((current) => {
-      // Already asking. Handing the sheet a fresh queue mid-check-in would move
-      // the question out from under the answer being typed.
-      if (current) return current;
       const state = getState();
-      if (!force && !shouldAutoOpen(state)) return null;
-      // A trigger's own questions lead, and are asked whatever the clock says:
-      // the reason they are being asked is that the trigger went off, not that
-      // some hour arrived. Everything else due follows, minus any duplicate.
-      // A block of a routine raises questions the same way a trigger does —
-      // "Dinner" at seven asking what you ate — so the two arrive here as one
-      // list and the rest of the queue is built the same either way.
+      const now = target
+        ? new Date(`${target.date}T${fromMinutes(target.at)}:00`)
+        : new Date();
       const raised = triggerId
         ? triggerPrompts(state, triggerId)
         : slotId
           ? blockPrompts(state, slotId)
           : [];
-      // A target reads the day at the hour that check-in belongs to, so a slot
-      // reopened from the rail asks its own questions rather than now's.
-      const at = target ? new Date(`${target.date}T${fromMinutes(target.at)}:00`) : new Date();
       const queue = [
         ...raised,
-        ...pendingPrompts(state, at).filter((p) => !raised.some((r) => r.id === p.id)),
+        ...pendingPrompts(state, now, focusPromptId).filter(
+          (prompt) => !raised.some((item) => item.id === prompt.id),
+        ),
       ];
-      return queue.length ? { prompts: queue, at: target ?? null } : null;
+      const routeRequested = !!(triggerId || slotId || target || focusPromptId);
+      const routedPromptId = focusPromptId ?? (routeRequested ? queue[0]?.id : undefined);
+      const focused = queue.find((prompt) => prompt.id === routedPromptId);
+      const ordered = focused
+        ? [focused, ...queue.filter((prompt) => prompt.id !== focused.id)]
+        : queue;
+
+      // Keep existing drafts, but bring the tapped inbox item to the front.
+      if (current && routeRequested) {
+        return {
+          ...current,
+          prompts: [
+            ...ordered,
+            ...current.prompts.filter((prompt) => !ordered.some((item) => item.id === prompt.id)),
+          ],
+          at: target ?? current.at,
+          focusPromptId: routedPromptId,
+        };
+      }
+      // Already asking. Handing the sheet a fresh queue mid-check-in would move
+      // the question out from under the answer being typed.
+      if (current) return current;
+      if (!force && !shouldAutoOpen(state)) return null;
+      return queue.length
+        ? { prompts: ordered, at: target ?? null, focusPromptId: routedPromptId }
+        : null;
       });
     },
     [],
@@ -560,6 +605,7 @@ export default function App() {
         setCalendarOrigin('dashboard');
       }
       if (destination === 'sleep') setSleepOrigin('dashboard');
+      if (destination === 'library') setLibraryHalf('private');
       go(destination);
     },
     [go],
@@ -593,6 +639,11 @@ export default function App() {
       }
       if (speaking) {
         setSpeaking(null);
+        return true;
+      }
+      // Drawn over the real check-in, should both be up, so it goes first.
+      if (previewing) {
+        setPreviewing(null);
         return true;
       }
       if (checkIn) {
@@ -635,6 +686,7 @@ export default function App() {
     interview,
     menuOpen,
     noticesOpen,
+    previewing,
     screen,
     sleepOrigin,
     speaking,
@@ -850,20 +902,27 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <FloatingChromeProvider onVisibilityChange={setFloatingChromeVisible}>
+      <FloatingChromeProvider
+        onVisibilityChange={setFloatingChromeVisible}
+        onHeaderVisibilityChange={setHeaderVisible}
+        headerInset={headerHeight}
+      >
       <View style={[styles.root, VIEWPORT]}>
-        {/* Header and screen stack normally; the nav does not.
+        {/* Neither bar stacks with the screen: both are pinned over it.
 
-            The bar is pinned to the bottom of the viewport rather than being
-            the last child of a flex column, because as a flex sibling its
+            The tab bar is pinned to the bottom of the viewport rather than
+            being the last child of a flex column, because as a flex sibling its
             position depended on the scroller above it yielding space — and
             when that failed the bar was pushed off a page whose body cannot
             scroll, so it was unreachable rather than merely low. Pinned, it is
             visible whatever the screen above it does. Screens clear it with
-            bottom padding. */}
-        <View style={styles.shell}>
-          <AppHeader onMenu={() => setMenuOpen(true)} onAccount={() => go('account')} />
+            bottom padding.
 
+            The header is pinned for a different reason — so that it can leave
+            on a downward read without dragging the page with it — and is
+            rendered after the screen so it paints over what scrolls beneath.
+            Screens clear it with `headerInset`. */}
+        <View style={styles.shell}>
           {!hydrated ? (
             <View style={styles.loading}>
               <Text style={styles.loadingText}>Opening the journal…</Text>
@@ -881,7 +940,7 @@ export default function App() {
               {/* No back chevron: as a tab this is somewhere you are, not
                   somewhere you were sent. */}
               <TimelineScreen
-                onCheckIn={(target) => openCheckIn(true, undefined, target)}
+                onCheckIn={(target, focus) => openCheckIn(true, undefined, target, undefined, focus)}
                 onManageRoutines={() => go('triggers')}
                 onSpeak={(question, at) =>
                   setSpeaking({
@@ -894,12 +953,23 @@ export default function App() {
                 }
               />
             </View>
+          ) : tab === 'insights' ? (
+            <View style={styles.body}>
+              <InsightsScreen />
+            </View>
           ) : (
             <View style={styles.body}>
               <ProfessionalDashboard onOpenAccount={() => go('account')} />
             </View>
           )}
 
+          <FloatingChrome visible={headerVisible} travel={-headerHeight}>
+            <AppHeader
+              onMenu={() => setMenuOpen(true)}
+              onAccount={() => go('account')}
+              onHeight={setHeaderHeight}
+            />
+          </FloatingChrome>
         </View>
 
         {/* The gym's own two questions, on the same terms as the bar below:
@@ -951,7 +1021,7 @@ export default function App() {
               setTab(next);
               setFloatingChromeVisible(true);
             }}
-            onNotifications={() => setNoticesOpen(true)}
+            onVoice={() => setNoticesOpen(true)}
             onFlows={() => setDialOpen(true)}
             style={[styles.nav, NAV_PIN]}
           />
@@ -966,7 +1036,9 @@ export default function App() {
         {noticesOpen && (
           <NotificationsSheet
             onClose={() => setNoticesOpen(false)}
-            onOpenCheckIn={(target) => openCheckIn(true, undefined, target)}
+            onOpenCheckIn={(item) =>
+              openCheckIn(true, item.triggerId, item.target, undefined, item.focusPromptId)
+            }
           />
         )}
 
@@ -984,31 +1056,10 @@ export default function App() {
           open={dialOpen}
           pending={pendingAsks}
           onClose={() => setDialOpen(false)}
-          /* Anything that is not one of the two shortcuts: the typed sheet,
-             with the kind still to be chosen. */
-          /* The typed way in, which is now a sheet that can hold a deadline,
-             an hour and a priority rather than a box and a kind. Sleep and
-             the other kinds it does not write are still reachable from the
-             horizons, which is where they are logged from anyway. */
+          /* Custom opens typed capture with categories and tags first. */
           onCustom={() => {
             setDialOpen(false);
             setComposing({ kind: 'idea' });
-          }}
-          /* Straight to the microphone, like everything else on this dial.
-             The whole gesture is a reach for speech — holding the microphone
-             down, then choosing. Landing on a sheet with a text field made the
-             outer ring the one place on the dial that answered with a keyboard,
-             which is the opposite of what was asked for. The typed way in is
-             still Custom, and the check-in is still one tap away on the rail. */
-          onAsk={(prompt) => {
-            setDialOpen(false);
-            // The question's own kind, in a sheet you can answer by typing or
-            // by speaking. It used to open the recorder mid-question.
-            setComposing(
-              COMPOSABLE.has(prompt.type)
-                ? { kind: prompt.type }
-                : { kind: 'idea' },
-            );
           }}
           /* Straight to the microphone, not to a form.
              Holding the button is already reaching for speech; landing on an
@@ -1029,7 +1080,7 @@ export default function App() {
              same interview the Templates screen runs, started from the dial so
              the questions you wrote are reachable without going and finding
              them. What the seat files under travels in with it. */
-          onInterview={(template, tagIds) => {
+          onInterview={(template, tagIds, kind) => {
             setDialOpen(false);
             // The seat's own labels where it has them, the template's where it
             // has none. A seat was given its filing deliberately and for this
@@ -1044,6 +1095,8 @@ export default function App() {
               template,
               tagIds: tagIds?.length ? tagIds : template.tagIds,
               handsFree: true,
+              // A Meal seat files a meal, whatever its template is filed under.
+              kind,
             });
           }}
           /* Which kinds the ring offers, changed from the ring. The screen
@@ -1071,7 +1124,7 @@ export default function App() {
                   setSleepOrigin('personal');
                   go('sleep');
                 }}
-                onLogSleep={() => setIntent({ domain: 'personal', type: 'sleep' })}
+                onLogSleep={() => setIntent({ type: 'sleep' })}
                 onOpenCalendar={() => {
                   setFocus('personal');
                   setCalendarOrigin('personal');
@@ -1127,7 +1180,7 @@ export default function App() {
             {screen === 'timeline' && (
               <TimelineScreen
                 onBack={() => go('dashboard')}
-                onCheckIn={(target) => openCheckIn(true, undefined, target)}
+                onCheckIn={(target, focus) => openCheckIn(true, undefined, target, undefined, focus)}
                 onManageRoutines={() => go('triggers')}
                 onOpenCategory={(categoryId) => {
                   setLoggedCategory(categoryId);
@@ -1149,7 +1202,18 @@ export default function App() {
                 onBack={() => go('dashboard')}
                 onOpenTriggers={() => go('triggers')}
                 onOpenTags={() => go('tags')}
+                onOpenLibrary={(half) => {
+                  setLibraryHalf(half);
+                  go('library');
+                }}
+                onPreview={(ask) => setPreviewing(promptOf(getState(), ask))}
               />
+            )}
+            {/* Your questions, templates and routines, and what everyone has
+                shared — see `LibraryScreen`. Back returns to Questions, which
+                is where the ways in are. */}
+            {screen === 'library' && (
+              <LibraryScreen account={account} half={libraryHalf} onBack={() => go('questions')} />
             )}
             {screen === 'triggers' && (
               <TriggersScreen onBack={() => go('dashboard')} />
@@ -1226,17 +1290,18 @@ export default function App() {
           </ConversationSheet>
         )}
 
+        {/* Pulled down by the grip it closes the same way its back arrow
+            does: an interview left early has nothing to warn about, since
+            its own way out files what was said. */}
         {interview && (
-          <ConversationSheet depth={interviewDepth}>
+          <ConversationSheet depth={interviewDepth} onClose={closeInterview}>
             <InterviewScreen
               template={interview.template}
               tagIds={interview.tagIds}
+              kind={interview.kind}
               handsFree={interview.handsFree}
               onConversationDepthChange={setInterviewDepth}
-              onDone={() => {
-                setInterview(null);
-                setInterviewDepth(0);
-              }}
+              onDone={closeInterview}
             />
           </ConversationSheet>
         )}
@@ -1246,20 +1311,30 @@ export default function App() {
         {checkIn && (
           <CheckIn
             prompts={checkIn.prompts}
+            focusPromptId={checkIn.focusPromptId}
             onDone={() => closeCheckIn('slot')}
             onDismiss={() => closeCheckIn('today')}
             onStopAsking={stopAsking}
           />
         )}
 
-        {/* Speaking is the way in; typing is where it lands when the words
-            cannot be sorted, so the voice screen sits under the sheet. */}
+        {/* The same page, asking one question and keeping nothing. */}
+        {previewing && (
+          <CheckIn
+            preview
+            prompts={[previewing]}
+            onDone={() => setPreviewing(null)}
+            onDismiss={() => setPreviewing(null)}
+          />
+        )}
+
         {/* The typed composer. Over the horizons and under the voice sheet,
-            like every other thing that writes an entry. */}
+            like every other thing that writes an entry — and where a
+            transcript lands when the recorder cannot sort it. */}
         {composing && (
           <EntryComposer
             kind={composing.kind}
-            seed={composing.tagIds ? { tagIds: composing.tagIds } : undefined}
+            seed={{ tagIds: composing.tagIds, body: composing.draft }}
             onClose={() => setComposing(null)}
             /* The recorder that splits a whole spoken day into separate
                entries, which is a different thing from dictating one field. */
@@ -1286,17 +1361,25 @@ export default function App() {
             onType={(draft) => {
               const held = speaking;
               setSpeaking(null);
-              // The words survive the fall back to typing, and so does the
-              // kind: a transcript that could not be sorted still knows which
-              // section it was spoken into.
-              setIntent({ domain: held.domain ?? 'personal', type: held.type, draft });
+              // The words survive the fall back to typing, and so do the kind
+              // and the labels: a transcript that could not be sorted still
+              // knows what it was spoken as. Words go to the one composer for
+              // words; only a night or a mood goes anywhere else.
+              if (held.type === 'sleep' || held.type === 'emotion') {
+                setIntent({ type: held.type, draft });
+              } else {
+                setComposing({ kind: held.type ?? 'idea', tagIds: held.tagIds, draft });
+              }
             }}
           />
         )}
 
-        <UniversalCapture intent={intent} onClose={() => setIntent(null)} />
+        <SleepMoodCapture intent={intent} onClose={() => setIntent(null)} />
         <ToastHost />
-        {/* Every screen is dark text on white now, the status bar included. */}
+        {/* Dark icons always. The header paints the inset above it and is
+            white now, and so is the page that arrives under the clock when the
+            header leaves on a downward read — there is no longer a black bar
+            for light icons to stand on. */}
         <StatusBar style="dark" />
       </View>
       </FloatingChromeProvider>

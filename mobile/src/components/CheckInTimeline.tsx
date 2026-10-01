@@ -1,7 +1,7 @@
+import { EntryFiling } from './EntryFiling';
 import React from 'react';
 import {
   Modal,
-  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,30 +14,28 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path } from 'react-native-svg';
+import { checkInStatusIcon } from '../lib/checkInStatus';
 import { hoursLabel, minutesOfDay, fromMinutes, dayKey } from '../lib/date';
+import { sleepFiling } from '../lib/sleep';
 import { routineSilences, type CheckPoint, type CheckPointStatus, type CheckQuestion } from '../lib/prompts';
+import { ActionPill } from './ActionPill';
 import { FeelScale } from './FeelScale';
-import { FilingPicker } from './FilingPicker';
+import { PillRow } from './PillRow';
 import { TimeField } from './TimeField';
 import { toast } from './Toast';
-import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
-import { actions } from '../store';
-import { blockTone, color, font, hairline, radius, toneOf, type } from '../theme';
+import { actions, getState } from '../store';
+import { blockTone, color, font, hairline, radius, space, toneOf, type } from '../theme';
 import {
   ENERGY_FACES,
   ENERGY_WORDS,
   MAX_DAY_PARTS,
   MOOD_FACES,
   MOOD_WORDS,
-  categoriesOf,
-  tagsIn,
-  type BlockKind,
   type Night,
   type State,
 } from '../types';
 import { daysLabel } from '../types';
 import { getRoutineBlocksForDate } from './RoutineTimeline';
-import { Card } from './ui';
 
 /**
  * The day's check-ins, drawn as one line.
@@ -60,46 +58,6 @@ import { Card } from './ui';
  * Tapping anywhere on the line opens the check-in, which is where the
  * questions live.
  */
-
-/**
- * One number, and the word for what it counts.
- *
- * The number carries the colour rather than a dot or a pill beside it: three
- * of these sit in a row, and anything more than the digit and its word turns a
- * tally into a legend you have to learn before you can read the tally.
- */
-function Tally({
-  n,
-  label,
-  tint,
-  on,
-  onPress,
-}: {
-  n: number;
-  label: string;
-  tint: string;
-  /** Whether the list below is currently showing this one. */
-  on: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: on }}
-      accessibilityLabel={`Show the ${n} ${label}`}
-      style={({ pressed }) => [styles.tally, on && styles.tallyOn, pressed && styles.pressed]}
-    >
-      {/* Both in the state's colour, and a zero is coloured like any other
-          count. The colour is the legend for the rail above — what green,
-          red and grey mean up there is read off these three words — so a
-          segment that greys itself out whenever it happens to be empty is a
-          legend with a missing entry exactly when the reader needs it. */}
-      <Text style={[styles.tallyNumber, { color: tint }]}>{n}</Text>
-      <Text style={[styles.tallyLabel, { color: tint }]}>{label}</Text>
-    </Pressable>
-  );
-}
 
 /** The microphone on a question chip. Small enough to read as an option. */
 function Mic({ color: tint }: { color: string }) {
@@ -155,17 +113,13 @@ const CANVAS_SCALE = 1.5;
 /**
  * The column down the left of the bars that names each row.
  *
- * Sized to the names and nothing else: "Meetings" beside its glyph, and no
- * slack past it. At 96, indented by the label gutter on top of that, close to
- * a fifth of the card was white space to the left of the word "Time" before
- * any of the day was drawn. The column starts at the card's own edge now,
- * which is where every other line on the card starts.
- *
- * The cost is the long routine name — "Side Project" ellipsizes here where it
- * used to fit. A row is told apart by its glyph and its first word, and the
- * hours it is drawn against are worth more of the card than its full title.
+ * Sized to a glyph and the count beside it, because that is all it holds now.
+ * It was 78 and held a word as well — the same word down every row of a group,
+ * ellipsized on the long ones — and the hours it was taking that width from
+ * are what the card is for. The words are still on the cells for a screen
+ * reader, and on the rows themselves for everybody else.
  */
-const NAME_W = 78;
+const NAME_W = 34;
 /**
  * The gap between a row's name and its bar, and so the whole chart's gutter.
  *
@@ -191,13 +145,13 @@ const PIN = 20;
 /**
  * Three states, three colours, one legend for the whole card.
  *
- * Green answered, red unanswered, grey still to come — the same three the tally
- * under the rail counts, so a mark's colour and the number it is counted in
- * always say the same thing. They did not before: the tally lumps `missed` and
- * `overdue` together as unanswered and `now` in with what is still to come,
- * while the rail drew five colours across those same five states. So a question
- * counted red in the tally could be amber on the line an inch above it, and the
- * line had no legend anywhere to read either colour against.
+ * Green answered, red unanswered, grey still to come — the same three states
+ * `checkInStatus` names, so a mark's colour and the list it lands in under the
+ * rail always say the same thing. They did not before: the lists lumped
+ * `missed` and `overdue` together as unanswered and `now` in with what is still
+ * to come, while the rail drew five colours across those same five states. So
+ * a question listed as unanswered could be amber on the line an inch above it,
+ * and the line had no legend anywhere to read either colour against.
  *
  * Two distinctions are given up for that, deliberately. An hour that has just
  * gone by is no longer a different colour from one that went by this morning —
@@ -219,16 +173,6 @@ const HALO: Partial<Record<CheckPointStatus, string>> = {
   missed: color.overdueFixed,
   overdue: color.overdueFixed,
 };
-
-/**
- * The tally capsule's pill, and the radius that follows from its height.
- *
- * Half the height rather than `radius.full`, for the reason `navPill` gives:
- * a radius of 999 on a box this small is dropped rather than clamped on the
- * Android release build, and the pill comes out square.
- */
-const TALLY_H = 26;
-const TALLY_PAD = 3;
 
 /**
  * Where a minute of the day sits along the rail.
@@ -479,7 +423,6 @@ export function CheckInTimeline({
   nowAt,
   waiting,
   night,
-  title = "Today's timeline & check-ins",
   onOpen,
   onSpeak,
   state,
@@ -494,8 +437,6 @@ export function CheckInTimeline({
   waiting: number;
   /** The night this day slept, if one was recorded — a stretch on the bar. */
   night?: Night;
-  /** Named, because the same rail draws days that are not today. */
-  title?: string;
   /** The point tapped, so the host can raise that check-in rather than now's. */
   onOpen: (point: CheckPoint) => void;
   /** One question, answered out loud instead of typed. */
@@ -624,13 +565,13 @@ export function CheckInTimeline({
   const openNow = slots.some((p) => p.status === 'now');
 
   /**
-   * The day's questions as a tally, and the ones still to come.
+   * The day's questions, and which of them are still unanswered.
    *
    * The bars above say what the day is *made of* — the stretches, the blocks,
    * the hours — and the rail says where the check-ins fall on them. Neither
-   * answers the question anybody actually opens this card with: what is left,
-   * and when. The header carried a five-word version of it ("2 waiting") and
-   * the rest had to be reassembled by reading marks along a line.
+   * answers the question anybody actually opens this card with: what is owed,
+   * and since when. The header carried a five-word version of it ("2 past
+   * due") and the rest had to be reassembled by reading marks along a line.
    *
    * Counted over the user's own moments — their triggers and their questions —
    * rather than over the app's five parts of the day. The parts are a ruler;
@@ -675,65 +616,33 @@ export function CheckInTimeline({
     return [...byMinute.values()];
   }, [slots, marks]);
 
-  const answered = marks.filter((p) => p.status === 'done');
-  const outstanding = marks.filter((p) => p.status === 'missed' || p.status === 'overdue');
-  const upcoming = React.useMemo(
-    () => marks.filter((p) => p.status === 'ahead' || p.status === 'now').sort((a, b) => a.at - b.at),
+  /**
+   * What the list beneath shows: the questions still unanswered, and only
+   * those — the owner's call.
+   *
+   * It was three lists behind a strip of three glyphs (answered, unanswered,
+   * still to come) and a sideways swipe between them, opening on what was
+   * coming. The strip was a second legend for the rail right above it, and the
+   * one list worth reading on a timeline is what the day still owes: what is
+   * coming is on the rail already, and what is answered needs nothing.
+   */
+  const listed = React.useMemo(
+    () =>
+      marks
+        .filter((p) => p.status === 'missed' || p.status === 'overdue')
+        .sort((a, b) => a.at - b.at),
     [marks],
   );
   /**
-   * Which of the three the list beneath is showing.
+   * The first few, named — and all of them once asked for.
    *
-   * The tally answers "how many" and the list answers "which", and they were
-   * two separate facts sitting next to each other — six unanswered, and a list
-   * of what is coming. Tapping a number makes it the subject of the list, so
-   * the two become one control: the count you want to act on is the one you
-   * press, and what it is made of appears under it.
-   *
-   * `upcoming` is the default because it is the one a day in progress is
-   * usually asking about. Pressing the lit number puts it back.
+   * Past three the list is a second rail rather than a summary, so it opens
+   * short. But "+13 more" was a line of text that did nothing when pressed,
+   * which left thirteen unanswered questions with no way to see them; it is
+   * the way to the rest now, and "Show fewer" puts it back.
    */
-  const [showing, setShowing] = React.useState<'answered' | 'unanswered' | 'upcoming'>('upcoming');
-
-  /**
-   * Horizontal swipe between the three tally lists (answered ↔ unanswered ↔ upcoming).
-   *
-   * Swiping left moves to the next list (answered -> unanswered -> upcoming),
-   * and swiping right moves to the previous list.
-   */
-  const ledgerPan = React.useMemo(() => {
-    const isSideways = (gesture: { dx: number; dy: number }) =>
-      Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy);
-
-    return PanResponder.create({
-      onMoveShouldSetPanResponder: (_, gesture) => isSideways(gesture),
-      onMoveShouldSetPanResponderCapture: (_, gesture) => isSideways(gesture),
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderRelease: (_, gesture) => {
-        if (Math.abs(gesture.dx) < 28) return;
-        const tabs: Array<'answered' | 'unanswered' | 'upcoming'> = ['answered', 'unanswered', 'upcoming'];
-        setShowing((curr) => {
-          const idx = tabs.indexOf(curr);
-          if (gesture.dx < 0) {
-            // Swiped left -> move right in tabs array
-            return tabs[Math.min(tabs.length - 1, idx + 1)];
-          } else {
-            // Swiped right -> move left in tabs array
-            return tabs[Math.max(0, idx - 1)];
-          }
-        });
-      },
-    });
-  }, []);
-  const listed =
-    showing === 'answered' ? answered : showing === 'unanswered' ? outstanding : upcoming;
-  const LIST_WORD = {
-    answered: 'ANSWERED',
-    unanswered: 'STILL UNANSWERED',
-    upcoming: 'NEXT UP',
-  } as const;
-  /** The first few, named. Past three the list is a second rail, not a summary. */
-  const shownRows = listed.slice(0, 3);
+  const [allListed, setAllListed] = React.useState(false);
+  const shownRows = allListed ? listed : listed.slice(0, 3);
 
   const summary =
     behind > 0
@@ -847,142 +756,142 @@ export function CheckInTimeline({
    * everywhere else on this card, and the note lines up under the stretch of
    * bar it is a reading of.
    *
-   * The two scales come with it. They are opened by pressing the note, and a
-   * panel that opens somewhere other than under the thing you pressed reads as
-   * a second, unrelated thing appearing.
+   * Pressing the note opens the two scales — see `renderNightFeel`, which
+   * draws them under the chart rather than inside this sideways canvas.
    */
   const renderNight = () => {
     if (!night || sleep.length === 0) return null;
 
     return (
-      <React.Fragment>
-        <View style={styles.sleepLane}>
-          <Pressable
-            onPress={() => setFeelingNight((was) => !was)}
-            hitSlop={{ top: 8, bottom: 8, left: 10, right: 10 }}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: feelingNight }}
-            accessibilityLabel={`Slept ${hoursLabel(night.total)}. Say how the night left you.`}
-            style={({ pressed }) => [
-              styles.sleepNoteLabel,
-              { left: `${sleep[0].from}%` },
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.sleepNoteText} numberOfLines={1}>
-              🌙 {hoursLabel(night.total)}
-              {nightFace ? `  ${nightFace}` : ''}
-              {nightEnergyFace ? ` ${nightEnergyFace}` : ''}
-              {emotionTags.length > 0 ? `  ${emotionTags.join(' · ')}` : ''}
-              {nightFace || nightEnergyFace ? '' : '  + how it felt'}
-            </Text>
-          </Pressable>
+      <View style={styles.sleepLane}>
+        <Pressable
+          onPress={() => setFeelingNight((was) => !was)}
+          hitSlop={{ top: 8, bottom: 8, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: feelingNight }}
+          accessibilityLabel={`Slept ${hoursLabel(night.total)}. Say how the night left you.`}
+          style={({ pressed }) => [
+            styles.sleepNoteLabel,
+            { left: `${sleep[0].from}%` },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.sleepNoteText} numberOfLines={1}>
+            🌙 {hoursLabel(night.total)}
+            {nightFace ? `  ${nightFace}` : ''}
+            {nightEnergyFace ? ` ${nightEnergyFace}` : ''}
+            {emotionTags.length > 0 ? `  ${emotionTags.join(' · ')}` : ''}
+            {nightFace || nightEnergyFace ? '' : '  + how it felt'}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  };
+
+  /**
+   * What the hours cannot say — the two scales, the window and the filing —
+   * opened by pressing the night's note.
+   *
+   * Under the whole chart rather than under the note, and at the card's width.
+   * It used to sit inside the day's canvas, right below the note, which is a
+   * strip that scrolls sideways and can be several screens wide: the panel was
+   * as wide as the canvas, half of it off the edge, and the category row inside
+   * it — itself a sideways scroller — had no height to measure against and
+   * swelled into a grey slab that pushed both scales out of sight. A form
+   * cannot live in a canvas that scrolls sideways, so it sits under it.
+   *
+   * The same two scales the day is asked on, because "how did that leave you"
+   * is one question whether it is asked of a night or a day.
+   */
+  const renderNightFeel = () => {
+    if (!feelingNight || !night || sleep.length === 0) return null;
+    const filing = sleepFiling((state ?? getState()).tags);
+    return (
+      <View style={styles.nightFeel}>
+        {/* Sleep has one home, not a category the person has to choose every
+            time: Health / Sleep. */}
+        <EntryFiling tagIds={filing} onChange={() => {}} editing={false} />
+
+        <View style={styles.nightFeelRest}>
+        <Text style={styles.nightFeelHead}>How the night left you</Text>
+
+        {/* The window itself, and it is editable.
+
+            It used to be the second half of the heading — "· 00:18 →
+            08:24" — which is the one number on this card most likely to be
+            wrong and was the only one with no way to correct it. A watch
+            that lost the wrist at four in the morning reports a night that
+            ended then, and every reading built on the hours is wrong with
+            it: the span, the band drawn on the rail, the sleep that feeds
+            the day's score. Correcting it is one field, so it is one
+            field. See `setNightHours`, which recomputes the span rather
+            than letting the two disagree. */}
+        <View style={styles.nightHours}>
+          <View style={styles.nightHour}>
+            <TimeField
+              label="Asleep"
+              title="When did the night start?"
+              value={night.bed}
+              onChange={(bed) => actions.setNightHours(shownDate, bed, night.wake)}
+              compact
+            />
+          </View>
+          <Text style={styles.nightHoursArrow}>→</Text>
+          <View style={styles.nightHour}>
+            <TimeField
+              label="Awake"
+              title="When did it end?"
+              value={night.wake}
+              onChange={(wake) => actions.setNightHours(shownDate, night.bed, wake)}
+              compact
+            />
+          </View>
+          <Text style={styles.nightHoursTotal}>{hoursLabel(night.total)}</Text>
         </View>
 
-        {/* What the hours cannot say, asked where the hours are shown. The
-            same two scales the day is asked on, because "how did that leave
-            you" is one question whether it is asked of a night or a day. */}
-        {feelingNight && (
-          <View style={styles.nightFeel}>
-            <Text style={styles.nightFeelHead}>How the night left you</Text>
-
-            {/* The window itself, and it is editable.
-
-                It used to be the second half of the heading — "· 00:18 →
-                08:24" — which is the one number on this card most likely to be
-                wrong and was the only one with no way to correct it. A watch
-                that lost the wrist at four in the morning reports a night that
-                ended then, and every reading built on the hours is wrong with
-                it: the span, the band drawn on the rail, the sleep that feeds
-                the day's score. Correcting it is one field, so it is one
-                field. See `setNightHours`, which recomputes the span rather
-                than letting the two disagree. */}
-            <View style={styles.nightHours}>
-              <View style={styles.nightHour}>
-                <TimeField
-                  label="Asleep"
-                  title="When did the night start?"
-                  value={night.bed}
-                  onChange={(bed) => actions.setNightHours(shownDate, bed, night.wake)}
-                  compact
-                />
-              </View>
-              <Text style={styles.nightHoursArrow}>→</Text>
-              <View style={styles.nightHour}>
-                <TimeField
-                  label="Awake"
-                  title="When did it end?"
-                  value={night.wake}
-                  onChange={(wake) => actions.setNightHours(shownDate, night.bed, wake)}
-                  compact
-                />
-              </View>
-              <Text style={styles.nightHoursTotal}>{hoursLabel(night.total)}</Text>
-            </View>
-
-            <FeelScale
-              label="Mood"
-              faces={MOOD_FACES}
-              words={MOOD_WORDS}
-              value={night.feel?.mood}
-              onChange={(mood) => actions.setNightFeel(shownDate, { mood })}
-            />
-            <FeelScale
-              label="Energy"
-              faces={ENERGY_FACES}
-              words={ENERGY_WORDS}
-              value={night.feel?.energy}
-              onChange={(energy) => actions.setNightFeel(shownDate, { energy })}
-            />
-            {/* Filed the way everything else in the journal is: a heading
-                first, then the labels under it. This was a flat rail of every
-                tag in the app with the headings mixed in among them, so a
-                night could be filed under "Health" and under "Sleep" with
-                nothing saying that one of those is the shelf the other sits
-                on — and it read back beside answers that had been filed
-                properly, as though the two meant the same thing. */}
-            {state && (
-              <FilingPicker
-                categories={categoriesOf(tagsIn(state.tags, 'question'))}
-                tags={offeredTags(tagsIn(state.tags, 'question'))}
-                categoryId={chosenCategory(state, night.feel?.tagIds ?? [])}
-                tagIds={night.feel?.tagIds ?? []}
-                onCreateTag={(label) => makeLabel(label, chosenCategory(state, night.feel?.tagIds ?? []))}
-                locked={false}
-                onCategory={(categoryId) =>
-                  actions.setNightFeel(shownDate, {
-                    tagIds: withCategory(state, night.feel?.tagIds ?? [], categoryId),
-                  })
-                }
-                onToggleTag={(tagId) => actions.toggleNightFeelTag(shownDate, tagId)}
-              />
-            )}
-
-            {/* The way out, not the way to keep it: every face and every tag
-                is filed the moment it is tapped. A panel with no way to shut
-                it still reads as a form left open, though — so this closes it,
-                and says what it is doing rather than implying the answers were
-                waiting on it. */}
-            <Pressable
-              onPress={() => setFeelingNight(false)}
-              accessibilityRole="button"
-              accessibilityLabel="Done. Everything here is already saved."
-              style={({ pressed }) => [styles.nightFeelDone, pressed && styles.pressed]}
-            >
-              <Text style={styles.nightFeelDoneText}>Done</Text>
-            </Pressable>
-          </View>
-        )}
-      </React.Fragment>
+        <FeelScale
+          label="Mood"
+          faces={MOOD_FACES}
+          words={MOOD_WORDS}
+          value={night.feel?.mood}
+          onChange={(mood) => actions.setNightFeel(shownDate, { mood })}
+        />
+        <FeelScale
+          label="Energy"
+          faces={ENERGY_FACES}
+          words={ENERGY_WORDS}
+          value={night.feel?.energy}
+          onChange={(energy) => actions.setNightFeel(shownDate, { energy })}
+        />
+        {/* The way out, not the way to keep it: every face and every tag
+            is filed the moment it is tapped. A panel with no way to shut
+            it still reads as a form left open, though — so this closes it,
+            and says what it is doing rather than implying the answers were
+            waiting on it. */}
+        <PillRow>
+          <ActionPill
+            onPress={() => setFeelingNight(false)}
+            accessibilityLabel="Done. Everything here is already saved."
+          />
+        </PillRow>
+        </View>
+      </View>
     );
   };
 
   return (
     <View>
-      <Card style={styles.card}>
+      <View style={styles.section}>
         <View style={styles.head}>
+          {/* "The day", not "Timeline".
+
+              The page this sits on is called Timeline and is in the tab bar
+              under that name, so a card inside it wearing the same word named
+              the page a second time and left the card itself unnamed. What it
+              draws is the day: the hours, what ran through them, and what is
+              still owed on them. */}
           <Text style={styles.cardTitle} numberOfLines={1}>
-            Timeline
+            The day
           </Text>
           {/* Straight to the sheet. This was a menu of two items which both
               opened the same sheet, one half of it each — a tap spent choosing
@@ -1036,30 +945,38 @@ export function CheckInTimeline({
             on exactly the days that have something extra on them. */}
         <View testID="day-icons" style={styles.chartRow}>
           <View style={styles.nameColumn}>
-            <View style={{ height: axisH, justifyContent: 'center' }}>
-              <Text style={styles.parallelName} numberOfLines={1}>
-                Time
-              </Text>
+            <View
+              style={{ height: axisH, justifyContent: 'center' }}
+              accessible
+              accessibilityLabel="Time"
+            >
+              <Text style={styles.parallelIcon}>🕐</Text>
             </View>
 
             {dayRows.map((row, at) => {
               const before = at > 0 ? dayRows[at - 1] : undefined;
               const named = row.ofGroup === 0 || row.owner !== before?.owner;
               return (
-                <View key={`name:${row.group}:${row.ofGroup}`} style={styles.nameCell}>
+                <View
+                  key={`name:${row.group}:${row.ofGroup}`}
+                  style={styles.nameCell}
+                  accessible={named}
+                  accessibilityLabel={named ? (row.owner ?? row.label) : undefined}
+                >
                   {named && (
                     <>
+                      {/* The glyph, and only the glyph.
+
+                          The word beside it was the same word on every row of
+                          a group and it took two thirds of the column — a
+                          name column wide enough for "Side Project" is a day
+                          drawn in the space left over. The glyph is what tells
+                          one row from another at a glance, the full name is
+                          one tap away on the row itself, and a screen reader
+                          still hears the words: they are on the cell. */}
                       <Text style={styles.parallelIcon}>{row.icon}</Text>
-                      {/* Whose row it is, or — where no one routine owns it —
-                          what kind of row it is. One line, and the routine
-                          wins it: the glyph beside this already says which
-                          kind it is, without spending a second line on the
-                          word they all share. */}
-                      <Text style={styles.parallelName} numberOfLines={1}>
-                        {row.owner ?? row.label}
-                      </Text>
                       {/* Not on the night: its two bands are the two ends of
-                          one sleep, and a 2 beside the word reads as two of
+                          one sleep, and a 2 beside the glyph reads as two of
                           them. */}
                       {row.spans.length > 1 && row.group !== 'sleep' && (
                         <Text style={styles.parallelCount}>{row.spans.length}</Text>
@@ -1286,52 +1203,21 @@ export function CheckInTimeline({
         </ScrollView>
         </View>
 
+        {renderNightFeel()}
+
         {/* 3. What the day still owes, under the shape of the day.
             The bars say what the day is made of and the rail says where the
             check-ins fall on it; neither says what is left. */}
         {marks.length > 0 && (
-          <View style={styles.ledger} testID="day-ledger" {...ledgerPan.panHandlers}>
-            {/* The tally first, because it is the one line that answers the
-                whole card. Three numbers rather than a sentence: they are
-                counts, and a count reads faster as a digit. */}
-            <View
-              style={styles.tallyRow}
-              accessibilityLabel={
-                `${answered.length} answered, ${outstanding.length} unanswered, ` +
-                `${upcoming.length} still to come today.`
-              }
-            >
-              <Tally
-                n={answered.length}
-                label="answered"
-                tint={TONE.done}
-                on={showing === 'answered'}
-                onPress={() => setShowing(showing === 'answered' ? 'upcoming' : 'answered')}
-              />
-              <Tally
-                n={outstanding.length}
-                label="unanswered"
-                tint={TONE.overdue}
-                on={showing === 'unanswered'}
-                onPress={() => setShowing(showing === 'unanswered' ? 'upcoming' : 'unanswered')}
-              />
-              <Tally
-                n={upcoming.length}
-                label="to come"
-                // Off the legend like the other two, so the three cannot drift
-                // apart from each other or from the rail they explain.
-                tint={TONE.ahead}
-                on={showing === 'upcoming'}
-                onPress={() => setShowing('upcoming')}
-              />
-            </View>
-
-            {/* Then the next few by name and hour. "2 waiting" says how many
-                and nothing about which or when, which is the half of it that
-                decides whether you deal with them now. */}
+          <View style={styles.ledger} testID="day-ledger">
+            {/* The unanswered ones by hour and name. "2 past due" says how
+                many and nothing about which or when, which is the half of it
+                that decides whether you deal with them now. Each row carries
+                its state between the hour and the question, so the heading
+                does not have to. */}
             {shownRows.length > 0 && (
               <View style={styles.upNext}>
-                <Text style={styles.upNextLabel}>{LIST_WORD[showing]}</Text>
+                <Text style={styles.upNextLabel}>STILL UNANSWERED</Text>
                 {shownRows.map((point) => (
                   <Pressable
                     key={`up:${point.key}`}
@@ -1341,49 +1227,48 @@ export function CheckInTimeline({
                       point.questions.length === 1
                         ? '1 question'
                         : `${point.questions.length} questions`
-                    }.`}
+                    }, not answered.`}
                     style={({ pressed }) => [styles.upNextRow, pressed && styles.pressed]}
                   >
-                    {/* The hour it is projected for, which for a question a
+                    {/* The hour it was asked for, which for a question a
                         routine raises is worked out rather than stored — see
                         `checkPoints`. */}
-                    <Text
-                      style={[
-                        styles.upNextTime,
-                        point.status === 'now' && { color: TONE.now },
-                      ]}
-                    >
-                      {point.time}
-                    </Text>
+                    <Text style={styles.upNextTime}>{point.time}</Text>
+                    <Text style={styles.upNextIcon}>{checkInStatusIcon(point.status)}</Text>
+                    {/* No count at the end of the row. It is still spoken. */}
                     <Text style={styles.upNextName} numberOfLines={1}>
                       {point.label}
                     </Text>
-                    <Text style={styles.upNextCount}>
-                      {point.questions.length || 1}
-                    </Text>
                   </Pressable>
                 ))}
-                {listed.length > shownRows.length && (
-                  <Text style={styles.upNextMore}>
-                    +{listed.length - shownRows.length} more
-                  </Text>
+                {listed.length > 3 && (
+                  <Pressable
+                    onPress={() => setAllListed((was) => !was)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: allListed }}
+                    accessibilityLabel={
+                      allListed
+                        ? 'Show fewer unanswered questions'
+                        : `Show all ${listed.length} unanswered questions`
+                    }
+                    style={({ pressed }) => [styles.upNextToggle, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.upNextToggleText}>
+                      {allListed ? 'Show fewer' : `+${listed.length - shownRows.length} more`}
+                    </Text>
+                  </Pressable>
                 )}
               </View>
             )}
 
-            {/* The honest end of a list, said rather than left as a gap the
-                reader has to interpret. Worded for the number that is lit,
-                because "nothing further today" under a tally of six answered
-                would be answering a question nobody asked. */}
+            {/* The honest end of the list, said rather than left as a gap the
+                reader has to interpret. */}
             {listed.length === 0 && (
               <Text style={styles.upNextMore}>
-                {showing === 'answered'
-                  ? 'Nothing answered on this day yet.'
-                  : showing === 'unanswered'
-                    ? 'Nothing has been missed.'
-                    : outstanding.length === 0
-                      ? 'Everything this day asked for has been answered.'
-                      : 'Nothing further today — what is left is above.'}
+                {marks.every((p) => p.status === 'done')
+                  ? 'Everything this day asked for has been answered.'
+                  : 'Nothing has been missed.'}
               </Text>
             )}
           </View>
@@ -1402,7 +1287,7 @@ export function CheckInTimeline({
                     : 'Your question'}
               </Text>
               <Text style={[styles.bubbleState, { color: TONE[opened.status] }]}>
-                {STATE_WORD[opened.status]}
+                {checkInStatusIcon(opened.status)} {STATE_WORD[opened.status]}
               </Text>
             </View>
 
@@ -1479,7 +1364,7 @@ export function CheckInTimeline({
           </View>
         )}
 
-      </Card>
+      </View>
 
       {/* Timeline Editing Config Modal (Times to show / Routines to show) */}
       <Modal
@@ -1724,7 +1609,7 @@ export function CheckInTimeline({
               )}
             </ScrollView>
 
-            <View style={styles.modalFootRow}>
+            <PillRow>
               {(hiddenTimes.length > 0 || hiddenRoutines.length > 0) && (
                 <Pressable
                   onPress={() => persistConfig([], [])}
@@ -1734,14 +1619,8 @@ export function CheckInTimeline({
                   <Text style={styles.modalResetBtnText}>Show All</Text>
                 </Pressable>
               )}
-              <Pressable
-                style={[styles.sheetAction, { flex: 1 }]}
-                accessibilityRole="button"
-                onPress={() => setEditing(false)}
-              >
-                <Text style={styles.sheetActionText}>Done</Text>
-              </Pressable>
-            </View>
+              <ActionPill onPress={() => setEditing(false)} accessibilityLabel="Done" />
+            </PillRow>
           </View>
         </View>
       </Modal>
@@ -1774,7 +1653,7 @@ export function CheckInTimeline({
                   {full.label}
                 </Text>
                 <Text style={[styles.bubbleState, { color: TONE[full.status] }]}>
-                  {STATE_WORD[full.status]}
+                  {checkInStatusIcon(full.status)} {STATE_WORD[full.status]}
                 </Text>
               </View>
 
@@ -1858,12 +1737,20 @@ const STATE_WORD: Record<CheckPointStatus, string> = {
 };
 
 const styles = StyleSheet.create({
-  card: { padding: 16 },
+  /**
+   * The day's chart, in the same box the week above it wears.
+   *
+   * Sunk, with the chart itself on white inside it: the rails and lanes are
+   * the structure *within* the section, and they were carrying the job of
+   * saying where the section itself began as well.
+   */
+  section: { padding: 10, borderRadius: radius.xl, backgroundColor: color.sunken },
   head: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 8,
+    paddingHorizontal: 2,
   },
   headText: { flex: 1, minWidth: 0 },
   cardTitle: { ...type.body, fontSize: 16, fontFamily: font.semibold, color: color.ink },
@@ -1876,7 +1763,7 @@ const styles = StyleSheet.create({
   /** The scroller itself takes no width from the card. */
   pan: { flexGrow: 0 },
   timelineAxisSection: {
-    marginBottom: 14,
+    marginBottom: 0,
     position: 'relative',
   },
   topLabelsRow: {
@@ -1931,7 +1818,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   /** The names, outside the scroller — see the note where they are drawn. */
-  chartRow: { flexDirection: 'row' },
+  chartRow: {
+    flexDirection: 'row',
+    backgroundColor: color.card,
+    borderRadius: radius.lg,
+    padding: 8,
+  },
   nameColumn: {
     width: NAME_W,
     // Hard against the card's padding. The half-label inset the hours carry is
@@ -2002,50 +1894,13 @@ const styles = StyleSheet.create({
    * the same day, not a second card that happens to be inside the first.
    */
   ledger: {
-    marginTop: 12,
-    paddingTop: 10,
-    gap: 10,
-    borderTopWidth: hairline.borderWidth,
-    borderTopColor: color.line,
+    marginTop: 0,
+    paddingTop: 0,
+    gap: 6,
   },
-  /**
-   * One capsule of three, built like the tab bar at the foot of the app.
-   *
-   * It was three boxes across the full width, each a 19pt figure stacked over
-   * a 10pt word — a third of the card's height spent on three small numbers,
-   * and the three read as three separate controls rather than as one choice of
-   * three. Hugging its content and set on one line, it is a legend you take in
-   * at a glance and a switch you press, which is what it always was.
-   */
-  tallyRow: {
-    flexDirection: 'row',
-    // Centred, like the bar it is modelled on. Hugging the left edge it read
-    // as the first item of the list below rather than as the switch above it.
-    alignSelf: 'center',
-    alignItems: 'center',
-    gap: 2,
-    padding: TALLY_PAD,
-    borderRadius: (TALLY_H + TALLY_PAD * 2) / 2,
-    backgroundColor: color.sunken,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  tally: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    height: TALLY_H,
-    paddingHorizontal: 10,
-    borderRadius: TALLY_H / 2,
-  },
-  /** The one the list below is about, lifted out of the other two. */
-  tallyOn: { backgroundColor: color.card },
-  tallyNumber: { ...type.small, fontSize: 13, fontFamily: font.bold },
-  tallyLabel: { ...type.small, fontSize: 10, fontFamily: font.medium },
-
   upNext: { gap: 2 },
   upNextLabel: { ...type.eyebrow, fontSize: 9, color: color.inkFaint, marginBottom: 2 },
-  upNextRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 5 },
+  upNextRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 5 },
   /**
    * The hour, in a fixed column so three rows read down as a list of times
    * rather than as three sentences that happen to start with numbers.
@@ -2057,15 +1912,13 @@ const styles = StyleSheet.create({
     color: color.ink,
     width: 44,
   },
+  /** The row's state, between its hour and its question. */
+  upNextIcon: { fontSize: 11, lineHeight: 16 },
   upNextName: { ...type.small, fontSize: 12, color: color.ink, flex: 1 },
-  upNextCount: {
-    ...type.small,
-    fontSize: 11,
-    color: color.inkSoft,
-    minWidth: 16,
-    textAlign: 'right',
-  },
   upNextMore: { ...type.small, fontSize: 11, color: color.inkFaint },
+  /** The way to the rest of the list: pressable, so it reads in the accent's ink. */
+  upNextToggle: { alignSelf: 'flex-start', paddingVertical: space(1) },
+  upNextToggleText: { ...type.small, fontFamily: font.semibold, color: color.primaryInk },
 
   qCountBadge: {
     position: 'absolute',
@@ -2208,7 +2061,6 @@ const styles = StyleSheet.create({
     fontFamily: font.medium,
   },
   nightFeel: {
-    marginHorizontal: PAD,
     marginTop: 4,
     marginBottom: 4,
     padding: 12,
@@ -2218,6 +2070,8 @@ const styles = StyleSheet.create({
     borderColor: color.line,
     backgroundColor: color.card,
   },
+  /** The panel under its filing, spaced as the panel is. */
+  nightFeelRest: { gap: 10 },
   nightFeelHead: { ...type.eyebrow, fontSize: 10, color: color.sleep },
   /**
    * The night's window, as two fields rather than as a caption.
@@ -2232,14 +2086,6 @@ const styles = StyleSheet.create({
   // Pushed to the far end, because it is the reading and the two fields are
   // the inputs to it — see `setNightHours`.
   nightHoursTotal: { ...type.small, fontSize: 11, color: color.sleep, flex: 1, textAlign: 'right' },
-  nightFeelDone: {
-    marginTop: 2,
-    paddingVertical: 9,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    backgroundColor: color.sunken,
-  },
-  nightFeelDoneText: { ...type.button, fontSize: 12, color: color.sleep },
   combinedListSection: {
     marginTop: 18,
     paddingTop: 14,
@@ -2552,7 +2398,6 @@ const styles = StyleSheet.create({
   },
   checkboxBoxActive: { backgroundColor: color.primary, borderColor: color.primary },
   checkboxCheck: { color: color.onAccent, fontSize: 13, fontFamily: font.bold },
-  modalFootRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
   modalResetBtn: {
     paddingVertical: 12,
     paddingHorizontal: 16,

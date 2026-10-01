@@ -5,9 +5,11 @@ import { color, font, hairline, radius, type } from '../theme';
 import { MOOD_FACES, type State, type Trip, type Visit } from '../types';
 import { actions, tripsFor, visitsFor } from '../store';
 import { parseTimeline } from '../lib/timelineImport';
+import { placeKey, weekVisits } from '../lib/visits';
 import { toast } from './Toast';
-import { Card } from './ui';
+import { Card } from './primitives';
 import { StaticMap } from './StaticMap';
+import { WeekVisits } from './WeekVisits';
 
 /**
  * Where the day went.
@@ -64,6 +66,10 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
   const goalOf = (placeId: string) => state.places.find((p) => p.id === placeId)?.stayMinutes;
   /** What it was rated, if it has been — see `Place.rating`. */
   const ratingOf = (placeId: string) => state.places.find((p) => p.id === placeId)?.rating;
+  /** How many times this week, by place — the same count `WeekVisits` lists. */
+  const week = new Map(
+    weekVisits(state.visits, state.places, new Date(`${date}T12:00:00`)).map((row) => [row.key, row.count]),
+  );
 
   /**
    * Redraws while a timed stay is still running, and only then.
@@ -168,6 +174,7 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
                 visit={row.visit}
                 goal={goalOf(row.visit.placeId)}
                 rating={ratingOf(row.visit.placeId)}
+                weekCount={week.get(placeKey(row.visit, state.places))}
                 first={index === 0}
               />
             ) : (
@@ -175,6 +182,9 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
             ),
           )
       )}
+
+      {/* The week, place by place, under the day — see `WeekVisits`. */}
+      <WeekVisits state={state} date={date} />
     </Card>
   );
 }
@@ -191,12 +201,18 @@ function Stop({
   visit,
   goal,
   rating,
+  weekCount,
   first,
 }: {
   visit: Visit;
   goal?: number;
   /** What the place was rated, if it has been — see `Place.rating`. */
   rating?: number;
+  /**
+   * How many times it was visited this week, this one included — asked for
+   * on the row itself (30 Sep), rather than only in the week's list below.
+   */
+  weekCount?: number;
   first: boolean;
 }) {
   const spent = visit.left ? null : minutesOpen(visit);
@@ -231,6 +247,7 @@ function Stop({
             : goal !== undefined && spent !== null
               ? `still there · ${shortSpan(spent)} of ${shortSpan(goal)}${met ? ' ✓' : ''}`
               : 'still there'}
+          {weekCount ? <Text style={styles.weekCount}>{` · ${weekCount}× this week`}</Text> : null}
         </Text>
       </View>
     </View>
@@ -328,4 +345,6 @@ const styles = StyleSheet.create({
   span: { ...type.small, fontSize: 11, color: color.inkSoft },
   /** A stay that has reached the time asked for, said once and quietly. */
   spanMet: { color: color.primaryInk, fontFamily: font.semibold },
+  /** How often this week — the one figure on the line worth finding at a glance. */
+  weekCount: { fontFamily: font.semibold, color: color.primaryInk },
 });

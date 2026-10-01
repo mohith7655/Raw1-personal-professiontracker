@@ -6,11 +6,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Checkbox } from '../components/Checkbox';
+import { ActionPill } from '../components/ActionPill';
+import { PillRow } from '../components/PillRow';
 import { Card } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { Select } from '../components/Select';
@@ -19,11 +19,9 @@ import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { toast } from '../components/Toast';
 import { resyncAll } from '../notify';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, lift, radius, type } from '../theme';
-import { askId } from '../lib/prompts';
+import { color, font, hairline, layout, lift, radius, solid, type } from '../theme';
 import {
   DIAL_MIC,
-  DIAL_SEATS,
   MAX_DIAL_BASICS,
   MAX_DIAL_HOLD_TAGS,
   TYPE_LABEL,
@@ -39,6 +37,7 @@ import {
   type Tag,
   type Template,
 } from '../types';
+import { VoiceField } from '../components/VoiceField';
 
 /** Made seats carry a `seat:` key; the app's own are named for their kind. */
 const isMade = (key: string) => key.startsWith('seat:');
@@ -174,7 +173,7 @@ function SeatEditor({
         {fresh ? 'New seat' : made ? 'This seat' : `“${seat!.label}” · the app calls it a kind`}
       </Text>
 
-      <TextInput
+      <VoiceField
         value={name}
         onChangeText={(next) => {
           setName(next);
@@ -185,6 +184,7 @@ function SeatEditor({
         autoFocus
         returnKeyType="done"
         onSubmitEditing={save}
+        boxed
         style={styles.input}
         accessibilityLabel="What the seat is called"
       />
@@ -271,12 +271,19 @@ function SeatEditor({
                   accessibilityLabel={on ? `${cat.label}, filed under` : `File under ${cat.label}`}
                   style={({ pressed }) => [
                     styles.seat,
-                    on && styles.seatOn,
+                    on && solid(cat.color),
                     pressed && styles.pressed,
                   ]}
                 >
-                  <TagGlyph name={cat.icon} color={on ? cat.color : color.inkFaint} size={12} />
-                  <Text style={[styles.seatText, on && styles.seatTextOn]}>{cat.label}</Text>
+                  <TagGlyph name={cat.icon} color={on ? color.onAccent : color.inkFaint} size={12} />
+                  <Text
+                    style={[
+                      styles.seatText,
+                      on && { color: color.onAccent, fontFamily: font.semibold },
+                    ]}
+                  >
+                    {cat.label}
+                  </Text>
                 </Pressable>
               );
             })}
@@ -299,11 +306,17 @@ function SeatEditor({
                   accessibilityLabel={on ? `${tag.label}, worn` : `Wear ${tag.label}`}
                   style={({ pressed }) => [
                     styles.seat,
-                    on && styles.seatOn,
+                    on && { borderColor: tag.color },
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Text style={[styles.seatText, on && styles.seatTextOn]}>
+                  <TagGlyph name={tag.icon} color={on ? tag.color : color.inkFaint} size={12} />
+                  <Text
+                    style={[
+                      styles.seatText,
+                      on && { color: tag.color, fontFamily: font.semibold },
+                    ]}
+                  >
                     {hashed(tag.label)}
                   </Text>
                 </Pressable>
@@ -315,45 +328,9 @@ function SeatEditor({
 
       {error && <Text style={styles.error}>{error}</Text>}
 
-      <View style={styles.editorRow}>
-        <Pressable
-          onPress={save}
-          accessibilityRole="button"
-          accessibilityLabel={fresh ? 'Make the seat' : 'Save the seat'}
-          style={({ pressed }) => [styles.save, pressed && styles.pressed]}
-        >
-          <Text style={styles.saveText}>{fresh ? 'Make' : 'Save'}</Text>
-        </Pressable>
-
-        <Pressable
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Leave it as it is"
-          style={({ pressed }) => [styles.quiet, pressed && styles.pressed]}
-        >
-          <Text style={styles.quietText}>Cancel</Text>
-        </Pressable>
-
-        <View style={styles.spacer} />
-
-        {/* Deleting is only ever a made seat. One of the app's is put back to
-            its own word instead — there is nothing to delete, and a seat you
-            simply do not want is unticked. */}
-        {made && (
-          <Pressable
-            onPress={() => {
-              actions.removeDialSeat(seat!.key);
-              toast(`“${seat!.label}” deleted.`);
-              onClose();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={`Delete ${seat!.label}`}
-            style={({ pressed }) => [styles.quiet, pressed && styles.pressed]}
-          >
-            <Text style={styles.dangerText}>Delete</Text>
-          </Pressable>
-        )}
-
+      <PillRow style={styles.editorRow}>
+        {/* Putting one of the app's seats back to its own word. A word, not a
+            pill: it undoes a rename, it does not finish anything. */}
         {!fresh && !made && getState().dial.labels?.[seat!.key] && (
           <Pressable
             onPress={() => {
@@ -367,7 +344,29 @@ function SeatEditor({
             <Text style={styles.quietText}>Reset</Text>
           </Pressable>
         )}
-      </View>
+
+        {/* Deleting is only ever a made seat. One of the app's is put back to
+            its own word instead — there is nothing to delete, and a seat you
+            simply do not want is unticked. */}
+        {made && (
+          <ActionPill
+            kind="delete"
+            onPress={() => {
+              actions.removeDialSeat(seat!.key);
+              toast(`“${seat!.label}” deleted.`);
+              onClose();
+            }}
+            accessibilityLabel={`Delete ${seat!.label}`}
+          />
+        )}
+
+        <ActionPill kind="cancel" onPress={onClose} accessibilityLabel="Leave it as it is" />
+        <ActionPill
+          armed
+          onPress={save}
+          accessibilityLabel={fresh ? 'Make the seat' : 'Save the seat'}
+        />
+      </PillRow>
     </View>
   );
 }
@@ -568,7 +567,6 @@ export function SpeakDialScreen({
     () => offerable.filter((tag) => !isCategory(state.tags, tag)),
     [offerable, state.tags],
   );
-  const picked = new Set(dial.questionIds ?? []);
 
   const headerMenuItems = React.useMemo(
     () => [
@@ -605,20 +603,6 @@ export function SpeakDialScreen({
     [onOpenQuestions, onOpenTriggers],
   );
 
-  /**
-   * Everything that could ever take a seat, in the order the day meets them.
-   */
-  const choices = React.useMemo(
-    () => [
-      ...state.asks.map((ask) => ({
-        id: askId(ask.id),
-        question: ask.question,
-        note: TYPE_LABEL[ask.type],
-      })),
-    ],
-    [state.asks],
-  );
-
   return (
     <View style={styles.root}>
       <ScreenHeader
@@ -636,8 +620,8 @@ export function SpeakDialScreen({
         scrollEnabled={!armed}
       >
         <Text style={styles.note}>
-          A short press on the microphone starts recording. Holding it opens two rings: what you
-          came to file, and what the day is still waiting on.
+          A short press on the microphone starts recording. Holding it opens the seats: what you
+          came to file.
         </Text>
 
         {onOpenAssistant && (
@@ -668,7 +652,7 @@ export function SpeakDialScreen({
           </>
         )}
 
-        <Text style={[type.eyebrow, styles.label]}>Inner ring · what you file</Text>
+        <Text style={[type.eyebrow, styles.label]}>Seats · what you file</Text>
         <Text style={styles.note}>
           Up to {MAX_DIAL_BASICS}, nearest the thumb first. The limit is the arc, not a preference —
           a fourth seat would either overlap its neighbours or sit out past the thumb still holding
@@ -810,7 +794,7 @@ export function SpeakDialScreen({
 
           <Text style={styles.hint}>
             {dial.basics.length === 0
-              ? 'Empty — holding the microphone will show only questions.'
+              ? 'Empty — holding the microphone will offer only Ask me.'
               : full
                 ? 'Full. Picking another drops the one you added first.'
                 : `${MAX_DIAL_BASICS - dial.basics.length} seat${
@@ -818,94 +802,6 @@ export function SpeakDialScreen({
                   } free.`}
           </Text>
         </Card>
-
-        <Text style={[type.eyebrow, styles.label]}>Outer ring · what you are owed</Text>
-        <Text style={styles.note}>
-          This ring fills itself from whatever is still outstanding, so it is never a list you have
-          to keep up to date. What you choose is its shape.
-        </Text>
-
-        <Card style={styles.card}>
-          <Select
-            label="Seats"
-            title="How many questions?"
-            value={String(dial.seats)}
-            options={DIAL_SEATS.map((n) => ({
-              value: String(n),
-              label: n === 1 ? '1 question' : `${n} questions`,
-            }))}
-            onChange={(next) => actions.setDial({ seats: Number(next) })}
-          />
-
-          <Select
-            label="Fill with"
-            title="Which questions?"
-            value={dial.fill}
-            options={[
-              { value: 'all', label: 'Everything due', note: 'Yours and the app’s' },
-              { value: 'mine', label: 'Only my questions', note: 'The ones you wrote' },
-              { value: 'picked', label: 'Only the ones I pick', note: 'Chosen below' },
-            ]}
-            onChange={(next) => actions.setDial({ fill: next as 'all' | 'mine' | 'picked' })}
-          />
-
-          {/* Said out loud, because the way to choose the questions was a
-              third option inside a closed dropdown labelled "Fill with", and
-              a setting nobody can see is a setting nobody has. */}
-          {dial.fill !== 'picked' && (
-            <Text style={styles.hint}>
-              To choose the questions yourself rather than take what is due, set this to “Only the
-              ones I pick” — the list to tick them from appears here.
-            </Text>
-          )}
-        </Card>
-
-        {/* Picked by hand, the same way the inner ring is — but this stays a
-            queue: ticking a question makes it *eligible* for a seat, not
-            resident in one. A question that is not due has nothing to answer,
-            and a ring holding it would be four cards you tap to be told
-            nothing is waiting. */}
-        {dial.fill === 'picked' && (
-          <>
-            <Text style={styles.note}>
-              {picked.size === 0
-                ? 'Nothing picked yet, so the ring is still showing everything due. Tick the ones you want within reach.'
-                : `${picked.size} picked. Whichever of them is due takes a seat, up to ${dial.seats}.`}
-            </Text>
-
-            {choices.length === 0 ? (
-              <Text style={styles.note}>No questions yet.</Text>
-            ) : (
-              <Card style={styles.pickCard}>
-                {choices.map((choice, i) => {
-                  const on = picked.has(choice.id);
-                  return (
-                    <Pressable
-                      key={choice.id}
-                      onPress={() => actions.toggleDialQuestion(choice.id)}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: on }}
-                      accessibilityLabel={choice.question}
-                      style={({ pressed }) => [
-                        styles.pick,
-                        i > 0 && styles.divided,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      {/* The personal accent, because the dial is what the
-                          phone offers you rather than work you owe. */}
-                      <Checkbox on={on} tint={color.primary} size={18} />
-                      <Text style={styles.pickText} numberOfLines={2}>
-                        {choice.question}
-                      </Text>
-                      <Text style={styles.pickNote}>{choice.note}</Text>
-                    </Pressable>
-                  );
-                })}
-              </Card>
-            )}
-          </>
-        )}
 
         <Text style={[type.eyebrow, styles.label]}>Holding a seat · what you file it under</Text>
         <Text style={styles.note}>
@@ -925,6 +821,10 @@ export function SpeakDialScreen({
               <View style={styles.seats}>
                 {offerable.map((tag) => {
                   const on = holding.has(tag.id);
+                  // Headings and labels share this list. A heading is bare and,
+                  // once taken, solid; a label is hashed and only ever its ink.
+                  const head = isCategory(state.tags, tag);
+                  const ink = head ? color.onAccent : tag.color;
                   return (
                     <Pressable
                       key={tag.id}
@@ -936,12 +836,18 @@ export function SpeakDialScreen({
                       }
                       style={({ pressed }) => [
                         styles.seat,
-                        on && styles.seatOn,
+                        on && (head ? solid(tag.color) : { borderColor: tag.color }),
                         pressed && styles.pressed,
                       ]}
                     >
-                      <Text style={[styles.seatText, on && styles.seatTextOn]}>
-                        {hashed(tag.label)}
+                      <TagGlyph name={tag.icon} color={on ? ink : color.inkFaint} size={12} />
+                      <Text
+                        style={[
+                          styles.seatText,
+                          on && { color: ink, fontFamily: font.semibold },
+                        ]}
+                      >
+                        {head ? tag.label : hashed(tag.label)}
                       </Text>
                     </Pressable>
                   );
@@ -972,18 +878,12 @@ export function SpeakDialScreen({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { padding: 16, gap: 10 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, paddingBottom: layout.pageGutter, gap: layout.controlGap },
   card: { padding: 14, gap: 10 },
 
   label: { ...type.eyebrow, color: color.ink, marginTop: 18 },
   note: { ...type.small, lineHeight: 18 },
   hint: { ...type.small, fontSize: 11, color: color.inkFaint },
-
-  pickCard: { paddingHorizontal: 14 },
-  pick: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
-  divided: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
-  pickText: { ...type.body, fontSize: 14, flex: 1 },
-  pickNote: { ...type.small, fontSize: 11 },
 
   seats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   seat: {
@@ -1059,30 +959,11 @@ const styles = StyleSheet.create({
     borderTopColor: color.line,
   },
   editorTitle: { fontSize: 10, color: color.inkFaint },
-  editorRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
-  spacer: { flex: 1 },
-  input: {
-    ...type.body,
-    fontSize: 14,
-    color: color.ink,
-    borderRadius: radius.sm,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
+  editorRow: { paddingTop: 2 },
+  input: { ...type.body, color: color.ink },
   error: { ...type.small, fontSize: 12, color: color.dangerInk },
-  save: {
-    backgroundColor: color.primary,
-    borderRadius: radius.sm,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-  },
-  saveText: { ...type.button, fontSize: 13, color: color.onAccent },
   quiet: { paddingHorizontal: 10, paddingVertical: 9 },
   quietText: { ...type.small, fontSize: 13, color: color.inkSoft },
-  dangerText: { ...type.small, fontSize: 13, color: color.dangerInk },
 
   pressed: { opacity: 0.7 },
   /** The assistant's row: one target, read left to right like a destination. */

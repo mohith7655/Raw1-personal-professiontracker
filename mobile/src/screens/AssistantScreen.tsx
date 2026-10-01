@@ -8,9 +8,12 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionPill } from '../components/ActionPill';
 import { DueSheet } from '../components/DueSheet';
+import { AfterFiling } from '../components/AfterFiling';
 import { FilingPicker } from '../components/FilingPicker';
-import { Listener } from '../components/Listener';
+import { PillRow } from '../components/PillRow';
+import { Listener, type ListenerHandle } from '../components/Listener';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SlashMenu } from '../components/SlashMenu';
 import { TalkField } from '../components/Talk';
@@ -27,17 +30,14 @@ import { matchCommands, slashOf, type Command, type Where } from '../lib/command
 import { dayKey } from '../lib/date';
 import { dueAt, owedLabel } from '../lib/deadline';
 import { fileEntry } from '../lib/fileEntry';
-import { makeLabel, offeredTags } from '../lib/filing';
+import { filingDone, makeLabel, offeredTags } from '../lib/filing';
 import {
   INTAKE_KINDS,
   INTAKE_LABEL,
-  advanced,
   blocking,
   choose,
   fileIntake,
   jumpTo,
-  matchCategory,
-  matchTags,
   saidNothing,
   skip,
   owedIn,
@@ -78,8 +78,14 @@ import {
 } from '../lib/sorted';
 import { hush, say, type Said } from '../speech';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
-import { DEFAULT_VOICE, TAG_COLORS, categoriesOf, hashed, tagsIn, type Dated, type Template } from '../types';
+import { color, font, hairline, layout, radius, type } from '../theme';
+import {
+  DEFAULT_VOICE,
+  categoriesOf,
+  tagsIn,
+  type Dated,
+  type Template,
+} from '../types';
 import { toast } from '../components/Toast';
 
 /**
@@ -98,7 +104,7 @@ import { toast } from '../components/Toast';
  *
  * "Ask me my questions" runs the day's unanswered ones, each answer filed
  * exactly as the check-in sheet would have filed it. "Log a meeting" runs that
- * kind's own questions, ending at a category and a tag — see `lib/intake`. And
+ * kind's own questions under the filing picker — see `lib/intake`. And
  * a whole paragraph runs the sorter: it is read in one go, split into the
  * records it holds, shown back as a list, and filed — see `lib/sorted`.
  *
@@ -208,6 +214,8 @@ export function AssistantScreen({
    * mounts a new listener, and mounting is what starts one. See `Listener`.
    */
   const [ear, setEar] = React.useState<number | null>(null);
+  /** The open turn, so the row's microphone can end it — see `Listener`. */
+  const listener = React.useRef<ListenerHandle>(null);
 
   /** The questions still to be read out, when the inner loop is running. */
   const queue = React.useRef<Prompt[]>([]);
@@ -223,15 +231,6 @@ export function AssistantScreen({
    * the paragraph they came out of already answered them.
    */
   const [sorted, setSorted] = React.useState<Sorted | null>(null);
-  /**
-   * Labels that were said and are not in the vocabulary.
-   *
-   * Offered as chips to make rather than made on the spot. A misheard word
-   * becoming a permanent tag that nobody ever saw is how a filing system fills
-   * with things called "sprint planning meeting yeah" — so the making of one
-   * is always a tap, even when the saying of it was not.
-   */
-  const [unmade, setUnmade] = React.useState<string[]>([]);
   /**
    * Which row the deadline sheet is open on, if any.
    *
@@ -390,7 +389,7 @@ export function AssistantScreen({
    * Reads out the question the intake is on, or files it when there are none.
    *
    * `again` is a question being asked a second time, which is a different
-   * sentence: reading "Which category does it go under?" back verbatim after
+   * sentence: reading "What was the meeting about?" back verbatim after
    * somebody has just tried to answer it sounds like the app did not hear
    * them, when in fact it heard them and did not recognise the word.
    */
@@ -405,7 +404,6 @@ export function AssistantScreen({
         // back off after the question about it has been answered.
         const receipt = fileIntake(next);
         setIntake(null);
-        setUnmade([]);
         if (receipt) add({ who: 'filed', text: receipt });
         await speak(receipt ? 'Filed. Anything else?' : 'I could not file that one.');
         return;
@@ -424,7 +422,6 @@ export function AssistantScreen({
   /** Puts it down unwritten. Nothing half-answered is ever filed. */
   const dropIntake = React.useCallback(async () => {
     setIntake(null);
-    setUnmade([]);
     setPhase('talking');
     await speak('Dropped it. Anything else?');
   }, [speak]);
@@ -432,11 +429,9 @@ export function AssistantScreen({
   /**
    * One answer to one of the intake's questions.
    *
-   * The filing questions are the two that cannot be answered by simply keeping
-   * what was said: a category is one of yours or it is not, and a word that is
-   * not any of them is a label somebody wants and has not got. So those two
-   * are matched against the vocabulary here, and what did not match is handed
-   * to the chips under the picker rather than invented.
+   * The filing is not among them — it is the picker above the questions, see
+   * `lib/intake` — so every answer here is kept as it was said, or matched
+   * against the named choices of the question that asked for it.
    */
   const logged = React.useCallback(
     async (current: Intake, spoken: string) => {
@@ -452,29 +447,6 @@ export function AssistantScreen({
       // half an entry filed under nothing is worse than no entry at all.
       if (/^(cancel|forget it|never ?mind|drop it|drop that|stop that|leave it)[.!]*$/i.test(words)) {
         await dropIntake();
-        return;
-      }
-
-      if (slot.take === 'category') {
-        const hit = matchCategory(categories, words);
-        if (!hit) {
-          await askIntake(current, true);
-          return;
-        }
-        await askIntake(advanced(withCategory(current, hit.id)));
-        return;
-      }
-
-      if (slot.take === 'tags') {
-        const { hit, missed } = matchTags(labels, words);
-        setUnmade(missed);
-        if (hit.length === 0) {
-          // Nothing recognised. The question comes round again with whatever
-          // was said waiting on the chips to be made, if that is what it was.
-          await askIntake(withTags(current, []), true);
-          return;
-        }
-        await askIntake(advanced(withTags(current, hit.map((tag) => tag.id))));
         return;
       }
 
@@ -509,12 +481,10 @@ export function AssistantScreen({
           // sentence that does not say which leaves nothing to do about it.
           const why = sortedBlocking(next) ?? 'There was nothing left to file.';
           setSorted(null);
-          setUnmade([]);
-          await speak(why);
+            await speak(why);
           return;
         }
         setSorted(null);
-        setUnmade([]);
         add({ who: 'filed', text: done.receipt });
         await speak('Filed. Anything else?');
         return;
@@ -534,7 +504,6 @@ export function AssistantScreen({
   const dropSorted = React.useCallback(
     async (parting = 'Dropped it. Anything else?') => {
       setSorted(null);
-      setUnmade([]);
       setPhase('talking');
       await speak(parting);
     },
@@ -544,10 +513,8 @@ export function AssistantScreen({
   /**
    * One answer to one of the batch's questions.
    *
-   * Only four kinds of question exist here, and three of them are the same
-   * three the intake asks — so the matching is the same matching, imported
-   * rather than written again. A category said out loud has to mean the same
-   * thing whichever door it was said at.
+   * Only two kinds of question exist here: the look at the list, and a
+   * deadline the paragraph meant and did not pin down.
    */
   const tookSorted = React.useCallback(
     async (current: Sorted, spoken: string) => {
@@ -574,37 +541,18 @@ export function AssistantScreen({
         return;
       }
 
-      if (ask.of === 'due') {
-        const when = dueSpoken(words);
-        if (when === undefined && !saidNothing(words)) {
-          await askSorted(current, true);
-          return;
-        }
-        // Undefined here is "no deadline", which `saidNothing` has already
-        // vouched for — an empty `Dated` is how that is written down.
-        await askSorted(owedAt(current, ask.item.id, when ?? {}));
-        return;
-      }
-
-      if (ask.of === 'category') {
-        const hit = matchCategory(categories, words);
-        if (!hit) {
-          await askSorted(current, true);
-          return;
-        }
-        await askSorted(withCategoryOn(current, hit.id));
-        return;
-      }
-
-      const { hit, missed } = matchTags(labels, words);
-      setUnmade(missed);
-      if (hit.length === 0) {
+      // The deadline, which is the only question left once the list has been
+      // looked at — the filing is the picker above it, never asked out loud.
+      const when = dueSpoken(words);
+      if (when === undefined && !saidNothing(words)) {
         await askSorted(current, true);
         return;
       }
-      await askSorted(withTagsOn(current, hit.map((tag) => tag.id)));
+      // Undefined here is "no deadline", which `saidNothing` has already
+      // vouched for — an empty `Dated` is how that is written down.
+      await askSorted(owedAt(current, ask.item.id, when ?? {}));
     },
-    [add, askSorted, categories, dropSorted, labels],
+    [add, askSorted, dropSorted],
   );
 
   // ── the outer loop: the conversation ──────────────────────────────────
@@ -768,7 +716,14 @@ export function AssistantScreen({
       const prompt = asking;
       if (prompt) {
         setEar(null);
-        void answered(prompt, spoken ?? '');
+        // Silence holds the question, the same way it does in the two loops
+        // above. Every failure upstream — no proxy, no signal, a clip that
+        // would not transcribe — reaches here as the same empty turn, and
+        // walking the queue on one of those asks a run of questions nobody
+        // was given the chance to answer. The microphone and the keyboard are
+        // both still there; see `send`.
+        if (!spoken?.trim()) return;
+        void answered(prompt, spoken);
         return;
       }
       void heard(spoken);
@@ -798,10 +753,10 @@ export function AssistantScreen({
    * for one — so the row is filtered out rather than offered and then refused.
    * A command that appears and does nothing is worse than one that is missing.
    */
-  const slots = React.useMemo(() => {
-    if (sorted) return ['category', 'tags'];
-    return intake ? slotsFor(intake.kind).map((s) => s.id) : [];
-  }, [intake, sorted]);
+  const slots = React.useMemo(
+    () => (intake ? slotsFor(intake.kind).map((s) => s.id) : []),
+    [intake],
+  );
   const offered = React.useMemo(
     () => (query === null ? [] : matchCommands(query, where, slots)),
     [query, slots, where],
@@ -841,16 +796,9 @@ export function AssistantScreen({
         if (intake) void askIntake(skip(intake));
         return;
       case 'jump':
-        if (sorted) {
-          // The filing is drawn from the review onwards, so getting to it is
-          // getting past the review.
-          void askSorted(reviewed(sorted));
-          return;
-        }
-        if (intake) {
-          const want = doing.to === 'deadline' ? 'when' : doing.to;
-          void askIntake(jumpTo(intake, want));
-        }
+        // The deadline is the one question a command jumps to; the filing is
+        // the picker, which is always on screen and needs no command.
+        if (intake) void askIntake(jumpTo(intake, 'when'));
         return;
     }
   };
@@ -880,17 +828,13 @@ export function AssistantScreen({
   /**
    * Which part of the batch the panel is showing.
    *
-   * `asking` works the question out from the content, which means it goes
-   * quiet the instant the content is complete — and the panel used to be drawn
-   * only while it had something to ask. So tapping the last tag answered the
-   * last question, the question vanished, and the panel took the File it
-   * button down with it before anybody could press it: the batch sat there
-   * fully answered and unwritten, and the screen looked like it had simply
-   * forgotten. `ready` is that state, named, so it can be drawn.
+   * `asking` works the question out from the content, and goes quiet the
+   * instant nothing is left to ask — at which point `askSorted` files the
+   * batch. `ready` names that state for the moment between, so the panel never
+   * has to draw a question that is not there. The filing is never one of the
+   * questions: it is the picker at the top of the panel.
    */
   const step: NonNullable<Asking>['of'] | 'ready' = ask?.of ?? 'ready';
-  /** Whether the panel is at the filing, by either of the two names for it. */
-  const onFiling = step === 'category' || step === 'tags' || step === 'ready';
 
   /** Moves the batch on by hand, for the questions answered by tapping. */
   const onwardSorted = () => {
@@ -927,8 +871,8 @@ export function AssistantScreen({
    * into a line of prose. Nothing in the journal could be filtered by a name,
    * so finding everything involving Mohith meant reading a month of meetings.
    *
-   * Offered beside the filing, one tap each, exactly like the words said at
-   * the tags question. Offered rather than minted, for the same reason: a name
+   * Offered beside the filing picker, one tap each. Offered rather than
+   * minted: a name
    * off a transcript is a name that might be misheard, and a misheard word in
    * the vocabulary is a tag nobody chose and nobody can find.
    *
@@ -959,24 +903,7 @@ export function AssistantScreen({
     if (!tag) return null;
     if (sorted) setSorted((on) => (on ? withTagsOn(on, [tag.id]) : on));
     else setIntake((on) => (on ? withTags(on, [tag.id]) : on));
-    setUnmade((rest) => rest.filter((word) => word !== label));
     return tag;
-  };
-
-  /**
-   * Moves on by hand, for the two questions that are answered by tapping.
-   *
-   * It cannot move past a question that is not answered — `advanced` only
-   * moves when the slot has what it wants — so the button under the picker is
-   * both the way on and the statement that there is nothing more to do here.
-   */
-  const onward = () => {
-    if (!intake) return;
-    const next = advanced(intake);
-    if (next.at === intake.at) return;
-    hush();
-    setEar(null);
-    void askIntake(next);
   };
 
   /** One of the named answers, tapped rather than said. */
@@ -995,12 +922,10 @@ export function AssistantScreen({
     void askIntake(skip(intake));
   };
 
-  const filing = slot?.take === 'category' || slot?.take === 'tags';
-  const last = !!intake && advanced(intake).at >= slotsFor(intake.kind).length;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
-      <ScreenHeader title="Assistant" onBack={leave} />
+      <ScreenHeader title="Assistant" onBack={leave} inSheet />
 
       <ScrollView
         ref={scroller}
@@ -1044,6 +969,28 @@ export function AssistantScreen({
           are the thing you can actually check and correct. */}
       {sorted && (
         <View style={styles.log}>
+          <FilingPicker
+              categories={categories}
+              tags={labels}
+              categoryId={sorted.categoryId}
+              tagIds={sorted.tagIds}
+              // Made, not attached: the picker puts it on through
+              // `onToggleTag` like any other label, and `makeTag` beside this
+              // would attach it as well — which the picker's own toggle would
+              // then take straight back off.
+              onCreateTag={(label) => makeLabel(label, sorted.categoryId)}
+              locked={false}
+
+              onCategory={(categoryId) =>
+                setSorted((on) => (on ? withCategoryOn(on, categoryId) : on))
+              }
+              onToggleTag={(tagId) => setSorted((on) => (on ? toggleSortedTag(on, tagId) : on))}
+            />
+          {/* The rest of the panel, faded until it is filed — see `AfterFiling`. */}
+          <AfterFiling
+            filed={filingDone(sorted.categoryId, sorted.tagIds, labels)}
+            style={styles.logRest}
+          >
           <Text style={styles.logKind}>
             {step === 'review' ? 'What I heard' : `Filing ${sorted.items.length}`}
           </Text>
@@ -1128,31 +1075,13 @@ export function AssistantScreen({
             </View>
           )}
 
-          {onFiling && (
-            <FilingPicker
-              categories={categories}
-              tags={labels}
-              categoryId={sorted.categoryId}
-              tagIds={sorted.tagIds}
-              // Made, not attached: the picker puts it on through
-              // `onToggleTag` like any other label, and `makeTag` beside this
-              // would attach it as well — which the picker's own toggle would
-              // then take straight back off.
-              onCreateTag={(label) => makeLabel(label, sorted.categoryId)}
-              locked={false}
-              requireCategoryForTags
-              onCategory={(categoryId) =>
-                setSorted((on) => (on ? withCategoryOn(on, categoryId) : on))
-              }
-              onToggleTag={(tagId) => setSorted((on) => (on ? toggleSortedTag(on, tagId) : on))}
-            />
-          )}
+
 
           {/* Who this run named, as labels to put on with one tap.
               The app was told these — at the question that asks, or in the
               paragraph itself — and could do nothing with them but write them
               into a line of prose. See `named`. */}
-          {onFiling && named.length > 0 && (
+          {named.length > 0 && (
             <View style={styles.chips}>
               <Text style={styles.chipsLead}>Named here</Text>
               {named.map((name) => (
@@ -1169,73 +1098,60 @@ export function AssistantScreen({
             </View>
           )}
 
-          {onFiling && unmade.length > 0 && (
-            <View style={styles.chips}>
-              {unmade.map((word) => (
-                <Pressable
-                  key={word}
-                  onPress={() => makeTag(word)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Make the tag ${word} and add it`}
-                  style={({ pressed }) => [styles.chip, styles.chipMake, pressed && styles.pressed]}
-                >
-                  <Text style={styles.chipMakeText}>＋ {hashed(word)}</Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-
-          <View style={styles.logTools}>
-            <Pressable
+          {/* The same pair every sheet ends on — see `ActionPill`. */}
+          <PillRow>
+            <ActionPill
+              kind="delete"
               onPress={() => {
                 hush();
                 setEar(null);
                 void dropSorted();
               }}
-              accessibilityRole="button"
               accessibilityLabel="Drop all of this"
-              style={({ pressed }) => [styles.logQuiet, pressed && styles.pressed]}
-            >
-              <Text style={styles.logQuietText}>Drop it</Text>
-            </Pressable>
-
-            <View style={styles.spacer} />
-
-            {step !== 'due' && (() => {
-              // Dead until there is nothing left to ask, which is how the rule
-              // that the filing is not optional reads on screen.
-              const held = step !== 'review' && !!sortedBlocking(sorted);
-              return (
-                <Pressable
-                  onPress={onwardSorted}
-                  disabled={held}
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: held }}
-                  accessibilityLabel={step === 'review' ? 'That is right' : 'File all of it'}
-                  style={({ pressed }) => [
-                    styles.logOn,
-                    held && styles.logOff,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.logOnText}>
-                    {step === 'review' ? "That's right" : 'File it'}
-                  </Text>
-                </Pressable>
-              );
-            })()}
-          </View>
+            />
+            {/* Not while a deadline is being asked: the chips above answer
+                that, and a tick beside them would skip it. Dead only for a
+                list emptied down to nothing — the filing is whatever the
+                picker holds, none included. See `lib/sorted`. */}
+            {step !== 'due' && (
+              <ActionPill
+                armed
+                disabled={step !== 'review' && !!sortedBlocking(sorted)}
+                onPress={onwardSorted}
+                accessibilityLabel={step === 'review' ? 'That is right' : 'File all of it'}
+              />
+            )}
+          </PillRow>
+          </AfterFiling>
         </View>
       )}
 
       {/* ── the entry being taken down ──────────────────────────────────
-          Everything here is the other way of answering the question that was
-          just read out. The microphone below is the first way and this is not
-          a fallback to it: a category is a word out of a list you wrote, and
-          picking one off the list is frequently faster and always surer than
-          saying it and hoping it was heard. Both doors, one question. */}
+          Where it files comes first: the same filing control as every other
+          form, on screen from the first question to the last, and never asked
+          for out loud as well — the run used to end on "Which category?" and
+          "And which tags?" with this picker already showing both. See
+          `lib/intake`. Under it, the other way of answering the question just
+          read out: its named answers, as taps. */}
       {intake && slot && (
         <View style={styles.log}>
+          <FilingPicker
+              categories={categories}
+              tags={labels}
+              categoryId={intake.answers.categoryId}
+              tagIds={intake.answers.tagIds}
+              onCreateTag={(label) => makeLabel(label, intake.answers.categoryId)}
+              locked={false}
+
+              onCategory={(categoryId) =>
+                setIntake((on) => (on ? withCategory(on, categoryId) : on))
+              }
+              onToggleTag={(tagId) => setIntake((on) => (on ? toggleTag(on, tagId) : on))}
+            />
+          <AfterFiling
+            filed={filingDone(intake.answers.categoryId, intake.answers.tagIds, labels)}
+            style={styles.logRest}
+          >
           {/* What is being taken down and how far through it is — not the
               question again. The question is the line directly above this, in
               the conversation where it was asked, and a panel that repeats it
@@ -1286,30 +1202,11 @@ export function AssistantScreen({
             </View>
           )}
 
-          {/* The heading and its labels — the app's own filing control, so
-              that filing an entry here and filing one anywhere else is the
-              same act performed on the same thing. */}
-          {filing && (
-            <FilingPicker
-              categories={categories}
-              tags={labels}
-              categoryId={intake.answers.categoryId}
-              tagIds={intake.answers.tagIds}
-              onCreateTag={(label) => makeLabel(label, intake.answers.categoryId)}
-              locked={false}
-              requireCategoryForTags
-              onCategory={(categoryId) =>
-                setIntake((on) => (on ? withCategory(on, categoryId) : on))
-              }
-              onToggleTag={(tagId) => setIntake((on) => (on ? toggleTag(on, tagId) : on))}
-            />
-          )}
-
           {/* Who this run named, as labels to put on with one tap.
               The app was told these — at the question that asks, or in the
               paragraph itself — and could do nothing with them but write them
               into a line of prose. See `named`. */}
-          {filing && named.length > 0 && (
+          {named.length > 0 && (
             <View style={styles.chips}>
               <Text style={styles.chipsLead}>Named here</Text>
               {named.map((name) => (
@@ -1326,45 +1223,24 @@ export function AssistantScreen({
             </View>
           )}
 
-          {/* Words that were said at the labels question and are not labels
-              yet. Offered rather than made: a misheard word becoming a
-              permanent tag nobody saw is how a vocabulary fills with rubbish. */}
-          {slot.take === 'tags' && unmade.length > 0 && (
-            <View style={styles.chips}>
-              {unmade.map((word) => (
-                <Pressable
-                  key={word}
-                  onPress={() => makeTag(word)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Make the tag ${word} and add it`}
-                  style={({ pressed }) => [styles.chip, styles.chipMake, pressed && styles.pressed]}
-                >
-                  <Text style={styles.chipMakeText}>＋ {hashed(word)}</Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-
-          <View style={styles.logTools}>
+          <PillRow>
             {/* Out of it, writing nothing. The alternative — a half-answered
                 entry filed under whatever it had so far — is the thing this
                 whole loop exists to prevent. */}
-            <Pressable
+            <ActionPill
+              kind="delete"
               onPress={() => {
                 hush();
                 setEar(null);
                 void dropIntake();
               }}
-              accessibilityRole="button"
               accessibilityLabel="Drop this entry"
-              style={({ pressed }) => [styles.logQuiet, pressed && styles.pressed]}
-            >
-              <Text style={styles.logQuietText}>Drop it</Text>
-            </Pressable>
+            />
 
-            {/* Only where there is something to skip. The last two questions
-                are not among them — see `lib/intake`. */}
-            {!slot.required && !filing && (
+            {/* Only where there is something to skip — see `lib/intake`. A
+                word rather than a pill: it moves past a question, it does not
+                end anything. */}
+            {!slot.required && (
               <Pressable
                 onPress={pass}
                 accessibilityRole="button"
@@ -1374,29 +1250,8 @@ export function AssistantScreen({
                 <Text style={styles.logQuietText}>Skip</Text>
               </Pressable>
             )}
-
-            <View style={styles.spacer} />
-
-            {/* The way on, for the questions answered by tapping. Dead until
-                the question has been answered, which is how the rule that the
-                filing is not optional reads on screen. */}
-            {filing && (
-              <Pressable
-                onPress={onward}
-                disabled={advanced(intake).at === intake.at}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: advanced(intake).at === intake.at }}
-                accessibilityLabel={last ? 'File it' : 'Next question'}
-                style={({ pressed }) => [
-                  styles.logOn,
-                  advanced(intake).at === intake.at && styles.logOff,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.logOnText}>{last ? 'File it' : 'Next'}</Text>
-              </Pressable>
-            )}
-          </View>
+          </PillRow>
+          </AfterFiling>
         </View>
       )}
 
@@ -1506,7 +1361,7 @@ export function AssistantScreen({
           </Text>
         )}
 
-        {ear !== null && <Listener key={ear} onHeard={took} />}
+        {ear !== null && <Listener ref={listener} key={ear} onHeard={took} />}
 
         {/* The quiet room's way in, and the only way to the slash menu — so it
             stays put whether or not the microphone is open. It used to swap
@@ -1534,23 +1389,25 @@ export function AssistantScreen({
           //
           // It is also the way back in after a pause: quiet closes the ear and
           // nothing else, see `heard`.
-          micLabel="Talk to the assistant"
+          micLabel={ear !== null ? 'Stop recording' : 'Talk to the assistant'}
           micDisabled={waiting}
+          micStop={ear !== null}
           hint={waiting ? 'Thinking…' : undefined}
           onMic={() => {
+            // Open: this button is the stop, so the listener no longer needs
+            // one of its own beside the levels. See `TalkField`.
+            if (ear !== null) {
+              listener.current?.stop();
+              return;
+            }
             hush();
             setEar((open) => (open ?? 0) + 1);
           }}
         />
 
-        <Pressable
-          onPress={leave}
-          accessibilityRole="button"
-          accessibilityLabel="Finish talking"
-          style={({ pressed }) => [styles.done, pressed && styles.pressed]}
-        >
-          <Text style={styles.doneText}>Done</Text>
-        </Pressable>
+        <PillRow style={styles.finish}>
+          <ActionPill onPress={leave} accessibilityLabel="Finish talking" />
+        </PillRow>
       </View>
 
       {/* The same deadline sheet the composer opens, over whichever of the two
@@ -1684,7 +1541,7 @@ function SortedRow({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   body: { flex: 1 },
-  bodyInner: { padding: 20, gap: 10 },
+  bodyInner: { padding: layout.pageGutter, gap: layout.controlGap },
   /** The app's own lines: plain, left, and the wider of the two. */
   line: {
     alignSelf: 'flex-start',
@@ -1734,6 +1591,8 @@ const styles = StyleSheet.create({
     borderTopWidth: hairline.borderWidth,
     borderTopColor: color.line,
   },
+  /** Everything in the panel under its filing, spaced as the panel is. */
+  logRest: { gap: 10 },
   logKind: { ...type.eyebrow, color: color.primaryInk },
   logHint: { ...type.small, fontSize: 11, color: color.inkFaint },
   /**
@@ -1789,7 +1648,9 @@ const styles = StyleSheet.create({
    * question about people — a stronger claim, and one worth looking different.
    */
   chipsLead: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, alignSelf: 'center' },
-  chipWho: { borderColor: color.secondary, backgroundColor: color.secondaryFixed },
+  // No fill: a label is ink on the page wherever it is met, including one that
+  // is only being offered. The solid ring and the accent say "said".
+  chipWho: { borderColor: color.secondary, backgroundColor: 'transparent' },
   chipWhoText: { ...type.small, fontSize: 12.5, fontFamily: font.semibold, color: color.secondaryInk },
   /** The rows a sorted paragraph became, before any of them is written. */
   sortedList: { maxHeight: 210 },
@@ -1808,18 +1669,8 @@ const styles = StyleSheet.create({
   sortedDue: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primary },
   /** Nothing set yet: an offer rather than a fact, so it reads as one. */
   sortedDueOff: { color: color.inkFaint, fontFamily: font.regular },
-  logTools: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  spacer: { flex: 1 },
   logQuiet: { paddingHorizontal: 8, paddingVertical: 8 },
   logQuietText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.inkFaint },
-  logOn: {
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: radius.full,
-    backgroundColor: color.primary,
-  },
-  logOff: { backgroundColor: color.inkFaint },
-  logOnText: { ...type.small, fontFamily: font.semibold, color: color.onAccent },
 
   foot: {
     paddingHorizontal: 20,
@@ -1831,7 +1682,7 @@ const styles = StyleSheet.create({
   },
 
   mute: { ...type.small, fontSize: 11, color: color.inkFaint },
-  done: { alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 16 },
-  doneText: { ...type.small, fontFamily: font.semibold, color: color.inkSoft },
+  /** The footer's own gap already spaces it from the field above. */
+  finish: { paddingTop: 0 },
   pressed: { opacity: 0.6 },
 });

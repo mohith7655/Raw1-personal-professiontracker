@@ -29,6 +29,14 @@ cd mobile
 npm start               # then press i / a, or scan with Expo Go
 ```
 
+In a browser instead: `npm run web` from `mobile/`. A start takes about ten
+seconds, most of it Metro setting up its file watcher over `node_modules` —
+Windows has no Watchman, so it watches every folder. `metro.config.js` keeps
+the native folders (each package's `android/` and `ios/`, the Gradle output an
+APK build leaves in them) out of that walk, which halves it. Avoid
+`npm run web:clear` unless something is actually stale: it throws the caches
+away and the next start pays for all of it again.
+
 The app finds the proxy automatically: it reuses the LAN host the Metro bundler
 is already serving on and swaps in port `5173`, so a physical device hits the
 same machine. Override with `EXPO_PUBLIC_API_URL` if the proxy lives elsewhere.
@@ -42,8 +50,8 @@ same machine. Override with `EXPO_PUBLIC_API_URL` if the proxy lives elsewhere.
 > "Voice needs a server". `EXPO_PUBLIC_*` is inlined at build time, so changing
 > it means rebuilding the APK.
 
-The proxy is optional. With it stopped the app is fully usable — Smart Tags and
-the sleep note render nothing, and the microphone reports that it could not
+The proxy is optional. With it stopped the app is fully usable — the sleep note
+renders nothing, and the microphone reports that it could not
 transcribe rather than losing what you had typed. Speaking an entry falls back
 to the typed sheet with the transcript already in it.
 
@@ -122,28 +130,44 @@ below is asked once, and stops once it has an answer.
 | 19:00–21:59 | Dinner? · How did today land? |
 | 22:00–03:59 | Dinner? · How did today land? · Anything to carry into tomorrow? |
 
-All of it arrives on **one page**, stacked and scrollable, rather than a run of
-sheets to tap through. Four questions fit a page, and paging them one at a time
-turned four questions into four dismissals while hiding how much was left.
+Only **one question is on screen at a time**. A compact, reminder-style answer
+row keeps the text field between a status circle and a blue check. The check
+advances to the next question while keeping earlier answers as drafts; Previous
+returns to them. The queue count shows how much is left.
 
-Each question gets the input its answer needs: two numeric fields for sleep, the
-eight-tag grid for a mood, a line of text otherwise — and a microphone in every
-case. The four meal questions and the sleep question carry the emotion grid
-under their own input, because what you ate and how it sat are one moment, and
-separating them gets the second one skipped. Sleep asks it as *And how rested?*
-— which is where `TIRED` comes from. Either half alone still saves.
+Each question gets the input its answer needs: two numeric fields for sleep, an
+eight-tag grid for mood, or a simple text field with a microphone. Mood and
+energy follow-ups are asked as separate steps after the main answer, rather
+than appearing together beneath it. Sleep asks its extra step as *And how
+rested?* — which is where `TIRED` comes from.
 
-**Done** at the foot files every answer at once. A question left blank is a
-skip, and Done records it as one, so it is not re-asked for the rest of the day.
-**Not now** at the top walks away without recording anything but the fact that
-the app asked. Follow-ups are the exception to both: their three outcomes are
-decisions rather than drafts, so they commit where they are tapped and the row
-collapses to what was chosen.
+A question answered after its minute has passed asks **When was this?**, already
+set to the minute it was asked for, so breakfast answered at three still files at
+breakfast. One from an earlier day offers the days since as well, set to its own
+day, and the header says *Filling in* that day. Either can be changed; the
+question is marked answered on the day it belonged to. Tapping a question in the
+timeline's *Still unanswered* list opens the check-in on that question; answering
+it out loud from the microphone beside it asks the same *When was this?*, and a
+spoken answer files there even when the words named another hour. A question on
+a routine block is asked from the minute its block starts (plus any lag), never
+before.
+
+**Done** files drafted answers at any point. Blank questions remain unanswered;
+**Skip** refuses the current question for the rest of the day. **Not now** at
+the top walks away without recording an answer. Follow-ups are the exception:
+their three outcomes are decisions rather than drafts, so they commit where
+they are tapped and the row collapses to what was chosen.
 
 The check-in raises itself on every launch, and on returning to the foreground
 once per slot per day — a marker written on every exit, including the back
 button. A due follow-up overrides even that. `Check in · n` in the dashboard's
 top-left is the way back in at any time. Nothing here needs the network.
+
+Every card on **Questions** carries an eye that opens this same page asking just
+that question, headed *Preview · nothing is kept*. It answers like the real one
+— what opens on a Yes, the scales, the steps — but files nothing, moves no mood
+or energy on the day, and offers neither the day arrows, *Stop asking*, nor
+saving a place. *Close* leaves it; the day's own check-in is untouched.
 
 ## People, and being reminded of them
 
@@ -205,20 +229,8 @@ taken off, at any point afterwards from the row that shows it.
 
 ## Where the AI is
 
-Five places. The first three are built so that "say nothing" is a valid outcome;
+Four places. The first two are built so that "say nothing" is a valid outcome;
 the last two are where the app admits to waiting.
-
-**Smart Tags** (`POST /api/classify`) — while you type in Universal Capture, the
-text is classified into a domain and entry type. The model is prompted to score
-its own confidence strictly, and the client discards anything under 0.7. What
-you see depends on what you have already done:
-
-| Situation | UI |
-| --- | --- |
-| You have not picked a type | The suggested chip is selected, marked with a small dot |
-| You picked a type, model agrees | Nothing |
-| You picked a type, model disagrees | A single "Reads more like →" chip you can accept or ignore |
-| Model is unsure, offline, or slow | Nothing |
 
 **Sleep pattern note** (`POST /api/sleep-insight`) — Sleep Insights sends the
 last 14 nights and asks for one observation *only if* the data holds something
@@ -243,21 +255,20 @@ than two entries is left alone — it is already its own summary — and an unsu
 model, an unreachable proxy and a build with no server all read the same way:
 no card, which is exactly how the day looked before this existed.
 
-**Voice capture** (`POST /api/transcribe`) — the microphone in Universal Capture
+**Voice capture** (`POST /api/transcribe`) — the microphone in the typed composer
 and in every check-in question. Recording is `expo-audio` (60s ceiling, counted
 down on the button; 120s when the whole day is being spoken at once); the clip
 is read to base64 and posted as JSON rather than multipart, which is what lets
 the zero-dependency Node proxy and the Netlify function share one payload shape.
-Here the transcript is *appended to the draft*, not committed — so the chips,
-Smart Tags and editing all behave as if it were typed. This call has a long
+Here the transcript is *appended to the draft*, not committed — so editing it
+behaves as if it were typed. This call has a long
 timeout, because the user is waiting on it.
 
 **Spoken day** (`POST /api/extract`) — the split behind the capture button. One
 transcript in, a list of entries out, each with a type, the speaker's own words
 for that one fact, a day offset, and the numbers a type needs (sleep hours,
 emotion tags, meal sitting, a clock time only when one was actually said). The
-prompt is strict in the same way the classifier is: never merge two facts, never
-pad the list, and `{"entries":[]}` is the right answer for a minute of nothing.
+prompt is strict: never merge two facts, never pad the list, and `{"entries":[]}` is the right answer for a minute of nothing.
 The server checks only the type; every other field is re-derived on the device.
 
 Verified against the live API:
@@ -306,12 +317,12 @@ The meetup in row one is *not* filed as a meeting: the event where someone was
 met belongs to that person's entry, and splitting it into two would put a
 phantom appointment in the professional horizon.
 
-Voice, end to end (spoken clip → proxy → classifier):
+Voice, end to end (spoken clip → proxy → splitter):
 
 ```
 spoken   : "Met Priya at the design meetup, she runs the systems team at Kite."
 proxy    : "Met Priya at the design meetup. She runs the systems team at Kite."
-classify : person / personal (0.90)
+extract  : person  "met Priya at the design meetup, she runs the systems team at Kite"
 name     : "Priya"
 ```
 
@@ -346,50 +357,184 @@ it, and renaming the channel would register a second one beside the first.
   rises upward into Personal; the bottom half descends into Professional.
 - **Speak an entry** — what the FAB opens: recording already running, a countdown
   from 2:00, one Stop-and-save button, and a receipt of what was filed.
-- **Check-in** — every question on one scrollable page, 24px serif, hairline-
-  ruled between them, a microphone on each, and one Done at the foot. Raised on
-  every open; `Check in · n` reopens it.
+- **Check-in** — one question at a time, a compact answer row with a microphone
+  and check to advance, and drafts retained while moving through the queue.
+  The sleep question takes its hours and deep hours typed into two boxes or
+  said in the answer row under them ("seven and a half hours, two deep" fills
+  whichever box is empty), and keeps the words on the night.
+  Raised on every open; `Check in · n` reopens it.
+- **Travel** — on the Timeline: the day's stops and trips, from the fences
+  round saved places and from a Google Timeline export. Google has no live
+  Timeline feed, so the export is the way in: on Android, Settings → Location →
+  Location services → Timeline → Export Timeline data, then **Import a Google
+  Timeline export** on the card. Under the day, **This week**: every place visited Monday to Sunday,
+  gym and beach alike — its icon, a dot for each day, how many times and how
+  long. The sample journal fills two weeks of it.
 - **Personal** — the day whole: what the check-in still wants, an 8-tag emotion
   grid that saves on tap, the meal log, the people met and their follow-up
   state, then everything the watch measured — readiness, steps, sleep, heart
   rate, HRV and hydration — as a section rather than a tab of its own.
 - **Professional Horizon** — semi-circle productivity gauge, project bars,
   meetings (swipe a row left to mark attended), tasks, and an editable ideas log.
-- **Universal Capture** — 60%-height bottom sheet, 32px serif input, context
-  tabs, numeric fields when the entry is sleep. Swipe down to dismiss. Reached
-  by typing instead of speaking, or by a transcript that could not be split.
+- **Sleep and mood sheet** — 60%-height bottom sheet for the two kinds that are
+  not a sentence: hours for a night, a word for a mood. Sleep is always filed
+  under Health / #sleep; mood uses the shared category/tag picker. No kind tabs
+  — whatever opened it says which kind it is. Reached from
+  Log sleep on Personal, or by a spoken night or mood that could not be sorted.
+  Anything that is words falls back to the typed composer instead. Swipe down
+  to dismiss.
 - **Sleep Insights** — a stepped chronogram from lights-out to waking, with deep
   runs outlined in sage, plus a 14-night comparison.
+- **Library** — reached from the two doors at the foot of Questions, **Private**
+  and **Public**, each opening its own half, or from the menu. **Private** is
+  your own questions, templates and routines, each with a Share; **Public** is
+  what every account has shared, each with the name of whoever shared it and a
+  ＋. Both halves are narrowed by category and tag, with the same rails as
+  Questions, read off what is on that half. Sharing sends the wording, the
+  shape and the category and tags it is filed under — as words, never ids —
+  and never answers, times or places, under a name you choose the first time.
+  The ＋ opens a sheet that files the copy first: your own category and tags of
+  the same names are already chosen, and can be changed; **Use theirs** makes
+  the author's yours where you have not got them. A copy arrives switched off,
+  so it does not start asking on its author's timetable. Browsing needs an
+  account (a guest can browse); sharing needs a real one.
+- **Triggers** — routines and saved places on one page, narrowed by All /
+  Routines / Places. Each place wears its kind as a drawn mark — home, work,
+  gym, food, outdoors, social, errands, other — and once there are two kinds a
+  menu of those marks sits over the list, each with its count; tapping one
+  narrows the list, and the lit one says its word. A new place's kind is
+  guessed from its name ("Beach walk" is outdoors) until a mark is tapped; a
+  place saved from an entry's location is Other until given one.
 
 ## Design notes
 
 - App-owned popups share one bottom-sheet frame: a dimmed context, a small side
   gutter, a rounded raised panel and a centred grip. The entry editor, deadline
   picker, conversations, notifications and timeline responses then supply only
-  the controls inside it.
+  the controls inside it. The two conversations — an interview and the
+  assistant — run edge to edge instead, and their top is a handle: pull the
+  grip or the header up to fill the screen, down to bring it back to its own
+  size, and down again to close it. A tap on the grip does the same as the
+  pull up or back down.
+- Pages share a 16px gutter and compact 12px vertical rhythm. Sentence fields
+  begin at one line, grow with the answer, then scroll within the field.
+- Popups start small and grow. The check-in opens as a sheet as tall as its
+  question, grows as the answer fills in, and reaches full screen only when it
+  needs the room, then scrolls inside; its progress meter and actions stay at
+  the sheet's foot. Pulling it down — by the grip or the header — or tapping
+  outside closes it, as Not now does.
+- Every sheet and form ends the same way: small pills side by side in the
+  middle — a tick to keep (always solid blue, a white tick on it; faded when
+  there is nothing to save yet), a bin to throw away (solid once pressed, when
+  the next press deletes), a cross to leave without keeping. No full-width
+  Done, Save or File it bars. Where a form cannot be saved yet, a short line
+  beside the tick says what is missing.
+  `ActionPill` and `PillRow` draw them. Where a sheet also has a row of the
+  record's own controls — an entry's date / place / task glyphs, the
+  interview's deadline / task / place — the pills end that line at its right
+  instead of standing centred under it, in their compact size so the glyphs
+  and the pills share one line.
+- Icons first, minimal text: a control is a glyph, a chip or a number, and
+  what it does is on its accessibility label. No explanatory paragraphs on a
+  form. A question's place settings are a row each — the place with its
+  radius, a clock and the stay chips (`Off 15m 30m … …m`), Arrive / Leave /
+  After stay with their glyphs, the delay as `Now +5m +10m … …m`, the day
+  circles, and the bin. Mood and energy are one face and a word each.
+- A place goes on an entry the way Samsung's reminder does it, on the
+  composer, the entry editor and the interview alike (`PlaceField`): the pin
+  opens a line with a **Pick a place** pill, and under it the saved places as
+  chips — home, work and the gym first — then **Current location**, **Custom**
+  and a cog that names a new place without leaving the entry. The pill and
+  Custom both open a map (`PlacePicker`): search a name or an address, or drag
+  the map until the pin is on it, or go to where the phone is; the tick takes
+  what the pin rests on. Current location works in the web build too, from the
+  browser's own fix — it cannot watch a place, but it can say where it is.
+  A point inside a saved place's radius is that place; any other is saved as a
+  new place only when its entry is. The map is OpenStreetMap's tiles drawn by
+  the app itself (`TileMap`), so it needs no native module, no key in the APK
+  and no new build, and it works on the web; its credit stays on the map.
+- Anything a sentence can be typed into can be said into: every such field has
+  a quiet microphone beside it (`VoiceField`), and what it hears is added after
+  what is already typed. Wherever a field is drawn as a box, on every screen,
+  the microphone floats inside it, at the corner where the typing ends
+  (`boxed`; `boxed="compact"` for the small fields of a question's branches),
+  and the talking screens' "Or type it" line holds its filled microphone at its
+  end, with the tick after it. Numbers, dates, times, email and passwords are
+  typed only.
+- `#` tags from inside the words. On the interview's filing card, typing `#`
+  in the name, the entry or the note opens a row of labels under that field —
+  the journal's own (people are labels too), the people it has named, and the
+  word typed as a new one — narrowing as you type. Picking one writes
+  `#priya` into the words and files the entry under it; the Timeline draws it
+  as the name, once. A `#` button sits beside each of those fields'
+  microphones, inside the box, and puts the hash in at the cursor — a phone's
+  keyboard keeps `#` a page away from the letters.
+- A ＋ inside the fields adds lines to tick off. On the interview's filing
+  card it sits under what was said, and in the entry editor under the note
+  (`ChecklistField`): the ＋ adds a line and puts the keyboard on it, Next
+  adds the one after, and a line left blank files nothing.
 - Charts are hand-drawn SVG at 1px stroke — no fills, no gradients, no chart
   library.
-- Larken and Switzer are licensed faces and are not bundled. **Fraunces** and
-  **Inter** stand in at matching optical weights; JetBrains Mono is the real
-  thing. Swap the five entries in `useFonts` in `mobile/App.tsx` if you license
-  the originals.
-- The bottom bar holds three tabs — Timeline, Personal, Professional — and a
-  fourth seat that is not a tab. Health used to sit there; it was never a
-  fourth part of a life, so it reads as a section inside Personal now, on the
-  same page as the mood and the meals it is about. The seat it vacated carries
+- Filing comes first, on every form that writes, edits or sets up an entry:
+  one row above the title — or, on the interview, on the title's own line
+  beside it — drawn by one shared picker (the Timeline's filter included). The row offers the categories; once one is picked, its tags sit
+  beside it on the same row — except on the interview's title line, where
+  they wrap across the header's line below it. Everything under the filing is faded until a
+  category and a tag are chosen, and comes up to full the moment they are.
+  It is faded, not locked. No
+  capture form has entry-type tabs or Personal / Professional tabs. Whatever
+  opened it says the kind. None has an attached-task drawer either: a task is
+  made from an entry, as its own record. And filing is picked, never asked:
+  the Assistant shows the picker over its questions instead of ending on
+  "Which category?" and "And which tags?". The rule is `RULES.md` §10.
+- Sleep is fixed to **Health / #sleep**: existing nights are corrected on load
+  and new or imported nights get those labels without asking.
+- Categories are solid, tags are words, on every screen. A category is a pill
+  filled with its own colour, with its icon and bare name (`Health`) in white. A
+  tag is its icon and hashed name (`#meal`) in its own colour, with nothing
+  behind them. The same holds when either is chosen in a picker. `TagWord`
+  draws the read-only ones. Tags choose their icon on the Tags screen, the same
+  way categories do. The rule is written out in `RULES.md` §10.
+- One face: **Poppins**, at four weights, which is what carries the hierarchy.
+  It is registered under weight-neutral names (`Sans`, `SansMedium`,
+  `SansSemiBold`, `SansBold`) in `useFonts` in `mobile/App.tsx`, and every
+  `fontFamily` in the app comes from `font` in `theme.ts` — so the face changes
+  in those two places and nowhere else. A script face was loaded for the
+  wordmark until the wordmark became a badge set in the app's own face.
+- The bottom bar holds four tabs — Timeline, Personal, Professional, Insights
+  — and a centre seat that is not a tab. Health used to hold a seat; it was
+  never a part of a life of its own, so it reads as a section inside Personal
+  now, on the same page as the mood and the meals it is about. Insights is
+  empty for the moment: the seat is there, the page behind it says so, and
+  nothing on it is invented. The centre seat carries
   the two things you open the app to do, which used to sit at opposite corners
   of the screen: a bell in the top right for what is waiting, and a microphone
   floating over the bottom right for saying something. One filled circle with
   the waiting count on it, and a gesture each: press it to answer what the
-  badge is telling you, hold it for the capture dial — the day's questions on
-  the rings, every kind of entry around them. They were briefly one sheet with
+  badge is telling you, hold it for the capture dial — a menu that rises from
+  the button, the seats you file with on the row above it. The day's
+  unanswered questions used to stand stacked over those; they came off, and
+  are answered in the check-in that raises them. It was two arcs swung out of a
+  microphone that floated in the bottom-right corner; the microphone is the
+  middle of the bar now, and an arc cannot be centred on it. They were briefly one sheet with
   both halves stacked, which made the commonest thing anybody does here cost a
   press and then a second press past a list nobody asked to read.
-- The navigation and that seat float over the page and get out of the way
-  of a deliberate downward read. They come back four ways: reverse direction,
-  reach the top, reach the bottom, or simply stop for two seconds. The last two
-  matter most — a page at its end has nothing left to read, and reaching for
-  the microphone is the commonest reason to stop scrolling in the first place.
+- The bar is a white capsule on a hairline, floating on the page's own shadow
+  scale, with the selected tab on the palest wash of the accent. It was a dark
+  capsule until it became the heaviest object on every screen.
+- The navigation, that seat, and the header above them all float over the page
+  and get out of the way of a deliberate downward read. They come back four
+  ways: reverse direction, reach the top, reach the bottom, or simply stop for
+  two seconds. The last two matter most — a page at its end has nothing left to
+  read, and reaching for the microphone is the commonest reason to stop
+  scrolling in the first place.
+- The header is not sticky. The wordmark is worth a strip of a small screen
+  while you are deciding what to do and none of it while you are reading, so it
+  leaves upward on the same signal as the bar below, and the page scrolls up
+  underneath it rather than being dragged along. It is white with a hairline
+  under it, like the rest of the app — it was a black bar, the one inverted
+  surface and the heaviest thing on every screen — so the RA1 mark carries its
+  own black capsule, and the status bar keeps dark icons throughout.
 - A timeline row's marker is a checkbox on the three kinds that owe something —
   a task to be done, a meeting to be turned up to, a person to be rung — and
   the plain dot on the four that only record what happened. Ticking it strikes
@@ -439,9 +584,20 @@ journal is pushed up as a set of deletes, so if a failed read were reported as
 an empty account, one launch in a tunnel would clear the cloud copy. When the
 download fails, the session simply never pushes.
 
-Not mirrored: `answered`, the seven-day record of which check-in prompts this
-device has already raised. That is UI state, and syncing it would let one
-phone's skip silence the question on another.
+Everything else is mirrored. The records the dashboard reads have tables with
+a column per field, and each row's `extra` jsonb carries the fields without one
+— a question's formats, filing, days, routine and place; an entry's tags,
+deadline and aside. One `journal_state` row per account carries every part of
+the journal without a table: categories and tags, templates, routines, places,
+triggers, rules, the dial, the parts of the day, visits and trips.
+`mobile/src/lib/cloudShape.ts` decides what goes where, and both catch-alls are
+"everything not listed", so a field or part added later is saved without a
+migration.
+
+Not mirrored: this phone's own memory — `answered` and `skipped`, which
+check-in prompts it has already raised (synced, one phone's skip would silence
+the question on another), and `discoverPlaces`, which turns on background
+location and is chosen per phone.
 
 Account → **Storage** shows the last backup and offers a manual one.
 
@@ -455,6 +611,13 @@ It is idempotent, so re-running after edits is safe.
 Then **Authentication → Providers → Anonymous sign-ins → Enable** (or wire a
 real provider). Every table is keyed to `auth.uid()` with row-level security
 forced on, so with no session attached the API returns zero rows by design.
+
+The two library tables at the end of the file are the exception, on purpose:
+`library_items` and `profiles` are readable by every signed-in account, and
+writable only by their owner from a non-anonymous account. Re-running the whole
+file adds them to an existing project, adds `library_items.filing` to one made
+before it, and tells the API to reload its schema — without that the app reports
+"Could not find the table 'public.profiles' in the schema cache".
 
 Keys, from **Project Settings → API Keys**:
 

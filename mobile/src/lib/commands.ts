@@ -22,7 +22,7 @@ import { INTAKE_LABEL, type IntakeKind } from './intake';
  * does not exist simply does not appear.
  *
  * ── Why the list changes with what is happening ─────────────────────────
- * "Set the category" is meaningless when nothing is being filed, and starting
+ * "Skip this question" is meaningless when nothing is being asked, and starting
  * a meeting halfway through taking down a meal would throw away the meal. A
  * command offered where it cannot work is a promise the screen has to break,
  * so each one names where it belongs and the screen only ever shows the ones
@@ -50,7 +50,7 @@ export type Doing =
   /** Start taking one of these down. */
   | { do: 'log'; type: IntakeKind }
   /** Go straight to one of the questions already in this run. */
-  | { do: 'jump'; to: 'category' | 'tags' | 'deadline' }
+  | { do: 'jump'; to: 'deadline' }
   /** Past the question being asked. */
   | { do: 'skip' }
   /** Abandon what is in progress, writing nothing. */
@@ -110,24 +110,6 @@ export const COMMANDS: Command[] = [
       where: ['talking'],
     }),
   ),
-  {
-    key: 'category',
-    label: 'Category',
-    hint: 'Choose the heading it files under',
-    also: ['heading', 'file'],
-    doing: { do: 'jump', to: 'category' },
-    where: ['intake', 'sorted'],
-    needs: 'category',
-  },
-  {
-    key: 'tags',
-    label: 'Tags',
-    hint: 'Choose the labels on it',
-    also: ['tag', 'label', 'labels'],
-    doing: { do: 'jump', to: 'tags' },
-    where: ['intake', 'sorted'],
-    needs: 'tags',
-  },
   {
     key: 'deadline',
     label: 'Deadline',

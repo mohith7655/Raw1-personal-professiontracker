@@ -5,36 +5,31 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionPill } from '../components/ActionPill';
+import { AfterFiling } from '../components/AfterFiling';
+import { ChecklistField } from '../components/ChecklistField';
 import { ConversationEntryTools } from '../components/ConversationEntryTools';
-import { FilingPicker } from '../components/FilingPicker';
-import { Listener } from '../components/Listener';
-import { DueSheet } from '../components/DueSheet';
+import { EntryFiling } from '../components/EntryFiling';
+import { VoiceField } from '../components/VoiceField';
+import { Listener, type ListenerHandle } from '../components/Listener';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { TalkField, TalkLine, talk } from '../components/Talk';
 import { toast } from '../components/Toast';
 import { composeEntry, isApiConfigured, nextQuestion, type Turn } from '../ai';
-import {
-  captureEntryLocation,
-  placeAt,
-  saveEntryLocation,
-  type EntryPlace,
-} from '../lib/entryLocation';
-import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
-import { fileEntry, objectTimelineKindFor, OWEABLE } from '../lib/fileEntry';
-import { earlyLabel, owedLabel, splitDue } from '../lib/deadline';
+import { saveEntryLocation, type EntryPlace } from '../lib/entryLocation';
+import { fileEntry, objectTimelineKindFor } from '../lib/fileEntry';
+import { isFiled, kindOfFiling } from '../lib/filing';
+import { splitDue } from '../lib/deadline';
 import { hush, say, type Said } from '../speech';
 import { actions, useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, layout, radius, space, type } from '../theme';
 import {
-  categoriesOf,
-  PRIORITY_LABEL,
-  repeatLabel,
-  tagsIn,
+  DEFAULT_VOICE,
   TYPE_LABEL,
+  type ChecklistItem,
   type Dated,
   type EntryType,
   type Template,
@@ -85,6 +80,7 @@ export function asAsked(turns: Turn[]): string {
 export function InterviewScreen({
   template,
   tagIds: filed,
+  kind: opened,
   handsFree = false,
   onDone,
   onConversationDepthChange,
@@ -99,6 +95,14 @@ export function InterviewScreen({
    * where the entry starts, not where it is stuck.
    */
   tagIds?: string[];
+  /**
+   * The kind whatever opened the run said it is — a Meal seat on the dial.
+   *
+   * Absent, the run is the kind its filing names — see `kindOfFiling`. A
+   * template has no kind of its own any more, and a seat that is a kind files
+   * that kind whatever the template it asks happens to be filed under.
+   */
+  kind?: EntryType;
   /**
    * Whether the run answers itself.
    *
@@ -128,6 +132,18 @@ export function InterviewScreen({
   /** How many of the template's own questions have been asked. */
   const [asked, setAsked] = React.useState(0);
   const [draft, setDraft] = React.useState('');
+  /**
+   * What is in the field right now, readable from a callback that is older
+   * than the keystroke.
+   *
+   * A listener is unmounted by the first keystroke, so the `onHeard` it is
+   * holding is the one from the render before the typing started — and a
+   * transcription already in flight when that happened calls it afterwards,
+   * closed over an empty draft. `heard` has to ask what the field holds now,
+   * not what it held when the turn opened.
+   */
+  const draftNow = React.useRef(draft);
+  draftNow.current = draft;
   const [phase, setPhase] = React.useState<Phase>('asking');
   /**
    * Whether the question on screen was read out, and why not when it was not.
@@ -158,6 +174,15 @@ export function InterviewScreen({
    */
   const [ear, setEar] = React.useState<number | null>(null);
   /**
+   * The turn being listened to, so the row's microphone can end it.
+   *
+   * Only ever one of the two listeners below is mounted, so one handle serves
+   * both. See `Listener` for why stopping is the only thing it exposes.
+   */
+  const listener = React.useRef<ListenerHandle>(null);
+  /** Whether a recorder is live right now — what turns the microphone into a stop. */
+  const listening = (handsFree && listeningTo !== null) || ear !== null;
+  /**
    * When the entry is owed by, where it is a kind that can owe anything.
    *
    * A run of a template files a task or an idea like any other, and those
@@ -168,18 +193,6 @@ export function InterviewScreen({
    * are the same question: where does this go, and when is it owed.
    */
   const [owed, setOwed] = React.useState<Dated>({});
-  /**
-   * What it files as, which starts as the template's kind and need not stay.
-   *
-   * A template is written as one kind and run by somebody who has just thought
-   * of something else: three sentences into an idea it turns out to be a thing
-   * you have to do on Thursday. Held as state rather than read off the
-   * template, so the row of tools under the microphone can move it — see
-   * `ConversationEntryTools` — and so the deadline that only a task can carry appears the
-   * moment it is a task.
-   */
-  const [kind, setKind] = React.useState<EntryType>(template.type);
-  const [asking, setAsking] = React.useState(false);
 
   /** The tidied entry, once there is one to file. */
   const [title, setTitle] = React.useState('');
@@ -201,9 +214,23 @@ export function InterviewScreen({
    */
   const [note, setNote] = React.useState('');
   const [tagIds, setTagIds] = React.useState<string[]>(filed ?? []);
+
+  /**
+   * Which list the entry files into: what opened the run, else what its filing
+   * names, else an idea — and a task if the run was turned into one.
+   *
+   * Read afresh as the filing changes, so taking #meetings off mid-run stops
+   * it filing as a meeting. Only the task toggle is held, and only while it
+   * differs from what the filing would say.
+   */
+  const home: EntryType = opened ?? kindOfFiling(state.tags, tagIds);
+  const [toggled, setToggled] = React.useState<EntryType | null>(null);
+  const kind = toggled ?? home;
+  const setKind = (next: EntryType) => setToggled(next === home ? null : next);
   /** A location is staged with the interview and written only with its entry. */
   const [place, setPlace] = React.useState<EntryPlace | null>(null);
-  const [locating, setLocating] = React.useState(false);
+  /** Lines to tick off, added on the filing card — see `ChecklistField`. */
+  const [checklist, setChecklist] = React.useState<ChecklistItem[]>([]);
 
   const scroller = React.useRef<ScrollView>(null);
 
@@ -226,7 +253,7 @@ export function InterviewScreen({
   const speakOut = React.useCallback(
     async (words: string) => {
       setSpeaking(true);
-      const how = await say(words, template.voice);
+      const how = await say(words, DEFAULT_VOICE);
       // A question that was cut short says nothing about whether the voice
       // works — it was interrupted, almost always by the answer starting. The
       // mark keeps whatever it last honestly knew rather than reporting a
@@ -235,7 +262,7 @@ export function InterviewScreen({
       setSpeaking(false);
       return how;
     },
-    [template.voice],
+    [],
   );
 
   /**
@@ -321,7 +348,7 @@ export function InterviewScreen({
       const capped = sofar.length >= spine.length + EXTRA_QUESTIONS;
       const out = capped
         ? null
-        : await nextQuestion({ subject: template.type, spine, asked: consumed, turns: sofar });
+        : await nextQuestion({ subject: kind, spine, asked: consumed, turns: sofar });
 
       // The model's answer, where there is one and it is not one already
       // asked. A repeat is how a loop begins, and ending is the safe reading
@@ -335,17 +362,30 @@ export function InterviewScreen({
         return;
       }
 
-      // No model at all, and the template still has questions: ask the next of
-      // its own. This is the whole interview when there is no proxy.
-      if (!out && consumed < spine.length) {
-        setAsked(consumed + 1);
-        await ask(spine[consumed]);
-        return;
+      /*
+       * No model at all: ask the template's own next question. This is the
+       * whole interview when there is no proxy.
+       *
+       * The *first one not yet asked*, rather than the one the counter points
+       * at. The counter is state set a render before this runs, so anything
+       * that answered twice in quick succession — or a template holding the
+       * same question twice — walked back to the top and asked a question the
+       * person had already answered, with their answer still on the screen
+       * above it. The turns are the record of what has been asked, so they are
+       * what decides what has not.
+       */
+      if (!out) {
+        const left = spine.findIndex((q) => !sofar.some((turn) => same(turn.q, q)));
+        if (left !== -1) {
+          setAsked(left + 1);
+          await ask(spine[left]);
+          return;
+        }
       }
 
       await finish(sofar);
     },
-    [ask, finish, template.questions, template.type],
+    [ask, finish, template.questions, kind],
   );
 
   /** The first question, as soon as the screen is up. */
@@ -371,37 +411,47 @@ export function InterviewScreen({
   };
 
   /**
-   * One spoken answer, and straight on to the next question.
+   * One spoken answer, and only then the next question.
    *
-   * A turn is recorded either way, blank included. The blank ones are what
-   * make an unanswered question visible: the model writing the next question
-   * can see that this one was not answered, and `finish` drops them before
-   * anything is filed — so nothing is invented and nothing is lost.
+   * Silence is not an answer. A blank turn used to be recorded and the run
+   * moved straight on, which was defensible when the only way to produce one
+   * was to genuinely say nothing — but every failure upstream arrives here as
+   * the same `null`. With the proxy unreachable, a turn ends the moment it
+   * cannot be transcribed, so the run walked the entire template in a few
+   * seconds and left five unanswered questions stacked up the screen with
+   * nobody having said a word.
+   *
+   * So a turn that produced nothing leaves the question standing and stands
+   * the microphone down. The run waits to be answered — out loud, by pressing
+   * the microphone again, or by typing — and `Enough — file what I have said`
+   * is still the way out of a question you do not want to answer.
    */
   const heard = (spoken: string | null) => {
-    const sofar = [...turns, { q: question, a: spoken?.trim() ?? '' }];
+    /*
+     * Somebody who has started writing is answering *this* question.
+     *
+     * The hands-free listener ends a turn on five seconds of quiet, and
+     * reading a question and then reaching for the keyboard is easily five
+     * seconds of quiet — so the run used to move on to the next question
+     * underneath a half-typed answer, taking the draft with it. What the room
+     * said in the meantime is folded into what is being written, and the
+     * question stands until it is sent.
+     */
+    if (draftNow.current.trim()) {
+      if (spoken?.trim()) setDraft((was) => joinDraft(was, spoken));
+      setListeningTo(null);
+      return;
+    }
+
+    const said = spoken?.trim();
+    if (!said) {
+      setListeningTo(null);
+      return;
+    }
+
+    const sofar = [...turns, { q: question, a: said }];
     setTurns(sofar);
     void advance(sofar, asked);
-  };
-
-  const locate = async () => {
-    if (locating) return;
-    setLocating(true);
-    try {
-      const at = await captureEntryLocation();
-      if (!at) {
-        toast('No location fix. Allow location, then try again outdoors.');
-        return;
-      }
-      const known = placeAt(state.places, at);
-      setPlace(
-        known
-          ? { id: known.id, label: known.name }
-          : { pending: at, label: at.address ?? 'Current location' },
-      );
-    } finally {
-      setLocating(false);
-    }
   };
 
   const save = () => {
@@ -446,6 +496,9 @@ export function InterviewScreen({
     if (savedPlaceId) {
       actions.setEntryPlace(objectTimelineKindFor(kind), entryId, savedPlaceId);
     }
+    if (checklist.length > 0) {
+      actions.setEntryChecklist(objectTimelineKindFor(kind), entryId, checklist);
+    }
     toast(`Filed as ${TYPE_LABEL[kind].toLowerCase()}.`);
     onDone();
   };
@@ -462,12 +515,26 @@ export function InterviewScreen({
     </>
   );
 
+  const filingFinished = isFiled(state, tagIds);
+  /** The filing, for the fields that take `#` — see `VoiceField`. */
+  const tagging = { tagIds, onChange: setTagIds };
+
   return (
     <View style={talk.root}>
+      {/* The title and the filing on one line — the owner's call. The filing
+          was a band of its own above the header, which spent a row of a
+          small sheet on a control and a title that each fit in half of one.
+          The categories take the room after the title; once one is chosen
+          its tags wrap on the line under it (`tagsBelow`), because in a third
+          of a phone a sideways rail of them ran off the edge unseen. Everything
+          under the header stays faded until it is filed — see `AfterFiling`.
+          Pulling the line down still closes the sheet, as the band did. */}
       <ScreenHeader
         title={template.label}
         onBack={onDone}
         compact
+        inSheet
+        beside={<EntryFiling tagIds={tagIds} onChange={setTagIds} tagsBelow />}
         /* How far through. The one thing a voice cannot say about itself, and
            the thing the old card left out entirely — see `logKind` on the
            assistant, which says the same for an entry being taken down. */
@@ -484,6 +551,7 @@ export function InterviewScreen({
         }
       />
 
+      <AfterFiling filed={filingFinished} style={styles.afterFiling}>
       <ScrollView
         ref={scroller}
         testID="interview-said"
@@ -511,98 +579,71 @@ export function InterviewScreen({
 
         {phase === 'filing' ? (
           <View style={styles.filingCard}>
-            <Text style={styles.eyebrow}>WHAT YOU SAID, AS ONE ENTRY</Text>
-            <TextInput
+            {/* Names the kind it files as, which the Save button used to say in
+                words — the button is a tick now, like every other sheet's. */}
+            <Text style={styles.eyebrow}>
+              WHAT YOU SAID, AS ONE {TYPE_LABEL[kind].toUpperCase()}
+            </Text>
+            {/* `#` in any of the three offers the journal's labels — a person
+                is one — and puts the one picked on the filing above. The
+                owner's call: tag somebody where the words name them. */}
+            <VoiceField
               value={title}
               onChangeText={setTitle}
               placeholder="Name it"
               placeholderTextColor={color.inkFaint}
+              boxed
               style={styles.titleInput}
+              tagging={tagging}
             />
-            <TextInput
+            <VoiceField
               value={text}
               onChangeText={setText}
               multiline
               placeholder="What it was about"
               placeholderTextColor={color.inkFaint}
+              boxed
               style={styles.bodyInput}
+              tagging={tagging}
             />
+            {/* The ＋ for more than was said: lines to tick off, inside the
+                entry — the owner's call. */}
+            <ChecklistField items={checklist} onChange={setChecklist} />
 
             {/* Under the entry rather than inside it — see `note`. Optional
                 and silent when left alone: most runs said everything there
                 was to say, and a box that files nothing when empty costs
                 nothing to ignore. */}
             <Text style={styles.eyebrow}>ANYTHING YOU DIDN’T SAY</Text>
-            <TextInput
+            <VoiceField
               value={note}
               onChangeText={setNote}
               multiline
               placeholder="A note to add — left out of the entry if empty"
               placeholderTextColor={color.inkFaint}
+              boxed
               style={styles.noteInput}
+              tagging={tagging}
             />
 
-            {/* Asked here rather than on the template: where a thing files is
-                a fact about the thing, and until now nobody knew what it was. */}
-            <Text style={styles.eyebrow}>FILE IT UNDER</Text>
-            <FilingPicker
-              categories={categoriesOf(tagsIn(state.tags, 'question'))}
-              tags={offeredTags(tagsIn(state.tags, 'question'))}
-              categoryId={chosenCategory(state, tagIds)}
-              tagIds={tagIds}
-              onCreateTag={(label) => makeLabel(label, chosenCategory(state, tagIds))}
-              locked={false}
-              alwaysOpen
-              onCategory={(categoryId) => setTagIds(withCategory(state, tagIds, categoryId))}
-              onToggleTag={(tagId) =>
-                setTagIds((on) =>
-                  on.includes(tagId) ? on.filter((id) => id !== tagId) : [...on, tagId],
-                )
+            {/* Keep the kind, deadline and place actions beside Save after the
+                interview becomes a filing form. The same controls were only
+                available while answering questions, so the final edits came
+                too late to make. Save ends their line at the right — the
+                owner's call — rather than standing centred on a row of its
+                own under them. */}
+            <ConversationEntryTools
+              kind={kind}
+              home={home}
+              onKind={setKind}
+              owed={owed}
+              onOwed={setOwed}
+              place={place}
+              onPlace={setPlace}
+              trailing={
+                <ActionPill onPress={save} accessibilityLabel={`Save as ${TYPE_LABEL[kind]}`} />
               }
             />
-
-            {/* And when it is owed, for the kinds that can owe anything. The
-                same sheet the composer opens, so a deadline set at the end of
-                a spoken run is the same object as one set by thumb. */}
-            {OWEABLE.has(kind) && (
-              <>
-                <Text style={styles.eyebrow}>WHEN IT IS OWED</Text>
-                <Pressable
-                  onPress={() => setAsking(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    owed.due !== undefined
-                      ? `Due ${owedLabel(owed)} — change it`
-                      : 'Set when it is owed'
-                  }
-                  style={({ pressed }) => [styles.owed, pressed && styles.pressed]}
-                >
-                  <Text style={[styles.owedText, owed.due === undefined && styles.owedNone]}>
-                    {owed.due !== undefined ? `Due ${owedLabel(owed)}` : 'No deadline'}
-                  </Text>
-                  {(!!owed.early || !!owed.repeat || !!owed.priority) && (
-                    <Text style={styles.owedNote}>
-                      {[
-                        owed.early ? earlyLabel(owed.early) : '',
-                        owed.repeat ? repeatLabel(owed.repeat) : '',
-                        owed.priority ? `${PRIORITY_LABEL[owed.priority]} priority` : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                  )}
-                </Pressable>
-              </>
-            )}
-
-            <Pressable
-              onPress={save}
-              accessibilityRole="button"
-              accessibilityLabel={`Save as ${TYPE_LABEL[kind]}`}
-              style={styles.save}
-            >
-              <Text style={styles.saveText}>Save as {TYPE_LABEL[kind]}</Text>
-            </Pressable>
           </View>
         ) : phase === 'composing' ? (
           <View style={talk.thinking}>
@@ -661,33 +702,16 @@ export function InterviewScreen({
             </Text>
           )}
 
-          {/* Filing stays visible while a question is answered, so the category
-              and tags are always seen with the words they will file. The
-              secondary actions follow the reply field below. */}
-          <ConversationEntryTools
-            section="filing"
-            kind={kind}
-            home={template.type}
-            onKind={setKind}
-            owed={owed}
-            onOwed={setOwed}
-            tagIds={tagIds}
-            onTagIds={setTagIds}
-            place={place}
-            locating={locating}
-            onLocate={locate}
-            onClearPlace={() => setPlace(null)}
-          />
-
           {/* Hands-free keeps the listener the run opened; tapping opens one
               of its own. Either way it is the same recorder answering into the
               same place, and either way the field below stays. Keyed on the
               turn — a new question mounts a new listener, and mounting is what
               starts it. */}
           {handsFree && listeningTo !== null ? (
-            <Listener key={`turn:${listeningTo}`} onHeard={heard} />
+            <Listener ref={listener} key={`turn:${listeningTo}`} onHeard={heard} />
           ) : ear !== null ? (
             <Listener
+              ref={listener}
               key={`ear:${ear}`}
               onHeard={(spoken) => {
                 setEar(null);
@@ -716,14 +740,30 @@ export function InterviewScreen({
             onSend={answer}
             placeholder="Or type it"
             label="Answer this question"
-            send="Next"
+            // The tick ends the tools' row below instead — the owner's call:
+            // the microphone alone beside the line, the way on to the next
+            // question where the filing card's Save sits.
+            tick={false}
             // Both ways of answering on one row — see `TalkField`. The
             // microphone was a 64-point circle above this, which pushed the
             // questions and answers so far off the top of a phone.
-            micLabel={speaking ? 'Stop reading it out and answer' : 'Answer out loud'}
+            micLabel={
+              listening
+                ? 'Stop recording'
+                : speaking
+                  ? 'Stop reading it out and answer'
+                  : 'Answer out loud'
+            }
             micDisabled={phase === 'asking'}
+            micStop={listening}
             hint={speaking ? 'Reading it out…' : phase === 'asking' ? 'Thinking…' : undefined}
             onMic={() => {
+              // Live: the same button that opened the ear closes it, and what
+              // was said is kept — see `Listener`.
+              if (listening) {
+                listener.current?.stop();
+                return;
+              }
               // The question stops being read the moment the microphone
               // opens: somebody who already knows what to say should not
               // have to wait out the voice, or record it.
@@ -737,18 +777,14 @@ export function InterviewScreen({
               put them immediately beneath the type-and-mic row, in their own
               section, so they no longer break the response from its controls. */}
           <ConversationEntryTools
-            section="actions"
             kind={kind}
-            home={template.type}
+            home={home}
             onKind={setKind}
             owed={owed}
             onOwed={setOwed}
-            tagIds={tagIds}
-            onTagIds={setTagIds}
             place={place}
-            locating={locating}
-            onLocate={locate}
-            onClearPlace={() => setPlace(null)}
+            onPlace={setPlace}
+            trailing={<ActionPill onPress={answer} accessibilityLabel="Next" />}
           />
 
           {/* A way out that keeps what was said. Leaving by the back arrow
@@ -764,20 +800,17 @@ export function InterviewScreen({
           </Pressable>
         </View>
       )}
-
-      {/* The same sheet the composer opens. Staged: what it hands back is
-          written by this screen's own Save, beside the filing. */}
-      {asking && (
-        <DueSheet value={owed} onChange={setOwed} onClose={() => setAsking(false)} />
-      )}
+      </AfterFiling>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
+  /** The conversation and the footer: everything under the header line. */
+  afterFiling: { flex: 1 },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 12, gap: 10 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, gap: layout.controlGap },
   /**
    * The conversation stands on the microphone and rises from it.
    *
@@ -793,19 +826,6 @@ const styles = StyleSheet.create({
   rising: { flexGrow: 1, justifyContent: 'flex-end' },
 
   /** The deadline, as one line under the filing it belongs beside. */
-  owed: {
-    gap: 2,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: radius.lg,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.card,
-  },
-  owedText: { ...type.body, fontFamily: font.semibold, color: color.ink },
-  owedNone: { fontFamily: font.regular, color: color.inkFaint },
-  owedNote: { ...type.small, fontSize: 11, color: color.inkSoft },
-
   /** How far through, in the header's corner. */
   count: { ...type.small, fontSize: 11, color: color.inkFaint },
 
@@ -858,57 +878,21 @@ const styles = StyleSheet.create({
 
   filingCard: { padding: 16, gap: 12, borderRadius: radius.xl, backgroundColor: color.card },
   eyebrow: { ...type.eyebrow, fontSize: 10, color: color.inkSoft, letterSpacing: 0.8 },
-  titleInput: {
-    ...type.body,
-    fontFamily: font.semibold,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: color.surface,
-    color: color.ink,
-  },
   /**
-   * Smaller than the entry above it, and quieter.
+   * The three boxes are `VoiceField`'s (`boxed`), with the microphone inside;
+   * these are the words in them, at a size meant to be read and corrected
+   * on a phone held in one hand — the owner's call (1 Oct).
+   */
+  titleInput: { ...type.h3 },
+  /**
+   * Shorter than the entry above it.
    *
    * A note is an aside; a box the same size as the entry invites one the same
    * length, and reads as a second entry rather than as a line added to the
    * first.
    */
-  noteInput: {
-    ...type.body,
-    fontSize: 14,
-    minHeight: 56,
-    textAlignVertical: 'top',
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: color.surface,
-    color: color.ink,
-  },
-  bodyInput: {
-    ...type.body,
-    minHeight: 120,
-    textAlignVertical: 'top',
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: color.surface,
-    color: color.ink,
-  },
-  save: {
-    marginTop: 4,
-    alignItems: 'center',
-    backgroundColor: color.primary,
-    borderRadius: radius.lg,
-    paddingVertical: 13,
-  },
-  saveText: { ...type.button, fontSize: 14, color: color.onAccent },
+  noteInput: { ...type.body, minHeight: space(22), textAlignVertical: 'top' },
+  bodyInput: { ...type.body, minHeight: space(40), textAlignVertical: 'top' },
 
   mute: { ...type.small, fontSize: 11, color: color.inkFaint, marginTop: -4 },
   offline: { ...type.small, fontSize: 11, color: color.inkFaint, textAlign: 'center', marginTop: 4 },

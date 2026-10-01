@@ -1,9 +1,11 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KIND_DOMAIN, type TimelineEvent } from '../lib/timeline';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, type } from '../theme';
+import { ActionPill } from './ActionPill';
 import { BottomSheet } from './BottomSheet';
+import { PillRow } from './PillRow';
 
 /**
  * What a day's questions actually got answered with.
@@ -72,13 +74,9 @@ export function ResponsesSheet({
         </ScrollView>
       )}
 
-      <Pressable
-        onPress={onClose}
-        accessibilityRole="button"
-        style={({ pressed }) => [styles.done, pressed && styles.pressed]}
-      >
-        <Text style={styles.doneText}>Done</Text>
-      </Pressable>
+      <PillRow>
+        <ActionPill onPress={onClose} accessibilityLabel="Done" />
+      </PillRow>
     </BottomSheet>
   );
 }
@@ -107,14 +105,4 @@ const styles = StyleSheet.create({
   rowDetail: { ...type.small, fontSize: 11, color: color.inkFaint },
   kind: { ...type.small, fontSize: 10, fontFamily: font.semibold },
 
-  done: {
-    marginTop: 12,
-    paddingVertical: 13,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  doneText: { ...type.button, fontSize: 15, color: color.ink },
-  pressed: { opacity: 0.75 },
 });

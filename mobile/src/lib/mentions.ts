@@ -150,7 +150,11 @@ export function runsOf(text: string, names: string[]): Run[] {
 
   // Bounded on both sides so "Juan" does not light inside "Juanita", and
   // captured so the split keeps what it split on.
-  const pattern = new RegExp(`\\b(${usable.map(escaped).join('|')})\\b`, 'gi');
+  //
+  // A hash written in front — "met #juan", tagged from inside the words, see
+  // `hashtags` — belongs to the name's run rather than the words before it:
+  // a name is drawn with a hash of its own, and it would otherwise read twice.
+  const pattern = new RegExp(`#?\\b(${usable.map(escaped).join('|')})\\b`, 'gi');
 
   const out: Run[] = [];
   let last = 0;
@@ -158,7 +162,7 @@ export function runsOf(text: string, names: string[]): Run[] {
     const at = hit.index ?? 0;
     if (at > last) out.push({ text: text.slice(last, at) });
     // The name as the tag spells it, not as the sentence happened to.
-    const named = usable.find((name) => name.toLowerCase() === hit[0].toLowerCase()) ?? hit[0];
+    const named = usable.find((name) => name.toLowerCase() === hit[1].toLowerCase()) ?? hit[1];
     out.push({ text: named, name: named });
     last = at + hit[0].length;
   }

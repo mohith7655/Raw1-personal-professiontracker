@@ -18,7 +18,7 @@ import {
   tsDay,
   useStore,
 } from '../store';
-import { color, hairline, type } from '../theme';
+import { color, hairline, layout, type } from '../theme';
 
 /** Professional Horizon — dense, mono-forward, and organised by day. */
 export function ProfessionalHorizon({
@@ -227,7 +227,7 @@ function IdeaRow({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 24 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop },
   pad: { padding: 16 },
   sectionGap: { marginTop: 40 },
   dayBlock: { marginBottom: 20 },

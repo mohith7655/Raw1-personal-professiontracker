@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { VoiceEntry } from '../VoiceEntry';
 import { actions, getState, unloadStore } from '../../store';
@@ -123,6 +124,20 @@ describe('opening the sheet', () => {
     expect(await screen.findByLabelText('What you want to say')).toBeOnTheScreen();
     expect(screen.getByLabelText('Press to record')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Stop and save')).not.toBeOnTheScreen();
+  });
+
+  it('starts as a compact line and grows with a longer typed answer', async () => {
+    await open();
+
+    const input = screen.getByLabelText('What you want to say');
+    expect(StyleSheet.flatten(input.props.style).height).toBe(44);
+
+    await fireEvent(input, 'contentSizeChange', {
+      nativeEvent: { contentSize: { width: 240, height: 104 } },
+    });
+
+    expect(StyleSheet.flatten(input.props.style).height).toBe(104);
+    expect(screen.getByLabelText('Press to record')).toBeOnTheScreen();
   });
 
   it('records only once the microphone is pressed', async () => {

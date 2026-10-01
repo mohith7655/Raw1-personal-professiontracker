@@ -15,8 +15,14 @@ import { color, radius } from '../theme';
  *
  * Shared by the Questions filter strips and by the picker a question is filed
  * with, so choosing a category feels the same wherever you are doing it.
+ *
+ * `bare` drops the track and keeps the scrolling. The filing picker draws its
+ * categories and tags that way — the owner's call: a tag is its word and its
+ * icon with nothing behind it, and a grey track behind a row of them is a
+ * background by another name. The hairline under the row still says when
+ * some of it is off-screen.
  */
-export function FilterRail({ children }: { children: React.ReactNode }) {
+export function FilterRail({ children, bare = false }: { children: React.ReactNode; bare?: boolean }) {
   const [track, setTrack] = React.useState(0);
   const [content, setContent] = React.useState(0);
   const [offset, setOffset] = React.useState(0);
@@ -28,10 +34,11 @@ export function FilterRail({ children }: { children: React.ReactNode }) {
   const along = scrolls ? Math.min(1, Math.max(0, offset / overflow)) : 0;
 
   return (
-    <View style={styles.rail}>
+    <View style={[styles.rail, bare && styles.bare]}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        style={styles.scroller}
         contentContainerStyle={styles.strip}
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={16}
@@ -68,6 +75,17 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     overflow: 'hidden',
   },
+  /** No track: the chips on the card itself, still scrolling. */
+  bare: { backgroundColor: 'transparent', borderRadius: 0, paddingHorizontal: 0 },
+  /**
+   * As tall as its chips and no taller.
+   *
+   * A sideways ScrollView grows to fill whatever height it is offered, and
+   * inside a parent with no height of its own to give — the night's panel,
+   * when it lived in the day's sideways canvas — it swelled into a grey slab
+   * several screens tall. Pinned here, so no host can stretch it.
+   */
+  scroller: { flexGrow: 0 },
   strip: {
     gap: 6,
     paddingHorizontal: 2,

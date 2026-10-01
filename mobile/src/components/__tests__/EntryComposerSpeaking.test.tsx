@@ -31,12 +31,6 @@ jest.mock('../Listener', () => {
   };
 });
 
-jest.mock('../ConversationSheet', () => {
-  const React = jest.requireActual('react');
-  const { View } = jest.requireActual('react-native');
-  return { ConversationSheet: ({ children }: { children: React.ReactNode }) => React.createElement(View, null, children) };
-});
-
 jest.mock('../../notify', () => ({
   armDeadline: async () => {},
   cancelDeadline: async () => {},
@@ -68,14 +62,14 @@ const stop = async () => {
 };
 
 describe('while the microphone is open', () => {
-  it('keeps tags on screen before and during a hands-free entry', async () => {
+  it('keeps the filing on screen before and during a hands-free entry', async () => {
     actions.addTag('Work', 'box', '#111');
     await speaking();
 
     // The heading it files under, right there — rather than behind a glyph
     // somebody has to recognise and press mid-sentence.
     expect(await screen.findByLabelText('Category Work')).toBeOnTheScreen();
-    expect(screen.getByText('Tags')).toBeOnTheScreen();
+    expect(screen.getByText('Categories')).toBeOnTheScreen();
   });
 
   it('takes a category chosen while talking, and files under it', async () => {
@@ -87,19 +81,6 @@ describe('while the microphone is open', () => {
     await fireEvent.press(screen.getByLabelText('Save it'));
 
     expect(getState().ideas[0]?.tagIds).toEqual([work.id]);
-  });
-
-  it('leaves the kinds live, so what it is can be settled as it is said', async () => {
-    await speaking();
-
-    // "Caught up with Priya" is a meeting, and you know it while you are
-    // saying it — not after the sheet has filed it as an idea.
-    await fireEvent.press(screen.getByLabelText('File as Meeting'));
-    await stop();
-    await fireEvent.press(screen.getByLabelText('Save it'));
-
-    expect(getState().meetings).toHaveLength(1);
-    expect(getState().ideas).toHaveLength(0);
   });
 
   it('keeps the memo typeable, because this is not a mode', async () => {
@@ -121,7 +102,7 @@ describe('while the microphone is open', () => {
     expect(screen.queryByText('File')).not.toBeOnTheScreen();
   });
 
-  it('keeps tags available after the recording ends', async () => {
+  it('keeps the filing available after the recording ends', async () => {
     actions.addTag('Work', 'box', '#111');
     await speaking();
     expect(await screen.findByLabelText('Category Work')).toBeOnTheScreen();
@@ -130,7 +111,7 @@ describe('while the microphone is open', () => {
 
     // Nothing was chosen, so there is nothing to keep showing — the sheet goes
     // back to being a sheet you write in.
-    expect(screen.getByText('Tags')).toBeOnTheScreen();
+    expect(screen.getByText('Categories')).toBeOnTheScreen();
     expect(screen.getByLabelText('Category Work')).toBeOnTheScreen();
   });
 

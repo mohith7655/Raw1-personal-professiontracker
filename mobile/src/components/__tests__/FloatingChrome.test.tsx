@@ -1,11 +1,15 @@
 import React from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, Text } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import { FloatingChromeProvider, useFloatingChromeScroll } from '../FloatingChrome';
 
 function Feed() {
-  const { onScroll } = useFloatingChromeScroll();
-  return <ScrollView testID="feed" onScroll={onScroll} />;
+  const { onScroll, headerInset } = useFloatingChromeScroll();
+  return (
+    <ScrollView testID="feed" onScroll={onScroll}>
+      <Text testID="inset">{String(headerInset)}</Text>
+    </ScrollView>
+  );
 }
 
 describe('the floating app controls', () => {
@@ -40,6 +44,34 @@ describe('the floating app controls', () => {
     });
 
     expect(onVisibilityChange.mock.calls).toEqual([[false], [true], [false], [true]]);
+  });
+
+  /**
+   * The header floats over the page now, so the page has to be told how much
+   * of its top the header is standing on. Measured by the header and handed
+   * down here, because it follows the status-bar inset and the font — a page
+   * that guessed it would be wrong on the next phone.
+   */
+  it('tell the page how far down the header starts it', async () => {
+    const view = await render(
+      <FloatingChromeProvider onVisibilityChange={jest.fn()} headerInset={92}>
+        <Feed />
+      </FloatingChromeProvider>,
+    );
+
+    expect(view.getByTestId('inset')).toHaveTextContent('92');
+  });
+
+  /** A page rendered on its own — in a test, or before the first layout —
+   *  has no header over it and starts at its own top. */
+  it('report no header where there is none', async () => {
+    const view = await render(
+      <FloatingChromeProvider onVisibilityChange={jest.fn()}>
+        <Feed />
+      </FloatingChromeProvider>,
+    );
+
+    expect(view.getByTestId('inset')).toHaveTextContent('0');
   });
 
   /**

@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import type { Destination } from '../components/Destinations';
 import { HealthStatus } from '../components/HealthStatus';
-import { Card } from '../components/ui';
+import { Card } from '../components/primitives';
 import { useFloatingChromeScroll } from '../components/FloatingChrome';
 import { agoLabel } from '../lib/date';
 import { emotionLabel } from '../lib/emotion';
@@ -19,7 +19,7 @@ import {
   todayPeople,
   useStore,
 } from '../store';
-import { color, font, radius, type } from '../theme';
+import { color, font, layout, radius, type } from '../theme';
 import { MEAL_LABEL } from '../types';
 
 type Props = {
@@ -44,7 +44,7 @@ type Props = {
  * once — by whichever half measured it.
  */
 export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
-  const { onScroll } = useFloatingChromeScroll();
+  const { onScroll, headerInset } = useFloatingChromeScroll();
   const state = useStore();
 
   const emotions = todayEmotions(state);
@@ -98,7 +98,9 @@ export function PersonalDashboard({ onCheckIn, onOpenAccount, onOpen }: Props) {
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={styles.content}
+      /* The header floats over this page, so the first card starts below it
+         and then scrolls up underneath — see `FloatingChrome`. */
+      contentContainerStyle={[styles.content, { paddingTop: headerInset + layout.pageTop }]}
       showsVerticalScrollIndicator={false}
       onScroll={onScroll}
       scrollEventThrottle={16}
@@ -307,7 +309,9 @@ const FaceIcon = () => (
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 12, paddingBottom: 120 },
+  // Top padding is set where the page is rendered: it has to carry the header
+  // as well as this margin, and only the shell knows how tall the header is.
+  content: { paddingHorizontal: layout.pageGutter, gap: layout.sectionGap, paddingBottom: 120 },
 
   asking: {
     flexDirection: 'row',

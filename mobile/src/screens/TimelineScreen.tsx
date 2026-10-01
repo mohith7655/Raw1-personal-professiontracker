@@ -3,7 +3,7 @@ import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { isApiConfigured, summariseDay } from '../ai';
-import { CategoryPicker } from '../components/CategoryPicker';
+import { FilingPicker } from '../components/FilingPicker';
 import { Checkbox } from '../components/Checkbox';
 import { toast } from '../components/Toast';
 import { EntryActions } from '../components/EntryActions';
@@ -18,46 +18,55 @@ import { ResponsesSheet } from '../components/ResponsesSheet';
 import { CalendarIcon, MonthPicker } from '../components/MonthPicker';
 import { Card, EmptyState } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { TagGlyph } from '../components/TagGlyph';
+import { Pill } from '../components/ui';
+import { TagWord } from '../components/TagWord';
 import { TravelCard } from '../components/TravelCard';
 import { WeekStrip } from '../components/WeekStrip';
 import { runsOf } from '../lib/mentions';
 import { dayKey, hoursLabel, shortDate } from '../lib/date';
 import { dayIsDone, isStale } from '../lib/daySummary';
 import { dayFeeling } from '../lib/feeling';
-import { readiness } from '../lib/health';
+import { band, readiness, type Component } from '../lib/health';
 import {
   checkPoints,
   isAnswerMark,
   pendingPrompts,
-  slotSeenId,
+  pointPromptId,
   unansweredOn,
   weekCheckIns,
   type CheckQuestion,
-  type Slot,
 } from '../lib/prompts';
 import { settlementOf } from '../lib/settle';
 import { buildTimeline, nested, newestFirst, sourceMark, type TimelineEvent, type TimelineKind } from '../lib/timeline';
 import { actions, answeredOn, hydrationFor, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
 import {
-  tagsIn, categoriesOf, hashed, isCategory, GLASS_ML, type Place, type Routine, type Tag } from '../types';
+  tagsIn, categoriesOf, isCategory, GLASS_ML, type Place, type Routine, type Tag } from '../types';
 
 type QuickKind = 'sleep' | 'emotion' | 'meal' | 'task' | 'idea' | 'meeting';
+type VitalKind = 'sleep' | 'steps' | 'water';
+type VitalDay = { date: string; sleep: number | null; steps: number | null; water: number | null };
+
+/** Each tile's colour, so the tile and the week under it read as one thing. */
+const VITAL_TINT: Record<VitalKind, string> = {
+  sleep: color.sleep,
+  steps: color.secondary,
+  water: color.water,
+};
+
+/** One day's reading, in the units that measure says. */
+const vitalReading = (kind: VitalKind, value: number | null): string => {
+  if (value === null) return 'No data';
+  if (kind === 'sleep') return hoursLabel(value);
+  if (kind === 'steps') return Math.round(value).toLocaleString();
+  return `${Math.round(value)} ml`;
+};
 
 /**
  * The chip's kind as the timeline names it, so picking a chip can show what
  * has been recorded under it. `meeting` is the one that differs by more than
  * capitals, which is why this is a map rather than a title-case call.
  */
-const CHECK_IN_SLOTS: { key: Slot; label: string; at: number }[] = [
-  { key: 'morning', label: 'Morning', at: 8 * 60 + 30 },
-  { key: 'midday', label: 'Midday', at: 12 * 60 },
-  { key: 'afternoon', label: 'Afternoon', at: 16 * 60 + 30 },
-  { key: 'evening', label: 'Evening', at: 20 * 60 },
-  { key: 'night', label: 'Night', at: 22 * 60 + 30 },
-];
-
 const QUICK_KIND: Record<QuickKind, TimelineKind> = {
   sleep: 'Sleep',
   emotion: 'Emotion',
@@ -112,9 +121,12 @@ export function TimelineScreen({
   onOpenCategory,
 }: {
   onBack?: () => void;
-  /** Opens the check-in sheet. Absent where nothing can answer, e.g. a preview. */
-  /** Raised with the point tapped, so a missed slot reopens as itself. */
-  onCheckIn?: (target?: { at: number; date: string }) => void;
+  /**
+   * Opens the check-in sheet. Absent where nothing can answer, e.g. a preview.
+   * Raised with the point tapped, so a missed slot reopens as itself, and a
+   * missed question as the question — `focusPromptId` asks it first.
+   */
+  onCheckIn?: (target?: { at: number; date: string }, focusPromptId?: string) => void;
   /** Answers one question out loud, on the day and hour it was asked. */
   onSpeak?: (question: CheckQuestion, at: { date: string; time: string }) => void;
   /** Opens the Triggers management screen. */
@@ -129,11 +141,12 @@ export function TimelineScreen({
    */
   onOpenCategory?: (categoryId: string) => void;
 }) {
-  const { onScroll } = useFloatingChromeScroll();
+  const { onScroll, headerInset } = useFloatingChromeScroll();
   const insets = useSafeAreaInsets();
   const state = useStore();
   const [selectedDate, setSelectedDate] = React.useState(dayKey());
   const [monthOpen, setMonthOpen] = React.useState(false);
+  const [vitalOpen, setVitalOpen] = React.useState<VitalKind | null>(null);
   /**
    * Whether the three rows that narrow the list have been opened by hand.
    *
@@ -175,24 +188,10 @@ export function TimelineScreen({
    * is a question about the routine, and no combination of tags asks it — two
    * routines can carry the same labels, and an answer can wear a routine's tag
    * without having come from it.
-   */
+  */
   const [routineFilter, setRoutineFilter] = React.useState<string | null>(null);
-  /**
-   * How much of the journal the entries list runs over.
-   *
-   * `day` is the day the week strip has picked, which is what this screen has
-   * always shown and what every other card on it still reads. `last7` is the
-   * one window that reaches past it — "what have I recorded lately" is a
-   * question the day picker cannot ask, and answering it by tapping seven
-   * columns in turn is not answering it.
-   *
-   * Only the list widens. The night, the metrics, the score and the check-in
-   * count above it stay the day's, because those are claims about a day and a
-   * week of them averaged together would be a different measure wearing the
-   * same label.
-   */
+  /** The entries window; the rest of the page remains about the selected day. */
   const [span, setSpan] = React.useState<'day' | 'last7'>('day');
-
   const today = dayKey();
   const timeline = React.useMemo(() => buildTimeline(state), [state]);
   const events = React.useMemo(() => timeline.filter((event) => event.date === selectedDate), [timeline, selectedDate]);
@@ -200,8 +199,6 @@ export function TimelineScreen({
   const metrics = state.metrics[selectedDate];
   const water = hydrationFor(state, selectedDate);
   const healthScore = readiness(state, selectedDate);
-  const answered = state.answered[selectedDate] ?? [];
-  const checkIns = CHECK_IN_SLOTS.filter((slot) => answered.includes(slotSeenId(slot.key))).length;
   const feeling = dayFeeling(state, selectedDate);
   // Resolved rather than stored: a tag renamed or deleted has to change here
   // too, and a filter pointing at a tag that is gone would filter to nothing
@@ -222,18 +219,17 @@ export function TimelineScreen({
   const filterCategory = categories.find((tag) => tag.id === categoryFilter) ?? null;
   const activeCategory = filterCategory?.id ?? null;
   /**
-   * What the tag row offers: the chosen category's own tags, or every tag that
-   * is not itself a category when no heading is chosen.
+   * Every tag that is not itself a category — the filter's tag row.
    *
-   * Categories are kept out of the row either way — they have their own control
-   * directly above it now, and a label that appeared in both rows would be two
-   * different-looking buttons doing the same thing.
+   * Categories are kept out of it — they have their own row directly above,
+   * and a label in both would be two buttons doing the same thing. Narrowing
+   * to the chosen heading's own tags is the filing control's job, the same
+   * way it does it everywhere else.
    */
   const offered = React.useMemo(() => {
     const heads = new Set(categories.map((tag) => tag.id));
-    const tags = state.tags.filter((tag) => !heads.has(tag.id));
-    return activeCategory ? tags.filter((tag) => tag.parentId === activeCategory) : tags;
-  }, [state.tags, categories, activeCategory]);
+    return state.tags.filter((tag) => !heads.has(tag.id));
+  }, [state.tags, categories]);
   /**
    * The ids an entry may carry to survive the filter, or null for no filter.
    *
@@ -382,14 +378,6 @@ export function TimelineScreen({
    * Newest first — see `newestFirst`, which says why this one list runs the
    * other way from the rail beside it.
    */
-  /**
-   * The days the list draws from: the chosen one, or the last seven.
-   *
-   * Seven days *ending today* rather than ending on the day being looked at.
-   * "Past 7 days" is a question about now, and a window that slid back with
-   * the day picker would mean two different stretches depending on which
-   * column happened to be selected when it was tapped.
-   */
   const spanEvents = React.useMemo(() => {
     if (span === 'day') return events;
     const from = new Date();
@@ -469,6 +457,18 @@ export function TimelineScreen({
   // Normally the seven days up to today; slid back only far enough to keep a
   // day reached by swiping inside the strip.
   const weekEnd = selectedDate >= shiftDate(today, -6) ? today : shiftDate(selectedDate, 3);
+  const vitalDays = React.useMemo<VitalDay[]>(() => {
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = shiftDate(weekEnd, index - 6);
+      const recordedWater = Object.hasOwn(state.hydration, date) || state.metrics[date]?.hydration !== undefined;
+      return {
+        date,
+        sleep: state.nights.find((item) => item.date === date)?.total ?? null,
+        steps: state.metrics[date]?.steps ?? null,
+        water: recordedWater ? hydrationFor(state, date) : null,
+      };
+    });
+  }, [state, weekEnd]);
   /**
    * Each column carries its own day's score, so the week reads as seven days
    * rather than seven bars.
@@ -639,33 +639,29 @@ export function TimelineScreen({
       {onBack ? <ScreenHeader title="Timeline" onBack={onBack} /> : null}
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 160 }]}
+        /* As a tab the app header floats over this page, so the day starts
+           below it and scrolls up underneath — see `FloatingChrome`. Pushed,
+           it is covering the header with its own, and the inset would be a
+           band of nothing under the chevron. */
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: onBack ? 0 : headerInset, paddingBottom: insets.bottom + 160 },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         onScroll={onScroll}
         scrollEventThrottle={16}
       >
-        <View {...swipe.panHandlers} style={NO_SELECT}>
-          <View style={styles.dateHead}>
-            <View style={styles.dateHeadText}>
-              {/* The screen's name on the live day, the day itself once you
-                  have swiped off it — the date is the thing worth saying when
-                  it is not today, and "Your live day" below already says which
-                  of the two you are looking at. */}
-              <Text style={type.h2}>{selectedDate === today ? 'Timeline' : shortDate(selectedDate)}</Text>
-              <Text style={styles.dateSub}>{selectedDate === today ? 'Your live day' : 'Recorded day'} · swipe to change</Text>
-            </View>
-            <View style={styles.headActions}>
-              {/* The month, for a day too far back to be worth swiping to. */}
-              <Pressable onPress={() => setMonthOpen(true)} accessibilityRole="button" accessibilityLabel="Open the calendar" hitSlop={10} style={styles.iconButton}><CalendarIcon /></Pressable>
-              <Pressable onPress={() => setSelectedDate(today)} accessibilityRole="button" style={styles.todayButton}><Text style={styles.todayButtonText}>Today</Text></Pressable>
-              <ThreeDotsMenu items={headerMenuItems} />
-            </View>
-          </View>
+        <View {...swipe.panHandlers} style={[styles.screenSections, NO_SELECT]}>
+          {/* The week is the day picker, and the top of the page. Every column
+              says how much of that day got recorded, so choosing one is
+              choosing a day you can already see the shape of.
 
-          {/* The week is the day picker. Every column says how much of that day
-              got recorded, so choosing one is choosing a day you can already
-              see the shape of. */}
+              There was a row above it: "Timeline" in a heading — the name the
+              lit tab below already wears — with the calendar, Today and the ⋮
+              beside it. A whole band of the screen for three small buttons, so
+              the buttons moved onto the week's own line and the band went. The
+              day being read is the outlined column. */}
           <View ref={stripRef} collapsable={false}>
             <WeekStrip
               days={week}
@@ -673,6 +669,30 @@ export function TimelineScreen({
               onSelect={setSelectedDate}
               onStep={(weeks) => step(7, weeks > 0 ? 1 : -1)}
               canGoForward={!isToday}
+              actions={
+                <>
+                  {/* The month, for a day too far back to be worth swiping to. */}
+                  <Pressable
+                    onPress={() => setMonthOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open the calendar"
+                    hitSlop={10}
+                    style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+                  >
+                    <CalendarIcon size={15} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setSelectedDate(today)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to today"
+                    hitSlop={6}
+                    style={({ pressed }) => [styles.todayButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.todayButtonText}>Today</Text>
+                  </Pressable>
+                  <ThreeDotsMenu size="sm" items={headerMenuItems} />
+                </>
+              }
             />
           </View>
 
@@ -695,11 +715,19 @@ export function TimelineScreen({
             nowAt={isToday ? now.getHours() * 60 + now.getMinutes() : 24 * 60}
             waiting={waiting}
             night={night}
-            title={isToday ? 'Timeline' : `Timeline · ${shortDate(selectedDate)}`}
             onOpen={(point) =>
-              // Only a slot carries a target: a trigger or a standing question
-              // is not a check-in that can be marked done for an hour.
-              onCheckIn?.(point.kind === 'slot' ? { at: point.at, date: selectedDate } : undefined)
+              // A slot and a question carry their day and minute, and a
+              // question itself as well, to be asked first — the way the
+              // inbox opens one. Without them a question tapped in the
+              // unanswered list opened today's queue, which on another day or
+              // at another hour did not hold it. A trigger is raised by an
+              // arrival rather than an hour, so it has neither.
+              point.kind === 'trigger'
+                ? onCheckIn?.()
+                : onCheckIn?.(
+                    { at: point.at, date: selectedDate },
+                    point.kind === 'ask' ? pointPromptId(point.key) : undefined,
+                  )
             }
             onSpeak={
               onSpeak && ((question, time) => onSpeak(question, { date: selectedDate, time }))
@@ -708,9 +736,31 @@ export function TimelineScreen({
             onSelectRoutine={(id) => setRoutineFilter(id ?? null)}
           />
 
+          {/* The day's measures, in one box.
+              
+              Five cards sat loose on the page before — two scores, three
+              vitals — each its own white rectangle on a near-white ground, so
+              nothing said they were answers to one question. They are: how the
+              day is going. The box says so, and the sunken ground under it is
+              what makes the cards inside read as *cards*: white on white is a
+              hairline, white on a sunk grey is an object.
+              
+              No heading on it. "Daily balance & readiness" was the two cards
+              inside it read out in advance, and the sentence beside it — "Body
+              only — say how you feel" — said what the empty Emotional meter
+              two inches below already shows. A box does not need to announce
+              what is plainly inside it. */}
+          <View style={styles.group}>
           <View style={styles.topGrid}>
             <Card style={styles.scoreCard}>
-              <Text style={type.eyebrow}>Day score</Text>
+              <View style={styles.scoreHead}>
+                <Text style={type.eyebrow}>Day score</Text>
+                {/* `band` reads a measure against its usual, and a day score is
+                    already scaled the same way — 50 is the middle of it. One
+                    word saves deciding whether 47 is a bad day or an ordinary
+                    one, which is the question the number alone leaves open. */}
+                {feeling.score !== null && <Pill label={band(feeling.score / 100)} tone="accent" />}
+              </View>
               <View style={styles.scoreLine}><Text style={[styles.scoreValue, feeling.score === null && styles.scoreOff]}>{feeling.score ?? '—'}</Text><Text style={styles.scoreDenom}>/100</Text></View>
               {/* The two halves the figure is an average of. Shown because the
                   average hides the thing worth knowing: a 60 built from a good
@@ -718,109 +768,188 @@ export function TimelineScreen({
                   other way round, and only one of them is worth acting on. */}
               <Half label="Emotional" value={feeling.mood} tone={color.primary} />
               <Half label="Physical" value={feeling.body} tone={color.secondary} />
-              <Text style={styles.scoreCaption} numberOfLines={2}>{feeling.caption}</Text>
             </Card>
             <Card style={styles.scoreCard}>
-              <Text style={type.eyebrow}>Readiness</Text>
-              <View style={styles.scoreLine}><Text style={[styles.scoreValue, !healthScore && styles.scoreOff]}>{healthScore?.score ?? '—'}</Text><Text style={styles.scoreDenom}>/100</Text></View>
-              <Text style={styles.scoreCaption} numberOfLines={2}>{healthScore ? healthScore.summary : 'Needs health history'}</Text>
+              <View style={styles.scoreHead}>
+                <Text style={type.eyebrow}>Readiness</Text>
+                {/* Against yesterday, the same pill the health screen wears.
+                    Readiness is only meaningful as a direction — 47 says
+                    nothing on its own, 47 after 41 says the night worked. */}
+                {healthScore && healthScore.delta !== null && healthScore.delta !== 0 && (
+                  <Pill
+                    label={`${healthScore.delta > 0 ? '↑ +' : '↓ '}${healthScore.delta}`}
+                    tone={healthScore.delta > 0 ? 'good' : 'neutral'}
+                  />
+                )}
+              </View>
+              <View style={styles.scoreLine}><Text style={[styles.scoreValue, styles.readyValue, !healthScore && styles.scoreOff]}>{healthScore?.score ?? '—'}</Text><Text style={styles.scoreDenom}>/100</Text></View>
+              {/* What the score is made of, drawn rather than described.
+              
+                  This was the summary sentence — "Sleep length is below your
+                  two-week usual, which is what moved today's score most" —
+                  which took three lines to name one measure and its
+                  direction, and got cut off before the direction on a narrow
+                  phone. The measures are all here instead, each as far from
+                  the middle of its own track as it is from your fortnight:
+                  right of centre is above your usual, left is below. The card
+                  beside this reads the same way. */}
+              {healthScore ? (
+                healthScore.components.map((part) => (
+                  <Drift key={part.key} label={DRIFT_LABEL[part.key]} ratio={part.ratio} />
+                ))
+              ) : (
+                <Text style={styles.scoreCaption}>Needs health history</Text>
+              )}
             </Card>
           </View>
 
-          {/* Under the day's measures, because it is one of them: how far you
-              went and where you stopped belong beside how far you walked. */}
+          <View style={styles.quickVitals}>
+            <Pressable
+              onPress={() => setVitalOpen((open) => (open === 'sleep' ? null : 'sleep'))}
+              accessibilityRole="button"
+              accessibilityLabel="Show sleep for the last 7 days"
+              style={({ pressed }) => [styles.quickVital, pressed && styles.pressed]}
+            >
+              {/* The glyph alone. The word under a figure this size was the
+                  third thing on a card that says one thing, and a moon, a
+                  footprint and a drop are not words anybody has to learn. The
+                  press still reads out "Show sleep for the last 7 days". */}
+              <Text style={styles.quickVitalLabel}>🌙</Text>
+              <Text style={styles.quickVitalValue} numberOfLines={1} adjustsFontSizeToFit>
+                {night ? hoursLabel(night.total) : '—'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setVitalOpen((open) => (open === 'steps' ? null : 'steps'))}
+              accessibilityRole="button"
+              accessibilityLabel="Show steps for the last 7 days"
+              style={({ pressed }) => [styles.quickVital, pressed && styles.pressed]}
+            >
+              <Text style={styles.quickVitalLabel}>👟</Text>
+              <Text style={styles.quickVitalValue} numberOfLines={1} adjustsFontSizeToFit>
+                {metrics?.steps?.toLocaleString() ?? '—'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setVitalOpen((open) => (open === 'water' ? null : 'water'))}
+              accessibilityRole="button"
+              accessibilityLabel="Show water for the last 7 days"
+              style={({ pressed }) => [styles.quickVital, pressed && styles.pressed]}
+            >
+              <Text style={styles.quickVitalLabel}>💧</Text>
+              <Text
+                style={[styles.quickVitalValue, { color: color.water }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {water > 0 ? `${water} ml` : `+${GLASS_ML} ml`}
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* The week behind the tile just pressed, under it.
+          
+              It was a bottom sheet: a dimmed page, a panel over the day, a
+              Done button — the whole apparatus of leaving somewhere, for seven
+              numbers. They belong under the tile they come from, on the page
+              that raised them, and pressing the tile again puts them away. */}
+          {vitalOpen && (
+            <View style={styles.vitalDrop}>
+              {vitalDays.map((day) => (
+                <View key={day.date} style={styles.vitalDropRow}>
+                  <Text style={styles.vitalDropDate}>{shortDate(day.date)}</Text>
+                  <Text style={[styles.vitalDropValue, { color: VITAL_TINT[vitalOpen] }]}>
+                    {vitalReading(vitalOpen, day[vitalOpen])}
+                  </Text>
+                </View>
+              ))}
+              {vitalOpen === 'water' && (
+                <Pressable
+                  onPress={() => actions.addWater(GLASS_ML, filedOn)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${GLASS_ML} millilitres of water to this day`}
+                  style={({ pressed }) => [styles.addWaterButton, pressed && styles.pressed]}
+                >
+                  <Text style={styles.addWaterButtonText}>+ Add {GLASS_ML} ml</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+          </View>
+
+          {/* Outside the box, because it is not one of the day's measures: how
+              far you went and where you stopped is a record of the day rather
+              than a reading of it. */}
           <TravelCard state={state} date={selectedDate} distance={metrics?.distance} />
 
-          <Card style={styles.metricsCard}>
-            <View style={styles.sectionHead}><Text style={type.eyebrow}>Daily overview</Text><Text style={styles.sectionCount}>{events.length} entries · {checkIns}/5 check-ins</Text></View>
-            <View style={styles.metrics}>
-              <Metric label="Sleep" value={night ? hoursLabel(night.total) : '—'} accent={color.sleep} />
-              <Metric label="Steps" value={metrics?.steps?.toLocaleString() ?? '—'} accent={color.primary} />
-              <Metric label="Heart" value={metrics?.restingHr ? `${Math.round(metrics.restingHr)} bpm` : '—'} accent={color.heart} />
-              <View style={styles.metric}>
-                <Text style={styles.metricLabel}>Water</Text><Text style={[styles.metricValue, { color: color.water }]}>{(water / 1000).toFixed(1)} L</Text>
-                <Pressable onPress={() => actions.addWater(GLASS_ML, filedOn)} accessibilityRole="button" accessibilityLabel={`Add ${GLASS_ML} millilitres of water to this day`} style={styles.waterAdd}><Text style={styles.waterAddText}>+ {GLASS_ML}ml</Text></Pressable>
-              </View>
-            </View>
-          </Card>
-
-          <Card style={styles.captureCard}>
-            {/* When, before what. The three rows under this one narrow the
-                list by subject — a heading, a label, the routine it came out
-                of — and all three are answers to "which of these entries".
-                This is the prior question, "which entries", and it was the one
-                the card could not ask: the day picker is at the top of the
-                screen and reaches exactly one day at a time.
-
-                Today and Yesterday move that picker rather than working around
-                it, so the strip above and the list below never disagree about
-                the day. The calendar is the same sheet the header opens, for a
-                day too far back to swipe to. Past 7 days is the only one that
-                widens the list past a single day. */}
-            <Text style={styles.rowLabel}>When</Text>
-            <View style={styles.whenRow}>
+          <View style={styles.rangeToolbar}>
+            <View style={styles.rangeSegment} accessibilityRole="radiogroup">
               {(
                 [
                   ['Today', () => { setSpan('day'); setSelectedDate(today); }, span === 'day' && selectedDate === today],
                   ['Yesterday', () => { setSpan('day'); setSelectedDate(shiftDate(today, -1)); }, span === 'day' && selectedDate === shiftDate(today, -1)],
-                  ['Past 7 days', () => setSpan('last7'), span === 'last7'],
+                  ['Past 7d', () => setSpan('last7'), span === 'last7'],
                 ] as [string, () => void, boolean][]
-              ).map(([label, pick, on]) => (
+              ).map(([label, pick, active]) => (
                 <Pressable
                   key={label}
                   onPress={pick}
                   accessibilityRole="radio"
-                  accessibilityState={{ selected: on }}
+                  accessibilityState={{ selected: active }}
                   accessibilityLabel={`Show ${label}`}
-                  style={({ pressed }) => [styles.whenChip, on && styles.whenChipOn, pressed && styles.pressed]}
+                  style={({ pressed }) => [
+                    styles.rangeOption,
+                    active && styles.rangeOptionActive,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <Text style={[styles.whenChipText, on && styles.whenChipTextOn]}>{label}</Text>
+                  <Text style={[styles.rangeOptionText, active && styles.rangeOptionTextActive]}>
+                    {label}
+                  </Text>
                 </Pressable>
               ))}
-
-              {/* The filter sign, at the end of the row rather than on a line
-                  of its own under it.
-
-                  It replaces the calendar that used to sit here, which was the
-                  one control on this card not answering "which of these
-                  entries" — it changed which *day* was on screen, a question
-                  the week strip and the header already own. Nothing is lost by
-                  its going: the same month sheet opens from the header.
-
-                  It sat bottom-right, which spent a whole row of the card on
-                  one round button in the state it is in nearly always: shut.
-                  Here it is still on the card's right edge and still the last
-                  thing on the line, and the rows it opens still arrive under
-                  it. It carries a dot while anything is actually filtering, so
-                  a list narrower than the day says so with the rows put away. */}
+            </View>
+            <View style={styles.rangeActions}>
+              <Text style={styles.rangeCount}>{shown.length} {shown.length === 1 ? 'Entry' : 'Entries'}</Text>
               <Pressable
                 onPress={() => setFiltersOpen((open) => !open)}
                 accessibilityRole="button"
                 accessibilityState={{ expanded: filtersOpen }}
                 accessibilityLabel={filtersOpen ? 'Hide the filters' : 'Show the filters'}
-                hitSlop={10}
+                hitSlop={8}
                 style={({ pressed }) => [styles.filterSign, pressed && styles.pressed]}
               >
                 <FilterIcon tint={filtering ? color.primaryInk : color.inkSoft} />
                 {filtering && <View style={styles.filterDot} />}
               </Pressable>
             </View>
+          </View>
 
-            {/* Categories, then the tags that live under them, then what
-                raised the entry. Three rows that narrow the list below, and
+          {filtersOpen && (
+            <Card style={styles.captureCard}>
+
+            {/* A category with the tags that live under it beside it, then
+                what raised the entry. Two rows that narrow the list below, and
                 nothing else — the card used to open with a row of kind chips
                 and a box to type into, which was a second way to record on a
                 page whose whole job is reading back what was recorded. One
                 capture, in the corner, like everywhere else.
 
-                The heading comes first because it is the coarser question and
-                because it decides what the row beneath it offers. */}
-            {filtersOpen && (
-              <>
-            <CategoryPicker
+                The first is the shared filing control, not a picker of this
+                page's own: a category chosen to narrow the day looks and
+                behaves exactly like one chosen to file an entry, so the two
+                read as the same thing — which they are. Not faded behind it,
+                though: narrowing is not filing. One tag at a time, because
+                this narrows rather than files: choosing a second replaces the
+                first. */}
+            <FilingPicker
               categories={categories}
-              value={activeCategory ?? undefined}
-              onChange={pickCategory}
+              tags={offered}
+              categoryId={activeCategory ?? undefined}
+              tagIds={activeTag ? [activeTag] : []}
+              locked={false}
+              onCategory={pickCategory}
+              onToggleTag={(id) => setTagFilter((current) => (current === id ? null : id))}
             />
 
             {/* The way out of the day, offered only once there is a heading to
@@ -846,60 +975,6 @@ export function TimelineScreen({
                 </Text>
               </Pressable>
             )}
-
-            {/* No menu of its own. Renaming a tag and renaming the heading it
-                sits under are the same errand, and they open the same sheet —
-                two buttons for it read as two places to go. */}
-            <Text style={styles.rowLabel}>
-              {activeCategory ? `${filterCategory?.label} tags` : 'Tags'}
-            </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chips}
-            >
-              {offered.length === 0 ? (
-                <Text style={styles.historyEmpty}>
-                  {activeCategory
-                    ? `Nothing under ${filterCategory?.label} yet — add tags to it in Tags.`
-                    : 'No tags yet — make one in Tags.'}
-                </Text>
-              ) : (
-                offered.map((tag) => {
-                  const on = tagFilter === tag.id;
-                  return (
-                    <Pressable
-                      key={tag.id}
-                      // Tapping the chosen one again clears it: the only way
-                      // back to everything, short of a second control saying so.
-                      onPress={() => setTagFilter(on ? null : tag.id)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: on }}
-                      accessibilityLabel={
-                        on ? `Stop filtering by ${tag.label}` : `Only ${tag.label}`
-                      }
-                      // Selected is a ring in the tag's own colour over a wash
-                      // of it, never a block of it — see `tagChip`.
-                      style={[
-                        styles.tagChip,
-                        on && { borderColor: tag.color, backgroundColor: tag.color + '15' },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.tagChipText,
-                          { color: tag.color },
-                          on && styles.tagChipTextOn,
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {hashed(tag.label)}
-                      </Text>
-                    </Pressable>
-                  );
-                })
-              )}
-            </ScrollView>
 
             {/* Which part of the day an answer came out of, when any of them
                 has produced one. Below the tags because it is a different
@@ -943,10 +1018,8 @@ export function TimelineScreen({
                 </ScrollView>
               </>
             )}
-              </>
-            )}
-
-          </Card>
+            </Card>
+          )}
 
           {/* Above the entries rather than under them: it is the reading of
               the day, and the day itself is what follows. Nothing is drawn
@@ -964,25 +1037,19 @@ export function TimelineScreen({
           )}
 
           <View style={styles.feedHead}>
-            {/* Both filters named, because both are narrowing what is below
-                and a header that mentioned only one would be describing half
-                the reason something is missing. */}
-            {/* The window is named here too, because everything else on the
-                page is still the one day: a list of a week's entries under a
-                header saying only "Entries", beside a night and a step count
-                that are Tuesday's, reads as one day that suddenly had forty
-                things in it. */}
-            <Text style={type.eyebrow}>
-              {[
-                'Entries',
-                span === 'last7' && 'past 7 days',
-                feedFilter && QUICK_KIND[feedFilter],
-                filterLabel,
-                filterRoutine?.label,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </Text>
+            <View style={styles.feedTitle}>
+              <Text style={type.eyebrow}>
+                {[
+                  'Entries',
+                  span === 'last7' && 'Past 7 days',
+                  feedFilter && QUICK_KIND[feedFilter],
+                  filterLabel,
+                  filterRoutine?.label,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Text>
+            </View>
             <View style={styles.feedHeadRight}>
               {(feedFilter || activeTag || activeCategory || routineFilter) && (
                 <Pressable
@@ -1015,7 +1082,7 @@ export function TimelineScreen({
               </EmptyState>
             </Card>
           ) : (
-            <Card style={styles.feedCard}>{nested(shown).map((event, index, rows) => <EventRow key={event.id} event={event} under={event.under} last={index === rows.length - 1} tags={state.tags} places={state.places} routine={state.routines.find((r) => r.id === event.routineId)} picked={picked === event.id} onPick={() => setPicked((was) => (was === event.id ? null : event.id))} onOpen={() => setActing(event)} />)}</Card>
+            <View style={styles.feedCard}>{nested(shown).map((event, index, rows) => <EventRow key={event.id} event={event} under={event.under} last={index === rows.length - 1} tags={state.tags} places={state.places} routine={state.routines.find((r) => r.id === event.routineId)} picked={picked === event.id} onPick={() => setPicked((was) => (was === event.id ? null : event.id))} onOpen={() => setActing(event)} />)}</View>
           )}
         </View>
       </ScrollView>
@@ -1302,17 +1369,9 @@ function EventRow({
           provenance: worth having on the row, never worth reading first. Those
           two led the line and pushed the heading along behind a glyph and a
           rule's name, so the word the eye came for arrived third. */}
-      {worn.map((tag) => {
-        const isHead = isCategory(tags, tag);
-        return (
-          <View key={tag.id} style={styles.eventTag}>
-            {isHead && <TagGlyph name={tag.icon} color={tag.color} size={11} />}
-            <Text style={[styles.eventTagText, { color: tag.color }]}>
-              {isHead ? tag.label : hashed(tag.label)}
-            </Text>
-          </View>
-        );
-      })}
+      {worn.map((tag) => (
+        <TagWord key={tag.id} tag={tag} heading={isCategory(tags, tag)} />
+      ))}
       {mark && (
         <Text
           style={styles.eventSource}
@@ -1393,7 +1452,33 @@ function EventRow({
         word is the half that needs no learning.
       */}
       <View style={styles.eventWhen}>
-        <Text style={styles.eventTime}>{event.time || '—'}</Text>
+        {!last && <View style={[styles.timeLine, { backgroundColor: accent }]} />}
+        {/* The ring and the rail carry the colour; the clock inside is black.
+            A time written in the category's own red or green reads as a
+            judgement on the hour — a red 14:56 looks like a late one — when
+            all it is saying is which heading the row is filed under, which the
+            ring around it and the chip beside it both already say. Black
+            rather than a grey, because nine points inside a coloured ring is
+            the smallest type on the page and it has to stay readable. */}
+        <Text style={[styles.eventTime, { borderColor: accent }]}>{event.time || '—'}</Text>
+        {/* How the hour left you, directly under the hour.
+
+            These were the last two things on the detail line, where a face
+            lands wherever that sentence happens to end — a different indent on
+            every row, at the tail of the smallest grey type on the page. The
+            whole point of answering a night with a face rather than a number
+            is that a fortnight of them can be read down a column, and there
+            was no column. Here there is: the clock's own margin, one face
+            above the other, at the same place on every row that has them. */}
+        {!!event.feels?.length && (
+          <View style={styles.eventFeels}>
+            {event.feels.map((face) => (
+              <Text key={face} style={styles.eventFeel}>
+                {face}
+              </Text>
+            ))}
+          </View>
+        )}
         {/* One row at a time, and only that one shows the way in — see
             `picked`. A control on every row is a column of the same shape
             down the side of a day, which stops reading as a control. */}
@@ -1409,50 +1494,7 @@ function EventRow({
           </Pressable>
         )}
       </View>
-      {/*
-        The column down the side of the day, and the one place a claim closes.
-
-        Every row had a coloured dot here saying which half of your life it
-        belonged to, which is a thing the heading above the words already says.
-        Three of the seven kinds are not statements about the past at all —
-        a task is owed, a meeting is to be turned up to, a person is to be
-        rung — and closing one of those meant opening the sheet and finding
-        "Mark as done" three taps in, on a page whose real job is rewriting
-        the words.
-
-        So on those three the dot is a box, and ticking it is the whole
-        gesture: the words strike through under your finger and strike back if
-        you tick it again. The other four keep the dot, because a meal you ate
-        is not a thing you can finish.
-
-        The box wears the row's own accent rather than a colour of its own, so
-        an overdue task is still red — the one thing the dot was saying that
-        was worth keeping.
-      */}
-      <View style={styles.spine}>
-        {!last && <View style={styles.spineLine} />}
-        {settle ? (
-          <Pressable
-            onPress={() => {
-              settle.run();
-              toast(settle.said);
-            }}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: !!event.closed }}
-            accessibilityLabel={settle.label}
-            // The box is 18 across and a finger is not. The slop reaches the
-            // full height of the row's first line and the gap either side of
-            // the spine, without widening the column it sits in.
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            style={({ pressed }) => [styles.tick, pressed && styles.tickOn]}
-          >
-            <Checkbox on={!!event.closed} tint={accent} size={18} />
-          </Pressable>
-        ) : (
-          <View style={[styles.node, { backgroundColor: accent }]} />
-        )}
-      </View>
-      <View style={styles.eventBody}>
+      <View style={[styles.eventBody, under && styles.eventBodyUnder]}>
         {/* Where it is filed, first of the three. Scanning a day is scanning
             for a heading — the meals, the work, what came out of the gym —
             and the heading was arriving second, under a word the app chose
@@ -1475,9 +1517,11 @@ function EventRow({
           nothing else on the row says it.
         */}
         {open && <Text style={[styles.eventKind, styles.kindDue]}>Task · due</Text>}
+        <View style={styles.eventTitleLine}>
+          <View style={styles.eventTitleCopy}>
         <EntryText
           text={event.title}
-          style={[type.body, open && styles.due, event.closed && styles.closed]}
+          style={[styles.eventText, open && styles.due, event.closed && styles.closed]}
           // Who to light up: the names the row already found in its own words,
           // and the labels it is filed under. The second is what makes "when
           // created those tags" true — a name you turned into a tag lights up
@@ -1485,6 +1529,23 @@ function EventRow({
           names={lit}
           tint={heading?.color}
         />
+          </View>
+          {settle && (
+            <Pressable
+              onPress={() => {
+                settle.run();
+                toast(settle.said);
+              }}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: !!event.closed }}
+              accessibilityLabel={settle.label}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={({ pressed }) => [styles.eventSettle, pressed && styles.tickOn]}
+            >
+              <Checkbox on={!!event.closed} tint={accent} size={18} />
+            </Pressable>
+          )}
+        </View>
         {event.detail && <Text style={styles.eventDetail}>{event.detail}</Text>}
         {/* What was written about the record, under what the record says. In
             the caption grey and marked, because it is an annotation rather
@@ -1518,10 +1579,6 @@ function EventRow({
   );
 }
 
-function Metric({ label, value, accent }: { label: string; value: string; accent: string }) {
-  return <View style={styles.metric}><Text style={styles.metricLabel}>{label}</Text><Text style={[styles.metricValue, { color: accent }]}>{value}</Text></View>;
-}
-
 function shiftDate(date: string, days: number): string { const at = new Date(`${date}T12:00:00`); at.setDate(at.getDate() + days); return dayKey(at); }
 
 /**
@@ -1532,16 +1589,76 @@ function shiftDate(date: string, days: number): string { const at = new Date(`${
  * than at zero, because "not recorded" and "as bad as it gets" are opposite
  * things that a bar at nought would say identically.
  */
+/**
+ * One half of the day score: what it is worth, then how full it is.
+ *
+ * The label, the bar and the figure used to share a row, which left the bar
+ * about sixty pixels wide on a half-width card — too short for the difference
+ * between a 40 and a 60 to be visible, so the bar was decoration and the
+ * number did all the work. Stacked, the bar spans the card and the length
+ * itself is the reading.
+ */
 function Half({ label, value, tone }: { label: string; value: number | null; tone: string }) {
   return (
     <View style={styles.half}>
-      <Text style={styles.halfLabel}>{label}</Text>
+      <View style={styles.halfHead}>
+        <Text style={styles.halfLabel}>{label}</Text>
+        <Text style={[styles.halfValue, value === null && styles.scoreOff]}>{value ?? '–'}</Text>
+      </View>
       <View style={styles.halfTrack}>
         {value !== null && (
           <View style={[styles.halfFill, { width: `${value}%`, backgroundColor: tone }]} />
         )}
       </View>
-      <Text style={[styles.halfValue, value === null && styles.scoreOff]}>{value ?? '–'}</Text>
+    </View>
+  );
+}
+
+/** The four measures, in the room a half-width card has for a word. */
+const DRIFT_LABEL: Record<Component['key'], string> = {
+  sleep: 'Sleep',
+  deep: 'Deep',
+  hrv: 'HRV',
+  restingHr: 'Resting',
+};
+
+/**
+ * One measure of readiness, against your own fortnight.
+ *
+ * Not a `Half`, though it looks like one: a half of the day score is a value
+ * out of a hundred and fills from the left, where this is a *deviation* and
+ * has to fill from the middle — 0.5 is "exactly your usual", and a bar that
+ * started at the left edge would draw an ordinary night as half a good one.
+ * The tick in the middle is the fortnight; the block is how far off it today
+ * sits, and which side it fell.
+ */
+function Drift({ label, ratio }: { label: string; ratio: number }) {
+  const held = Math.max(0, Math.min(1, ratio));
+  const from = Math.min(held, 0.5);
+  const width = Math.abs(held - 0.5);
+  const above = held >= 0.5;
+  return (
+    <View style={styles.half}>
+      <View style={styles.halfHead}>
+        <Text style={styles.halfLabel}>{label}</Text>
+        <Text style={[styles.driftBand, { color: above ? color.secondary : color.warn }]}>
+          {band(held)}
+        </Text>
+      </View>
+      <View style={styles.halfTrack}>
+        <View style={styles.driftMid} />
+        <View
+          style={[
+            styles.halfFill,
+            {
+              position: 'absolute',
+              left: `${from * 100}%`,
+              width: `${width * 100}%`,
+              backgroundColor: above ? color.secondary : color.warn,
+            },
+          ]}
+        />
+      </View>
     </View>
   );
 }
@@ -1558,50 +1675,81 @@ const styles = StyleSheet.create({
    * Nothing is smaller here — every word and number is the size it was — only
    * the air between them.
    */
-  content: { padding: 12, gap: 10 },
-  dateHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }, dateHeadText: { flexShrink: 1 }, dateSub: { ...type.small, marginTop: 2 }, headActions: { flexDirection: 'row', alignItems: 'center', gap: 10 }, iconButton: { padding: 4 }, todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 12, paddingVertical: 7 }, todayButtonText: { ...type.small, fontFamily: font.semibold, color: color.primaryInk },
-  topGrid: { flexDirection: 'row', gap: 8 }, scoreCard: { flex: 1, padding: 12, minHeight: 112 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 4 }, scoreValue: { ...type.metric, color: color.primary }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 3 },
+  content: { paddingHorizontal: 12, paddingVertical: 0 },
+  /** A small, even rhythm keeps the home sections distinct without card-sized gaps. */
+  screenSections: { gap: 6 },
+  /**
+   * The page's controls, on the week's line — see `WeekStrip`'s `actions`.
+   * Sized to that line rather than to a header of their own: the week's label
+   * and its count are 12pt, and a 36pt button beside them made the line a
+   * header again.
+   */
+  iconButton: { padding: 2 },
+  todayButton: { borderWidth: hairline.borderWidth, borderColor: color.primary, borderRadius: radius.full, paddingHorizontal: 8, paddingVertical: 2 },
+  todayButtonText: { ...type.small, fontSize: 11, lineHeight: 16, fontFamily: font.semibold, color: color.primaryInk },
+  /**
+   * The box the day's measures sit in.
+   *
+   * Sunk rather than white, and that is the whole trick: the cards inside it
+   * are the app's ordinary white, and white on a sunk ground is an object
+   * where white on white is a hairline. The page keeps its own near-white, so
+   * the three tones read as page, group, card — outermost quietest.
+   */
+  group: {
+    padding: 10,
+    gap: 8,
+    borderRadius: radius.xl,
+    backgroundColor: color.sunken,
+  },
+  topGrid: { flexDirection: 'row', gap: 8 }, scoreCard: { flex: 1, padding: 12, minHeight: 112 }, scoreHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }, scoreLine: { flexDirection: 'row', alignItems: 'baseline', marginTop: 4 }, scoreValue: { ...type.metric, color: color.primary }, readyValue: { color: color.ink }, scoreOff: { color: color.inkFaint }, scoreDenom: { ...type.unit }, scoreCaption: { ...type.small, fontSize: 11, marginTop: 3 },
   due: { color: color.overdue },
   kindDue: { color: color.overdue },
-  half: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
-  halfLabel: { ...type.small, fontSize: 10, color: color.inkFaint, width: 56 },
-  halfTrack: { flex: 1, height: 4, borderRadius: radius.full, backgroundColor: color.line, overflow: 'hidden' },
-  halfFill: { height: 4, borderRadius: radius.full },
-  halfValue: { ...type.small, fontSize: 10, fontFamily: font.semibold, width: 20, textAlign: 'right' },
-  metricsCard: { padding: 12, gap: 8 }, sectionHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }, sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' }, metrics: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: hairline.borderWidth, borderTopColor: color.line }, metric: { width: '50%', paddingTop: 8, gap: 1 }, metricLabel: { ...type.eyebrow, fontSize: 10 }, metricValue: { ...type.body, fontFamily: font.semibold, fontSize: 16 }, waterAdd: { alignSelf: 'flex-start', paddingVertical: 2 }, waterAddText: { ...type.small, fontFamily: font.semibold, fontSize: 11, color: color.water },
+  half: { marginTop: 6, gap: 3 },
+  halfHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 },
+  halfLabel: { ...type.small, fontSize: 10, color: color.inkFaint },
+  halfTrack: { height: 6, borderRadius: radius.full, backgroundColor: color.line, overflow: 'hidden' },
+  halfFill: { height: 6, borderRadius: radius.full },
+  halfValue: { ...type.small, fontSize: 10, fontFamily: font.semibold, color: color.ink },
+  /** One word for where the measure sits — see `band`. */
+  driftBand: { ...type.small, fontSize: 10, fontFamily: font.semibold },
+  /** Your own fortnight, as a tick at the middle of the track. */
+  driftMid: { position: 'absolute', left: '50%', width: 1, top: 0, bottom: 0, backgroundColor: color.inkFaint },
+  sectionCount: { ...type.small, fontSize: 11, textAlign: 'right' },
+  quickVitals: { flexDirection: 'row', gap: 8, marginVertical: 4 },
+  quickVital: { flex: 1, alignItems: 'center', gap: 2, paddingHorizontal: 6, paddingVertical: 10, borderRadius: radius.lg, backgroundColor: color.card, ...hairline },
+  quickVitalLabel: { fontSize: 14, lineHeight: 18 },
+  quickVitalValue: { ...type.small, fontSize: 15, lineHeight: 19, fontFamily: font.bold, color: color.ink },
+  /** The drop-down under the tiles: rows of a date and its reading. */
+  vitalDrop: { backgroundColor: color.card, borderRadius: radius.lg, paddingHorizontal: 12, paddingVertical: 2 },
+  vitalDropRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 7, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line },
+  vitalDropDate: { ...type.small, fontSize: 12, color: color.inkSoft },
+  vitalDropValue: { ...type.small, fontSize: 12.5, fontFamily: font.semibold },
+  addWaterButton: { marginTop: 10, paddingVertical: 12, borderRadius: radius.md, alignItems: 'center', backgroundColor: color.primarySoft },
+  addWaterButtonText: { ...type.button, fontSize: 14, color: color.primaryInk },
   eventRoutine: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.full, borderWidth: hairline.borderWidth, borderColor: color.line, paddingVertical: 1, paddingHorizontal: 7 },
   eventRoutineText: { ...type.small, fontSize: 11, color: color.inkSoft },
   captureCard: { padding: 12, gap: 8 }, chips: { gap: 8 }, chip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: hairline.borderWidth, borderColor: color.line, borderRadius: radius.full, paddingVertical: 7, paddingHorizontal: 12 }, chipOn: { backgroundColor: color.primary, borderColor: color.primary }, chipText: { ...type.small, fontFamily: font.semibold, fontSize: 12 }, chipTextOn: { color: color.onAccent },
-  /* Outlined, never filled — a tag's colour belongs to its word everywhere in
-     the app, and a solid chip here would be the one place that breaks. That
-     also keeps it visibly a different axis from the filled kind chips above. */
-  tagChip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1.5, borderColor: color.line, borderRadius: radius.full, paddingVertical: 6, paddingHorizontal: 10 },
-  tagChipText: { ...type.small, fontSize: 12 },
-  tagChipTextOn: { fontFamily: font.semibold },
-  /* Names the row under it, in the same voice as the category picker's own
-     label — two unlabelled rows of chips would be two controls with no way to
-     tell which axis either one is. */
+  /* Names the row under it, in the same voice as the filing control's own
+     labels above — two unlabelled rows of chips would be two controls with no
+     way to tell which axis either one is. */
   rowLabel: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, marginBottom: -6 },
-  /** The window the list runs over: three chips and the calendar, on one row. */
-  whenRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  whenChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+  rangeToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  rangeSegment: { flexDirection: 'row', alignItems: 'center', padding: 4, borderRadius: radius.full, backgroundColor: color.sunken },
+  rangeOption: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: radius.full },
+  rangeOptionActive: { backgroundColor: color.card, ...hairline },
+  rangeOptionText: { ...type.small, fontSize: 12, color: color.inkSoft },
+  rangeOptionTextActive: { color: color.ink, fontFamily: font.semibold },
+  rangeActions: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 0 },
+  rangeCount: { ...type.small, fontSize: 12, color: color.inkFaint },
+  filterSign: {
+    width: 34,
+    height: 34,
     borderRadius: radius.full,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
     backgroundColor: color.card,
-  },
-  whenChipOn: { borderColor: color.primary, backgroundColor: color.primaryFixed },
-  whenChipText: { ...type.small, fontSize: 12, color: color.inkSoft },
-  whenChipTextOn: { fontFamily: font.semibold, color: color.primaryInk },
-  /** The filter sign in the card's bottom corner, and the dot it wears. */
-  filterSign: {
-    marginLeft: 'auto',
-    padding: 6,
-    borderRadius: radius.full,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   filterDot: {
     position: 'absolute',
@@ -1621,12 +1769,35 @@ const styles = StyleSheet.create({
     backgroundColor: color.primaryFixed,
   },
   seeAllText: { ...type.small, fontSize: 12, fontFamily: font.semibold, color: color.primaryInk },
-  historyEmpty: { ...type.small, color: color.inkFaint, paddingVertical: 6 },
-  feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primaryInk }, emptyCard: { padding: 14 }, feedCard: { overflow: 'hidden' }, event: { flexDirection: 'row', paddingHorizontal: 12 }, /** A row is a control now, so it answers a finger landing on it. */ eventPressed: { opacity: 0.6 }, /** The row being looked at, lifted off the ones around it. */ eventPicked: { backgroundColor: color.sunken }, /* The time, the node and the line all hang off the body's top padding:
+  feedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }, feedTitle: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }, feedHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 10 }, showAll: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.primaryInk }, emptyCard: { padding: 14 }, feedCard: { overflow: 'hidden' }, /* The rail hugs the page's own margin. The column used to sit 12 in from
+     the edge on top of the page's 12, which put the circles a thumb's width
+     into the page and left the words starting near the middle of a phone.
+     Nothing else on the screen is inset twice. */
+  event: { flexDirection: 'row', paddingLeft: 0, paddingRight: 12 }, /** A row is a control now, so it answers a finger landing on it. */ eventPressed: { opacity: 0.6 }, /** The row being looked at, lifted off the ones around it. */ eventPicked: { backgroundColor: color.sunken }, /* The time, the node and the line all hang off the body's top padding:
      move one and the dot stops sitting on the first line of its own row. */
   /** The row's margin: the clock, and the way in once the row is picked up. */
-  eventWhen: { width: 44, alignItems: 'flex-start' },
-  eventTime: { ...type.small, paddingTop: 11, fontSize: 12 }, spine: { width: 18, alignItems: 'center' }, /** The box that closes a claim, sat where the dot sits on every other row. */ tick: { marginTop: 9 }, tickOn: { opacity: 0.6 }, spineLine: { position: 'absolute', top: 15, bottom: 0, width: hairline.borderWidth, backgroundColor: color.line }, node: { width: 8, height: 8, borderRadius: radius.full, marginTop: 13 }, eventBody: { flex: 1, paddingVertical: 8, paddingLeft: 9, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line }, eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 2, fontSize: 12 }, /** The way into the sheet, sized to the time column it sits under. */ eventEdit: { alignItems: 'center', alignSelf: 'stretch', marginTop: 7, paddingHorizontal: 6, paddingVertical: 4, borderRadius: radius.full, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line }, eventEditOn: { opacity: 0.6 }, eventEditText: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.ink }, /** A line written by hand about the record, quieter than the record itself. */ eventAside: { ...type.small, marginTop: 2, fontSize: 12, color: color.inkSoft }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
+  eventWhen: { width: 38, alignItems: 'center', alignSelf: 'stretch', position: 'relative' },
+  /** A continuous, coloured line begins at a time circle and reaches the next. */
+  timeLine: { position: 'absolute', top: 26, bottom: -8, width: 2, borderRadius: radius.full },
+  eventTime: { ...type.small, width: 32, height: 32, marginTop: 10, borderRadius: radius.full, borderWidth: 2, borderColor: color.primary, backgroundColor: color.card, color: color.ink, fontFamily: font.semibold, fontSize: 9, lineHeight: 28, textAlign: 'center', textAlignVertical: 'center' },
+  /**
+   * How the hour left you, under the clock it belongs to.
+   *
+   * Opaque and capsuled for the same reason the Edit pill in this column is:
+   * the coloured rail runs the height of the row behind everything here, and a
+   * face sitting on it reads as a face with a wire through it.
+   */
+  eventFeels: { marginTop: 4, alignItems: 'center', gap: 1, paddingVertical: 3, borderRadius: radius.full, backgroundColor: color.card },
+  eventFeel: { fontSize: 12, lineHeight: 15 },
+  tickOn: { opacity: 0.6 },
+  eventBody: { flex: 1, paddingVertical: 8, paddingLeft: 8, borderBottomWidth: hairline.borderWidth, borderBottomColor: color.line },
+  eventBodyUnder: { paddingLeft: 30 },
+  eventKind: { ...type.eyebrow, fontSize: 10 }, eventDetail: { ...type.small, marginTop: 2, fontSize: 12 },
+  /** An open row keeps its explicit way in without reintroducing a time column. */
+  eventEdit: { alignItems: 'center', alignSelf: 'stretch', marginTop: 7, paddingHorizontal: 6, paddingVertical: 4, borderRadius: radius.full, backgroundColor: color.card, borderWidth: hairline.borderWidth, borderColor: color.line },
+  eventEditOn: { opacity: 0.6 }, eventEditText: { ...type.small, fontSize: 11, fontFamily: font.semibold, color: color.ink },
+  eventTitleLine: { flexDirection: 'row', alignItems: 'flex-start' }, eventTitleCopy: { flex: 1 }, eventSettle: { marginLeft: 8, paddingTop: 1 },
+  /** A line written by hand about the record, quieter than the record itself. */ eventAside: { ...type.small, marginTop: 2, fontSize: 12, color: color.inkSoft }, closed: { color: color.inkFaint, textDecorationLine: 'line-through' },
   // Above the words now, so the space belongs under it rather than over it.
   /**
    * A row that came out of the one above it — see `nested`.
@@ -1635,7 +1806,7 @@ const styles = StyleSheet.create({
    * a fact about where the row sits, and a box or a bracket around a group
    * would be a second structure drawn over a day that already has one.
    */
-  eventUnder: { paddingLeft: 30, backgroundColor: color.sunken },
+  eventUnder: { backgroundColor: color.sunken },
   eventFrom: { ...type.small, fontSize: 10, color: color.inkFaint, marginTop: 2 },
   eventTags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 3 },
   /**
@@ -1690,8 +1861,6 @@ const styles = StyleSheet.create({
     backgroundColor: color.card,
   },
   eventMapLabelText: { ...type.small, flexShrink: 1, fontSize: 11, fontFamily: font.medium, color: color.ink },
-  eventTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  eventTagText: { ...type.small, fontSize: 11, fontFamily: font.semibold },
   /* A question and its answer read as a pair; the gap is what separates one
      pair from the next, which a blank line inside one <Text> cannot do. */
   /**
@@ -1705,6 +1874,16 @@ const styles = StyleSheet.create({
    */
   entryName: { fontFamily: font.semibold, color: color.primaryInk },
   entryBlocks: { gap: 10 },
+  /**
+   * An entry's own words, a step down from `type.body`.
+   *
+   * The body size is right for a page you read one of; the entries list is
+   * twenty of them under a day's worth of chips, times and headings, and at
+   * 14.5 the words dwarfed everything around them — a two-line answer took
+   * more of the screen than the whole card above it. Smaller, but not small:
+   * it is still the only thing on the row anybody came to read.
+   */
+  eventText: { ...type.body, fontSize: 13, lineHeight: 19 },
   askedLine: { fontFamily: font.semibold, color: color.ink },
   /* The one card on the page that is written rather than recorded, so it is
      tinted rather than white — the palest wash of the accent, which is what

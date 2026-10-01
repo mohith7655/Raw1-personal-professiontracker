@@ -29,9 +29,16 @@ export type Feeling = {
   mood: number | null;
   /** The physical half, when health history reaches this day. */
   body: number | null;
-  /** One line on what the figure is made of. */
-  caption: string;
 };
+
+/*
+ * There was a `caption` here too — one line saying what the figure was made
+ * of, "Mood and body agree" or "Body only — say how you feel" — and an
+ * `agree` flag that carried the same fact for the pill it was printed in.
+ * Both are gone with the sentence they fed: the two meters under the score
+ * show which half is missing and by how much, which is the whole of what the
+ * words were saying, in the place the reader is already looking.
+ */
 
 export function dayFeeling(state: State, date: string = dayKey()): Feeling {
   const feel = feelFor(state, date);
@@ -49,7 +56,7 @@ export function dayFeeling(state: State, date: string = dayKey()): Feeling {
   const body = readiness(state, date)?.score ?? scaled(feel.energy);
 
   if (mood === null && body === null) {
-    return { score: null, mood, body, caption: 'Say how the day felt to score it' };
+    return { score: null, mood, body };
   }
 
   // Whichever half is present carries it alone. Halving a score because the
@@ -57,16 +64,5 @@ export function dayFeeling(state: State, date: string = dayKey()): Feeling {
   const halves = [mood, body].filter((half): half is number => half !== null);
   const score = Math.round(halves.reduce((sum, half) => sum + half, 0) / halves.length);
 
-  if (mood === null) return { score, mood, body, caption: 'Body only — say how you feel' };
-  if (body === null) return { score, mood, body, caption: 'Mood only — no energy or health data' };
-
-  const gap = mood - body;
-  const caption =
-    Math.abs(gap) < 15
-      ? 'Mood and body agree'
-      : gap > 0
-        ? 'Felt better than your body did'
-        : 'Body held up better than the mood';
-
-  return { score, mood, body, caption };
+  return { score, mood, body };
 }

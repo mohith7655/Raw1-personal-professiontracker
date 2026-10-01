@@ -1,26 +1,39 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionPill } from '../components/ActionPill';
+import { PillRow } from '../components/PillRow';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { TagGlyph } from '../components/TagGlyph';
+import { TagWord } from '../components/TagWord';
 import { toast } from '../components/Toast';
-import { Card } from '../components/ui';
+import { Card } from '../components/primitives';
 import { ThreeDotsMenu } from '../components/ThreeDotsMenu';
 import { syncAsks } from '../notify';
 import { actions, getState, useStore } from '../store';
-import { color, font, hairline, lift, radius, type } from '../theme';
+import { color, font, hairline, layout, lift, radius, solid, type } from '../theme';
 import {
   TAG_COLORS,
   TAG_ICONS,
   categoriesOf,
-  hashed,
   isCategory,
   type EntryType,
   type Tag,
 } from '../types';
+import { VoiceField } from '../components/VoiceField';
 
 const DEFAULT_ASK_TIME = '20:00';
 const DEFAULT_ASK_TYPE: EntryType = 'idea';
+
+/** The example an empty journal is shown, drawn exactly as the real thing. */
+const SAMPLE_HEAD: Tag = { id: 'sample:work', label: 'Work', icon: 'box', color: TAG_COLORS[0], kind: 'category' };
+const SAMPLE_LABELS: Tag[] = ['Deep work', 'Meetings'].map((label) => ({
+  id: `sample:${label}`,
+  label,
+  icon: 'tag',
+  color: TAG_COLORS[0],
+  kind: 'tag',
+}));
 
 export function TagsScreen({ onBack }: { onBack: () => void }) {
   const state = useStore();
@@ -61,19 +74,29 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
     const name = label.trim();
     if (!name) return;
 
+    // Said outright rather than left for the store to guess from the icon.
+    // It guesses "category" from a box and "tag" from anything else, which was
+    // harmless while only headings could pick an icon — and even then a
+    // heading given a book came out as a tag.
+    const kind = parentId ? ('tag' as const) : ('category' as const);
+
     if (editing) {
       actions.updateTag(editing.id, {
         label: name,
         icon,
         color: tone,
         parentId: parentId ?? undefined,
+        // Only once it is under something. A label filed nowhere opens in
+        // this form looking like a heading, and saving a rename must not make
+        // it one.
+        ...(parentId ? { kind } : {}),
       });
       toast(`${name} updated`);
       reset();
       return;
     }
 
-    if (actions.addTag(name, icon, tone, parentId ?? undefined) === null) {
+    if (actions.addTag(name, icon, tone, parentId ?? undefined, kind) === null) {
       toast(`You already have a tag called ${name}`);
       return;
     }
@@ -93,6 +116,12 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
   const isSubTag = parentId !== null;
 
   const handleSelectMode = (mode: 'category' | 'tag') => {
+    // A new label starts on the plain tag shape, the one every other way of
+    // making a label gives it — unless an icon has already been picked here.
+    if (!editing) {
+      const leaving = mode === 'tag' ? TAG_ICONS[0] : 'tag';
+      if (icon === leaving) setIcon(mode === 'tag' ? 'tag' : TAG_ICONS[0]);
+    }
     if (mode === 'category') {
       setParentId(null);
     } else {
@@ -129,16 +158,15 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
             </Text>
             <View style={styles.sampleBox}>
               <View style={styles.sampleRow}>
-                <TagGlyph name="box" color={color.primaryInk} size={16} />
-                <Text style={styles.sampleParent}>Work</Text>
+                <TagWord tag={SAMPLE_HEAD} heading size={14} />
                 <View style={styles.tagChip}>
                   <Text style={styles.tagChipText}>Category</Text>
                 </View>
               </View>
-              {['Deep work', 'Meetings'].map((child) => (
-                <View key={child} style={[styles.sampleRow, styles.sampleChild]}>
+              {SAMPLE_LABELS.map((child) => (
+                <View key={child.id} style={[styles.sampleRow, styles.sampleChild]}>
                   <View style={styles.guideLine} />
-                  <Text style={styles.sampleText}>{child}</Text>
+                  <TagWord tag={child} size={13} />
                   <Text style={styles.sampleTagNote}>Tag</Text>
                 </View>
               ))}
@@ -224,19 +252,17 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
                           <Pressable
                             key={candidate.id}
                             onPress={() => setParentId(candidate.id)}
-                            style={[
-                              styles.parentChip,
-                              selected && {
-                                borderColor: candidate.color,
-                                backgroundColor: candidate.color + '14',
-                              },
-                            ]}
+                            style={[styles.parentChip, selected && solid(candidate.color)]}
                           >
-                            <TagGlyph name={candidate.icon} color={candidate.color} size={14} />
+                            <TagGlyph
+                              name={candidate.icon}
+                              color={selected ? color.onAccent : candidate.color}
+                              size={14}
+                            />
                             <Text
                               style={[
                                 styles.parentChipText,
-                                { color: selected ? candidate.color : color.inkSoft },
+                                { color: selected ? color.onAccent : color.inkSoft },
                               ]}
                             >
                               under {candidate.label}
@@ -250,10 +276,12 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
 
               {/* Name Input */}
               <View style={styles.nameContainer}>
-                <View style={[styles.iconBoxPreview, { backgroundColor: tone + '18' }]}>
-                  <TagGlyph name={icon} color={tone} size={18} />
+                {/* What is being made, drawn the way it will be drawn: a
+                    category solid in its colour, a label its bare icon. */}
+                <View style={[styles.iconBoxPreview, !isSubTag && solid(tone)]}>
+                  <TagGlyph name={icon} color={isSubTag ? tone : color.onAccent} size={18} />
                 </View>
-                <TextInput
+                <VoiceField
                   value={label}
                   onChangeText={setLabel}
                   placeholder={parentId ? 'Tag name (e.g. deep work)...' : 'Category name (e.g. Work)...'}
@@ -298,11 +326,10 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
                 </ScrollView>
               </View>
 
-              {/* Icon Swatches — headings only.
-                  A tag is written with a hash and shows no icon anywhere, so
-                  offering one here would be a control that changes nothing a
-                  reader will ever see. */}
-              {!isSubTag && (
+              {/* Icon Swatches — headings and labels alike.
+                  A label wears its icon everywhere it is shown now, beside its
+                  hashed word, so a label with no way to choose one here was a
+                  label stuck with whichever icon the form happened to hold. */}
               <View style={styles.pickerSection}>
                 <Text style={styles.fieldLabel}>ICON</Text>
                 <ScrollView
@@ -317,13 +344,7 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
                       <Pressable
                         key={name}
                         onPress={() => setIcon(name)}
-                        style={[
-                          styles.iconChip,
-                          active && {
-                            borderColor: tone,
-                            backgroundColor: tone + '15',
-                          },
-                        ]}
+                        style={[styles.iconChip, active && { borderColor: tone }]}
                       >
                         <TagGlyph
                           name={name}
@@ -335,23 +356,16 @@ export function TagsScreen({ onBack }: { onBack: () => void }) {
                   })}
                 </ScrollView>
               </View>
-              )}
 
               {/* Form Buttons */}
-              <View style={styles.formActions}>
-                <Pressable onPress={reset} style={styles.cancelBtn}>
-                  <Text style={styles.cancelBtnText}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  onPress={save}
+              <PillRow>
+                <ActionPill kind="cancel" onPress={reset} accessibilityLabel="Cancel" />
+                <ActionPill
                   disabled={!label.trim()}
-                  style={[styles.saveBtn, !label.trim() && styles.saveBtnDisabled]}
-                >
-                  <Text style={styles.saveBtnText}>
-                    {editing ? 'Save Changes' : parentId ? 'Add Tag' : 'Add Category'}
-                  </Text>
-                </Pressable>
-              </View>
+                  onPress={save}
+                  accessibilityLabel={editing ? 'Save changes' : parentId ? 'Add tag' : 'Add category'}
+                />
+              </PillRow>
             </Card>
           ) : (
             <Pressable
@@ -461,20 +475,11 @@ function TagRowItem({
         onPress={onToggle}
       >
         {depth > 0 && <View style={[styles.treeGuideLine, { backgroundColor: tag.color + '60' }]} />}
-        {/* Only the headings wear one. A tag is written with a hash and needs
-            no second mark saying it is a tag. */}
-        {depth === 0 && <TagGlyph name={tag.icon} color={tag.color} size={18} />}
+        {/* Drawn as it is drawn everywhere else, so the manager is where the
+            look of a category and a label is learned: the category a solid
+            pill, the label its icon and hashed word. See `TagWord`. */}
         <View style={styles.rowBody}>
-          <Text
-            style={[
-              styles.rowLabel,
-              depth > 0 ? styles.childLabel : styles.categoryLabel,
-              { color: tag.color },
-            ]}
-            numberOfLines={1}
-          >
-            {depth > 0 ? hashed(tag.label) : tag.label}
-          </Text>
+          <TagWord tag={tag} heading={category} size={14} style={styles.rowWord} />
         </View>
         {summary ? <Text style={styles.rowCountBadge}>{summary}</Text> : null}
         <Text style={[styles.chevron, open && styles.chevronOpen]}>⌄</Text>
@@ -509,7 +514,7 @@ function TagRowItem({
 
       {open && adding && (
         <View style={[styles.addRow, depth > 0 && styles.addRowChildIndent]}>
-          <TextInput
+          <VoiceField
             value={draft}
             onChangeText={setDraft}
             placeholder={`Tag name under ${tag.label}...`}
@@ -518,21 +523,21 @@ function TagRowItem({
             autoCapitalize="none"
             returnKeyType="done"
             onSubmitEditing={addChild}
+            boxed="compact"
+            rowStyle={styles.addField}
             style={styles.addInput}
           />
-          <Pressable
-            onPress={addChild}
+          <ActionPill
             disabled={!draft.trim()}
-            style={[styles.addButton, !draft.trim() && styles.addButtonOff]}
-          >
-            <Text style={styles.addButtonText}>Add Tag</Text>
-          </Pressable>
+            onPress={addChild}
+            accessibilityLabel="Add tag"
+          />
         </View>
       )}
 
       {open && asking && (
         <View style={[styles.addRow, depth > 0 && styles.addRowChildIndent]}>
-          <TextInput
+          <VoiceField
             value={question}
             onChangeText={setQuestion}
             placeholder={`Question under ${tag.label}...`}
@@ -540,15 +545,15 @@ function TagRowItem({
             autoFocus
             returnKeyType="done"
             onSubmitEditing={addQuestion}
+            boxed="compact"
+            rowStyle={styles.addField}
             style={styles.addInput}
           />
-          <Pressable
-            onPress={addQuestion}
+          <ActionPill
             disabled={!question.trim()}
-            style={[styles.addButton, !question.trim() && styles.addButtonOff]}
-          >
-            <Text style={styles.addButtonText}>Add Question</Text>
-          </Pressable>
+            onPress={addQuestion}
+            accessibilityLabel="Add question"
+          />
         </View>
       )}
 
@@ -638,7 +643,7 @@ function AppliesAll({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
               onPress={() => target.kind === 'ask' ? actions.toggleAskLabel(target.id, tag.id) : actions.toggleTagOnEntry({ kind: target.kind, id: target.id }, tag.id)}
               style={({ pressed }) => [
                 styles.targetChip,
-                on && { borderColor: tag.color, backgroundColor: tag.color + '12' },
+                on && { borderColor: tag.color },
                 pressed && styles.pressed,
               ]}
             >
@@ -662,7 +667,7 @@ function AppliesAll({ tag, depth = 0 }: { tag: Tag; depth?: number }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
-  content: { padding: 16, gap: 16 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, paddingBottom: layout.pageGutter, gap: layout.sectionGap },
 
   // List Header
   listHead: {
@@ -689,16 +694,11 @@ const styles = StyleSheet.create({
   sampleBox: { gap: 8, marginTop: 8, paddingLeft: 4 },
   sampleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sampleChild: { paddingLeft: 20, position: 'relative' },
-  sampleParent: { ...type.body, fontFamily: font.semibold },
-  sampleText: { ...type.small, color: color.inkSoft },
   sampleTagNote: { ...type.small, fontSize: 10, color: color.inkFaint },
   tagChip: {
-    backgroundColor: color.primaryFixed,
-    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: radius.sm,
   },
-  tagChipText: { ...type.small, fontSize: 10, fontFamily: font.semibold, color: color.primaryInk },
+  tagChipText: { ...type.small, fontSize: 10, fontFamily: font.semibold, color: color.primary },
   guideLine: {
     position: 'absolute',
     left: 8,
@@ -730,9 +730,8 @@ const styles = StyleSheet.create({
     borderRadius: 1,
   },
   rowBody: { flex: 1 },
-  rowLabel: { ...type.body },
-  categoryLabel: { fontFamily: font.semibold, fontSize: 15 },
-  childLabel: { fontFamily: font.medium, fontSize: 14 },
+  /** Its own width, not the row's: a category's fill ends with its word. */
+  rowWord: { alignSelf: 'flex-start' },
   rowCountBadge: {
     ...type.small,
     fontSize: 11,
@@ -776,26 +775,9 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
   },
   addRowChildIndent: { paddingLeft: 34 },
-  addInput: {
-    ...type.small,
-    flex: 1,
-    color: color.ink,
-    borderRadius: radius.md,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    backgroundColor: color.surface,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  addButton: {
-    backgroundColor: color.primary,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    justifyContent: 'center',
-  },
-  addButtonOff: { backgroundColor: color.inkFaint },
-  addButtonText: { ...type.button, fontSize: 12, color: color.onAccent },
+  addInput: { ...type.small, color: color.ink },
+  /** The add row's field takes the room the pill beside it leaves. */
+  addField: { flex: 1 },
 
   // Applies Container
   appliesContainer: { paddingHorizontal: 16, paddingBottom: 14, gap: 8 },
@@ -814,7 +796,7 @@ const styles = StyleSheet.create({
   targetChipTextActive: { fontFamily: font.semibold },
 
   // Composer / Form Card
-  formCard: { padding: 18, gap: 16, borderRadius: radius.xl },
+  formCard: { padding: layout.pageGutter, gap: layout.sectionGap, borderRadius: radius.xl },
   formHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   formTitle: { ...type.h3, fontSize: 16 },
   closeBtn: { fontSize: 16, color: color.inkFaint, padding: 4 },
@@ -849,7 +831,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
-    backgroundColor: color.surface,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
@@ -867,6 +848,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     backgroundColor: color.surface,
   },
+  /** The icon being chosen, beside the name — filled only for a category. */
   iconBoxPreview: {
     width: 32,
     height: 32,
@@ -922,28 +904,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  // Form Footer Actions
-  formActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  cancelBtn: {
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cancelBtnText: { ...type.button, fontSize: 14, color: color.ink },
-  saveBtn: {
-    flex: 1,
-    backgroundColor: color.primary,
-    borderRadius: radius.lg,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  saveBtnDisabled: { backgroundColor: color.inkFaint },
-  saveBtnText: { ...type.button, fontSize: 14, color: color.onAccent },
 
   // Floating Trigger Button
   newBtnContainer: {

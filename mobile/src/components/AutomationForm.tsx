@@ -1,23 +1,25 @@
+import { EntryFiling } from './EntryFiling';
 import React from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionPill } from './ActionPill';
+import { AfterFiling } from './AfterFiling';
 import { FilterRail } from './FilterRail';
-import { FilingPicker } from './FilingPicker';
+import { PillRow } from './PillRow';
 import { TimeField } from './TimeField';
 import { toast } from './Toast';
-import { chosenCategory, makeLabel, offeredTags, withCategory } from '../lib/filing';
+import { chosenCategory, isFiled } from '../lib/filing';
 import { actions, useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, layout, radius, type } from '../theme';
 import {
   AUTOMATION_MEASURES,
   MEASURE_LABEL,
-  categoriesOf,
-  tagsIn,
   type Automation,
   type AutomationMeasure,
   type AutomationWhen,
   type EntryType,
 } from '../types';
+import { VoiceField } from './VoiceField';
 
 /**
  * Writing a rule: WHEN something is so, THEN record this.
@@ -112,6 +114,13 @@ export function AutomationForm({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.root}
       >
+        {/* Filing first, above even the title, and everything under it faded
+            until it is filed — see `AfterFiling`. */}
+        <View style={styles.filing}>
+          <EntryFiling tagIds={tagIds} onChange={setTagIds} />
+        </View>
+
+        <AfterFiling filed={isFiled(state, tagIds)} style={styles.rest}>
         <View style={styles.head}>
           <Text style={type.h3}>{editing ? 'Edit automation' : 'New automation'}</Text>
           <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
@@ -131,12 +140,13 @@ export function AutomationForm({
           </Text>
 
           <Text style={styles.eyebrow}>WHAT TO CALL IT</Text>
-          <TextInput
+          <VoiceField
             value={label}
             onChangeText={setLabel}
             placeholder="e.g. Long walk"
             placeholderTextColor={color.inkFaint}
             accessibilityLabel="What to call this automation"
+            boxed
             style={styles.input}
           />
 
@@ -221,7 +231,7 @@ export function AutomationForm({
             })}
           </View>
 
-          <TextInput
+          <VoiceField
             value={text}
             onChangeText={setText}
             multiline
@@ -230,6 +240,7 @@ export function AutomationForm({
             }
             placeholderTextColor={color.inkFaint}
             accessibilityLabel={doing === 'entry' ? 'What the entry says' : 'The question to ask'}
+            boxed
             style={[styles.input, styles.multiline]}
           />
           {doing === 'entry' && (
@@ -263,20 +274,7 @@ export function AutomationForm({
             </>
           )}
 
-          <Text style={styles.eyebrow}>AND FILES UNDER</Text>
-          <FilingPicker
-            categories={categoriesOf(tagsIn(state.tags, 'question'))}
-            tags={offeredTags(tagsIn(state.tags, 'question'))}
-            categoryId={categoryId}
-            tagIds={tagIds}
-            onCreateTag={(label) => makeLabel(label, categoryId)}
-            onCategory={(next) => setTagIds(withCategory(state, tagIds, next))}
-            onToggleTag={(tagId) =>
-              setTagIds((current) =>
-                current.includes(tagId) ? current.filter((id) => id !== tagId) : [...current, tagId],
-              )
-            }
-          />
+
 
           {/* The second of the two passes. Left blank, a rule is decided the
               moment its condition is true; given an hour, it waits until then,
@@ -296,27 +294,29 @@ export function AutomationForm({
         </ScrollView>
 
         <View style={[styles.foot, { paddingBottom: insets.bottom + 14 }]}>
-          <Pressable
-            onPress={save}
-            disabled={!ready}
-            accessibilityRole="button"
-            style={[styles.primary, !ready && styles.primaryOff]}
-          >
-            <Text style={styles.primaryText}>
-              {!label.trim()
-                ? 'Name this rule'
-                : !text.trim()
-                  ? doing === 'entry'
-                    ? 'Say what it files'
-                    : 'Write the question'
-                  : needsValue && !value.trim()
-                    ? 'Give it a number'
-                    : editing
-                      ? 'Save changes'
-                      : 'Add Automation'}
-            </Text>
-          </Pressable>
+          {/* What is still missing, said beside the tick rather than on it —
+              the button is the same tick every sheet ends on, and a tick
+              cannot say "name this rule". Gone once there is nothing missing. */}
+          <PillRow style={styles.footRow}>
+            {!ready && (
+              <Text style={styles.missing}>
+                {!label.trim()
+                  ? 'Name this rule'
+                  : !text.trim()
+                    ? doing === 'entry'
+                      ? 'Say what it files'
+                      : 'Write the question'
+                    : 'Give it a number'}
+              </Text>
+            )}
+            <ActionPill
+              disabled={!ready}
+              onPress={save}
+              accessibilityLabel={editing ? 'Save changes' : 'Add Automation'}
+            />
+          </PillRow>
         </View>
+        </AfterFiling>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -324,30 +324,26 @@ export function AutomationForm({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
+  /** The filing, standing where the header's top edge used to. */
+  filing: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop },
+  /** The header, the rule and its foot: everything that waits on filing. */
+  rest: { flex: 1 },
   head: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingTop: 54,
-    paddingBottom: 12,
+    paddingHorizontal: layout.pageGutter,
+    paddingTop: layout.controlGap,
+    paddingBottom: layout.controlGap,
     borderBottomWidth: hairline.borderWidth,
     borderBottomColor: color.line,
   },
   close: { ...type.body, color: color.inkSoft, fontSize: 18 },
   scroll: { flex: 1 },
-  content: { padding: 18, gap: 10, paddingBottom: 40 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, gap: layout.controlGap, paddingBottom: layout.pageGutter },
   blurb: { ...type.small, color: color.inkSoft, marginBottom: 4 },
   eyebrow: { ...type.eyebrow, fontSize: 10, color: color.inkFaint, marginTop: 10 },
-  input: {
-    ...type.body,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.md,
-    backgroundColor: color.card,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
+  input: { ...type.body, color: color.ink },
   multiline: { minHeight: 68, textAlignVertical: 'top' },
   hint: { ...type.small, fontSize: 11, color: color.inkFaint },
   testRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
@@ -379,12 +375,7 @@ const styles = StyleSheet.create({
     borderTopColor: color.line,
     backgroundColor: color.card,
   },
-  primary: {
-    borderRadius: radius.full,
-    backgroundColor: color.primary,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  primaryOff: { opacity: 0.45 },
-  primaryText: { ...type.body, fontFamily: font.semibold, color: color.surface },
+  /** The foot's own padding already spaces it from the hairline above. */
+  footRow: { paddingTop: 0 },
+  missing: { ...type.small, color: color.inkSoft },
 });

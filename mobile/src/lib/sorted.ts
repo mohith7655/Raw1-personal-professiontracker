@@ -21,15 +21,15 @@ import type { Dated, Tag } from '../types';
  * because it was started by somebody saying the word "meeting" and nothing
  * else. A paragraph that already says who it was with and when it is owed has
  * answered both, and asking anyway is the app not listening. So nothing is
- * asked twice: the only question left standing is where to file it, which is
- * the one thing a paragraph never says.
+ * asked twice — the filing included, which the picker above the list has
+ * been showing since the batch appeared, and is not asked for out loud.
  *
  * The exception is a deadline that was plainly meant and could not be pinned
  * down — "by the end of the week". That is genuinely missing rather than
  * merely unsaid, and an undated task somebody believes they dated is the one
  * failure worth a follow-up question.
  *
- * ── Why the filing is asked once for all of them ────────────────────────
+ * ── Why the filing is chosen once for all of them ───────────────────────
  * Because it came out of one sentence about one thing that happened. A
  * meeting, the two tasks it left and the app it pointed at all belong under
  * the same heading — that shared filing is the only thing in the journal
@@ -134,8 +134,6 @@ export type Asking =
   | { of: 'review' }
   /** When one particular task is owed. */
   | { of: 'due'; item: Segment }
-  | { of: 'category' }
-  | { of: 'tags' }
   | null;
 
 export function asking(sorted: Sorted): Asking {
@@ -143,8 +141,8 @@ export function asking(sorted: Sorted): Asking {
   if (!sorted.reviewed) return { of: 'review' };
   const owed = owedDeadlines(sorted)[0];
   if (owed) return { of: 'due', item: owed };
-  if (!sorted.categoryId) return { of: 'category' };
-  if (sorted.tagIds.length === 0) return { of: 'tags' };
+  // Not the filing: the picker above the list has been showing it all along,
+  // and asking for it out loud as well was asking twice. See `blocking`.
   return null;
 }
 
@@ -216,10 +214,6 @@ export function question(sorted: Sorted, ask: Asking): string {
       return `I got ${countLine(sorted.items)}. Shall I file that?`;
     case 'due':
       return `When is "${ask.item.text}" owed?`;
-    case 'category':
-      return 'Which category does all this go under?';
-    case 'tags':
-      return 'And which tags?';
     default:
       return '';
   }
@@ -236,10 +230,6 @@ export function nudge(ask: Asking): string {
   switch (ask?.of) {
     case 'due':
       return 'A day, or an hour — or say no deadline.';
-    case 'category':
-      return 'It needs a category. Say one, or pick one below.';
-    case 'tags':
-      return 'At least one tag. Say it, or tap one.';
     default:
       return 'Shall I file that?';
   }
@@ -353,14 +343,11 @@ function spokenHour(words: string): string | undefined {
 /**
  * Why this cannot be filed yet, in the words it would be said in.
  *
- * Null when it can. The same rule every other door into the journal now
- * follows: a category and at least one label, or it does not go in — see
- * `lib/intake`.
+ * Null when it can. Only an empty batch is refused: the filing is whatever the
+ * picker holds, and nothing is allowed — the same rule as `lib/intake`.
  */
 export function blocking(sorted: Sorted): string | null {
   if (sorted.items.length === 0) return 'There is nothing to file.';
-  if (!sorted.categoryId) return 'It still needs a category.';
-  if (sorted.tagIds.length === 0) return 'It still needs at least one tag.';
   return null;
 }
 
@@ -437,7 +424,7 @@ export const owedAt = (sorted: Sorted, id: string, owed: Dated): Sorted => ({
 });
 
 /**
- * Everybody the paragraph named, for the filing question to offer.
+ * Everybody the paragraph named, for the chips beside the filing picker.
  *
  * "I had a meeting with Mohith about the web app changes" says who was there
  * as plainly as the intake's own question does, and the batch had nowhere to
@@ -472,8 +459,10 @@ export function peopleNamed(sorted: Sorted): string[] {
 
 export function withCategory(sorted: Sorted, categoryId: string | undefined): Sorted {
   if (categoryId === sorted.categoryId) return sorted;
-  // A label only means anything under its own heading, so it goes with it.
-  return { ...sorted, categoryId, tagIds: [] };
+  // A label only means anything under its own heading, so it goes with it —
+  // unless there was no heading yet, and it was simply picked first. See
+  // `withCategory` in `lib/intake`.
+  return { ...sorted, categoryId, tagIds: sorted.categoryId ? [] : sorted.tagIds };
 }
 
 export const toggleTag = (sorted: Sorted, tagId: string): Sorted => ({

@@ -77,24 +77,33 @@ const MEAL_TIME: Record<MealKind, string> = {
 };
 
 /**
- * Moves a filed entry onto another day, keeping the clock it already has.
+ * Moves a filed entry onto another day, and onto a given minute if one is said.
  *
  * The splitter dates everything relative to today, because that is what a live
  * recording means. An answer given to a question from a day you are looking
- * back at has to land on that day instead — but only the day: if the words
- * said "I had lunch at one", the model's one o'clock is better than anything
- * this could substitute for it.
+ * back at has to land on that day instead.
+ *
+ * The minute used to be left alone, on the argument that "I had lunch at one"
+ * gave the model a better hour than anything here could. But the answer that
+ * comes through here is one the voice sheet showed "When was this?" for, set
+ * to a minute on screen — and a record filed at a different minute from the
+ * one the screen said is the screen being wrong. Without a `time`, the clock
+ * the entry already had is kept, as before.
  */
-export function restamp(entry: SpokenEntry, date: string): SpokenEntry {
-  if (entry.date === date) return entry;
+export function restamp(entry: SpokenEntry, date: string, time?: string): SpokenEntry {
+  if (entry.date === date && !time) return entry;
   if (entry.type === 'idea' || entry.type === 'task') {
     // These carry an epoch rather than a clock string, so the day has to be
-    // rebuilt around the hour the entry already had.
+    // rebuilt around the hour — the one given, or the one it already had.
     const had = new Date(entry.ts);
-    const time = `${String(had.getHours()).padStart(2, '0')}:${String(had.getMinutes()).padStart(2, '0')}`;
-    return { ...entry, date, ts: epochAt(date, time) };
+    const hour =
+      time ??
+      `${String(had.getHours()).padStart(2, '0')}:${String(had.getMinutes()).padStart(2, '0')}`;
+    return { ...entry, date, ts: epochAt(date, hour) };
   }
-  return { ...entry, date };
+  // A night and a feeling belong to a day, and have no minute to move.
+  if (entry.type === 'sleep' || entry.type === 'emotion') return { ...entry, date };
+  return { ...entry, date, ...(time ? { time } : {}) };
 }
 
 /**

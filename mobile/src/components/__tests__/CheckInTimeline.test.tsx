@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { actions, getState, unloadStore, useStore } from '../../store';
 import { CheckInTimeline } from '../CheckInTimeline';
+import { CHECK_IN_STATUS_ICON } from '../../lib/checkInStatus';
 import type { CheckPoint } from '../../lib/prompts';
 import {
   DEFAULT_BREAKS,
@@ -174,9 +175,10 @@ describe('the bar, gathered by what each stretch is for', () => {
     await openWith(MEALS);
 
     // The row is named for the routine that owns it — see `rowOwner` — and
-    // named once, whatever the three bars on it are individually called.
+    // named once, whatever the three bars on it are individually called. The
+    // name is spoken rather than printed: the column holds the glyph now.
     const rows = within(screen.getByTestId('day-icons', { includeHiddenElements: true }));
-    expect(rows.queryAllByText('Workday', { includeHiddenElements: true })).toHaveLength(1);
+    expect(rows.queryAllByLabelText('Workday', { includeHiddenElements: true })).toHaveLength(1);
     for (const gone of ['Breakfast', 'Lunch', 'Dinner']) {
       expect(rows.queryByText(gone, { includeHiddenElements: true })).not.toBeOnTheScreen();
     }
@@ -229,9 +231,9 @@ describe('the bar, gathered by what each stretch is for', () => {
     expect(screen.getByLabelText(/Dinner, 12:15 to 12:30/)).toBeOnTheScreen();
 
     // Two rows, one name: the second is a continuation of the same routine's
-    // row, and repeating the word would read as a second routine.
+    // row, and naming it again would read as a second routine.
     const rows = within(screen.getByTestId('day-icons', { includeHiddenElements: true }));
-    expect(rows.queryAllByText('Workday', { includeHiddenElements: true })).toHaveLength(1);
+    expect(rows.queryAllByLabelText('Workday', { includeHiddenElements: true })).toHaveLength(1);
   });
 });
 
@@ -397,15 +399,7 @@ describe('correcting the hours of a night', () => {
   });
 });
 
-/**
- * Where the night files, under a heading like everything else.
- *
- * It was a flat rail of every tag in the journal with the headings mixed in
- * among them — so a night could be filed under "Health" and under "Sleep" with
- * nothing saying that one of those is the shelf the other sits on, and it read
- * back beside answers that had been filed properly as though the two meant the
- * same thing.
- */
+/** Sleep always has one filing: Health / Sleep. */
 describe('filing a night', () => {
   beforeEach(() => {
     unloadStore();
@@ -436,8 +430,8 @@ describe('filing a night', () => {
   };
 
   const openFiling = async () => {
-    const health = actions.addTag('Health', 'box', '#111')!;
-    const sleep = actions.addTag('Sleep', 'tag', '#222', health.id)!;
+    const health = actions.addTag('Health', 'heart', '#111', undefined, 'category')!;
+    const sleep = actions.addTag('Sleep', 'tag', '#222', health.id, 'tag')!;
     actions.logSleep(8.3, 1.9, TUESDAY);
     await render(<Card />);
     await fireEvent.press(screen.getByLabelText(/^Slept 8h 18m/));
@@ -446,98 +440,14 @@ describe('filing a night', () => {
 
   const filedOn = () => getState().nights.find((n) => n.date === TUESDAY)?.feel?.tagIds ?? [];
 
-  it('asks for the heading first, and offers the labels under it', async () => {
+  it('shows the fixed Health / Sleep filing without asking the user to choose it', async () => {
     const { health, sleep } = await openFiling();
 
-    await fireEvent.press(screen.getByLabelText('Category Health'));
-    expect(filedOn()).toEqual([health.id]);
-
-    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
-    expect(filedOn()).toContain(sleep.id);
-  });
-
-  it('does not offer a heading among the labels it is a heading for', async () => {
-    await openFiling();
-
-    // The old rail drew both kinds identically, which is what made "Health"
-    // and "Sleep" read as the same kind of thing.
-    expect(screen.queryByLabelText('Tag Health')).not.toBeOnTheScreen();
-  });
-
-  it('drops the TAGS caption once a label answers it', async () => {
-    const { health } = await openFiling();
-    await fireEvent.press(screen.getByLabelText('Category Health'));
-
-    expect(screen.getByText('TAGS')).toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
-
-    // A word reading TAGS in front of a tag is the row captioning itself —
-    // the same rule the heading beside it already followed.
-    expect(screen.queryByText('TAGS')).not.toBeOnTheScreen();
-    expect(filedOn()).toContain(health.id);
-  });
-
-  it('lifts a chosen label out of the list it was chosen from', async () => {
-    const { sleep } = await openFiling();
-    await fireEvent.press(screen.getByLabelText('Category Health'));
-    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
-
-    // One of it, not two: it is drawn beside the heading now and the rail
-    // below offers only what is still unpicked.
-    const chip = screen.getByLabelText('Tag Sleep');
-    // And it is the chip rather than the rail's word — the ✕ is what a chosen
-    // label carries and an offered one does not. Left in the rail it was a
-    // word tinted slightly differently somewhere in a horizontal scroller.
-    expect(within(chip).getByText('✕')).toBeOnTheScreen();
-    expect(filedOn()).toContain(sleep.id);
-  });
-
-  it('takes it off again when the chip is pressed', async () => {
-    await openFiling();
-    await fireEvent.press(screen.getByLabelText('Category Health'));
-    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
-    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
-
-    // Pressing it is the only edit left once it is chosen, so it has to undo.
-    expect(filedOn()).not.toContain(getState().tags.find((t) => t.label === 'Sleep')?.id);
-    expect(screen.getByText('TAGS')).toBeOnTheScreen();
-  });
-
-  it('drops the list to pick from below the ones already picked', async () => {
-    await openFiling();
-    await fireEvent.press(screen.getByLabelText('Category Health'));
-
-    // Nothing chosen: the list shares the heading's row, which is where it
-    // belongs while there is room for it.
-    const beside = screen.getByLabelText('Tag Sleep');
-    expect(within(screen.getByTestId('filing-lane')).queryByLabelText('Tag Sleep')).toBe(beside);
-
-    await fireEvent.press(screen.getByLabelText('Tag Sleep'));
-    actions.addTag('Movement', 'tag', '#333', getState().tags.find((t) => t.label === 'Health')!.id);
-
-    // Chosen: the list shuts behind a ＋ rather than staying live under the
-    // thumb — see `railOpen`. A second label is asked for once.
-    expect(screen.queryByLabelText('Tag Movement')).not.toBeOnTheScreen();
-    // The tag was made after the last render, so the ＋ is still drawn against
-    // a list of nothing until the store's change lands.
-    await waitFor(() => expect(screen.getByLabelText('Add another tag')).toBeEnabled());
-    await fireEvent.press(screen.getByLabelText('Add another tag'));
-
-    // Open again, and now under the answers rather than beside the heading:
-    // left on the same line, two chips leave the list a few points wide at the
-    // right-hand edge — a scroller showing one clipped letter.
-    await waitFor(() =>
-      expect(within(screen.getByTestId('filing-lane')).queryByLabelText('Tag Movement')).toBeNull(),
-    );
-    expect(screen.getByLabelText('Tag Movement')).toBeOnTheScreen();
-  });
-
-  it('files it on the night, not on the day', async () => {
-    const { health } = await openFiling();
-    await fireEvent.press(screen.getByLabelText('Category Health'));
-
-    expect(filedOn()).toEqual([health.id]);
+    expect(screen.getByLabelText('Category Health')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Filed under Sleep')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Categories')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Clear the category Health')).not.toBeOnTheScreen();
+    expect(filedOn()).toEqual([health.id, sleep.id]);
     expect(getState().feels[TUESDAY]).toBeUndefined();
   });
 });
@@ -581,15 +491,17 @@ describe('where the night is written', () => {
     expect(rows.getByLabelText(/^Slept 8h 18m/)).toBeOnTheScreen();
   });
 
-  it('opens the two scales where the note was pressed', async () => {
+  it('opens the two scales under the chart, outside the canvas that scrolls', async () => {
     await withNight();
 
     const rows = within(screen.getByTestId('day-icons', { includeHiddenElements: true }));
     await fireEvent.press(rows.getByLabelText(/^Slept 8h 18m/));
 
-    // Under the note, not somewhere else on the card: a panel that opens away
-    // from what was pressed reads as a second, unrelated thing appearing.
-    expect(rows.getByLabelText('Mood: Great')).toBeOnTheScreen();
+    // Not inside the sideways canvas the note lives in. There the panel was as
+    // wide as a zoomed day, half off screen, and its category row swelled into
+    // a slab that hid both scales — see `renderNightFeel`.
+    expect(screen.getByLabelText('Mood: Great')).toBeOnTheScreen();
+    expect(rows.queryByLabelText('Mood: Great')).not.toBeOnTheScreen();
   });
 });
 
@@ -767,7 +679,7 @@ describe('the ledger under the bars', () => {
       />,
     );
 
-  it('tallies what is answered, what is not, and what is still coming', async () => {
+  it('lists only what is still unanswered', async () => {
     await draw(
       marked([
         { key: 'a', label: 'Slept', status: 'done' },
@@ -777,58 +689,41 @@ describe('the ledger under the bars', () => {
       ]),
     );
 
-    expect(
-      screen.getByLabelText('2 answered, 1 unanswered, 1 still to come today.'),
-    ).toBeOnTheScreen();
+    // The owner's call: what the day still owes, and nothing else. What is
+    // coming is on the rail already, and what is answered needs nothing.
+    expect(screen.getByText('STILL UNANSWERED')).toBeOnTheScreen();
+    expect(screen.getByText('Missed one')).toBeOnTheScreen();
+    expect(screen.queryByText('Slept')).not.toBeOnTheScreen();
+    expect(screen.queryByText('Later')).not.toBeOnTheScreen();
   });
 
   /**
    * One legend, read the same way twice.
    *
-   * The tally counts three states and the rail draws marks for the same
-   * points, and the two used to disagree: `missed` and `overdue` are one
-   * number in the tally and were two colours on the line, `now` is counted as
-   * still-to-come and was drawn in a fourth colour of its own. So a question
-   * counted red an inch below could be amber on the rail, against no legend at
-   * all.
+   * The list under the rail sorts points into three states and the rail
+   * draws marks for the same points, and the two used to disagree: `missed`
+   * and `overdue` are one state in the list and were two colours on the line,
+   * `now` is still-to-come and was drawn in a fourth colour of its own. So a
+   * question listed as unanswered could be amber on the rail, against no
+   * legend at all.
    */
   const GREEN = '#047857';
   const RED = '#dc2626';
   const GREY = '#6b7280';
 
-  /** The colour of one tally segment's number, found by what it counts. */
-  const tallyTint = (n: number, label: string) => {
-    const seg = screen.getByLabelText(`Show the ${n} ${label}`);
-    return StyleSheet.flatten(within(seg).getByText(String(n)).props.style)?.color;
-  };
+  it('marks each row with its state, between the hour and the question', async () => {
+    await draw(marked([{ key: 'c', label: 'Missed one', at: 9 * 60, time: '09:00', status: 'overdue' }]));
 
-  it('colours the three counts green, red and grey', async () => {
-    await draw(
-      marked([
-        { key: 'a', label: 'Slept', status: 'done' },
-        { key: 'c', label: 'Missed one', status: 'overdue' },
-        { key: 'd', label: 'Later', at: 19 * 60, time: '19:00', status: 'ahead' },
-      ]),
-    );
-
-    expect(tallyTint(1, 'answered')).toBe(GREEN);
-    expect(tallyTint(1, 'unanswered')).toBe(RED);
-    expect(tallyTint(1, 'to come')).toBe(GREY);
+    const row = screen.getByLabelText('09:00, Missed one. 1 question, not answered.');
+    const words = within(row)
+      .getAllByText(/.+/)
+      .map((node) => node.props.children);
+    expect(words).toEqual(['09:00', CHECK_IN_STATUS_ICON.unanswered, 'Missed one']);
   });
 
-  it('colours a count of nothing like any other count', async () => {
-    // The three words are the legend for the rail above them, so a segment
-    // that greys itself out whenever it is empty is a legend missing an entry
-    // exactly when the reader is looking for it.
-    await draw(marked([{ key: 'c', label: 'Missed one', status: 'overdue' }]));
-
-    expect(tallyTint(0, 'answered')).toBe(GREEN);
-    expect(tallyTint(0, 'to come')).toBe(GREY);
-  });
-
-  it('gives the two kinds of behind one colour, the way the tally counts them', async () => {
-    // `missed` was amber and `overdue` red, while the tally has only ever had
-    // one number for the pair of them.
+  it('gives the two kinds of behind one colour, the way the list counts them', async () => {
+    // `missed` was amber and `overdue` red, while the list has only ever had
+    // one state for the pair of them.
     await draw(
       marked([
         { key: 'a', label: 'An hour ago', status: 'missed' },
@@ -921,17 +816,17 @@ describe('the ledger under the bars', () => {
     });
   });
 
-  it('names what is coming and the hour it is projected for', async () => {
+  it('names what is unanswered and the hour it was asked for', async () => {
     await draw(
       marked([
-        { key: 'a', label: 'Work reflection', at: 17 * 60 + 15, time: '17:15', status: 'ahead' },
+        { key: 'a', label: 'Work reflection', at: 11 * 60 + 15, time: '11:15', status: 'overdue' },
       ]),
     );
 
-    // The hour is the point. "1 waiting" was already on the card and says
+    // The hour is the point. "1 past due" was already on the card and says
     // nothing about which question or when.
     expect(screen.getByText('Work reflection')).toBeOnTheScreen();
-    expect(screen.getByText('17:15')).toBeOnTheScreen();
+    expect(screen.getByText('11:15')).toBeOnTheScreen();
   });
 
   it('says how many questions each moment carries', async () => {
@@ -940,9 +835,9 @@ describe('the ledger under the bars', () => {
         {
           key: 'a',
           label: 'Evening review',
-          at: 19 * 60,
-          time: '19:00',
-          status: 'ahead',
+          at: 11 * 60,
+          time: '11:00',
+          status: 'missed',
           questions: [
             { text: 'One', type: 'idea' },
             { text: 'Two', type: 'idea' },
@@ -952,7 +847,7 @@ describe('the ledger under the bars', () => {
     );
 
     expect(
-      screen.getByLabelText('19:00, Evening review. 2 questions.'),
+      screen.getByLabelText('11:00, Evening review. 2 questions, not answered.'),
     ).toBeOnTheScreen();
   });
 
@@ -962,9 +857,9 @@ describe('the ledger under the bars', () => {
         ['a', 'b', 'c', 'd', 'e'].map((key, i) => ({
           key,
           label: `Question ${key}`,
-          at: (15 + i) * 60,
-          time: `${15 + i}:00`,
-          status: 'ahead' as const,
+          at: (8 + i) * 60,
+          time: `${String(8 + i).padStart(2, '0')}:00`,
+          status: 'missed' as const,
         })),
       ),
     );
@@ -976,42 +871,35 @@ describe('the ledger under the bars', () => {
     expect(screen.getByText('+2 more')).toBeOnTheScreen();
   });
 
-  it('makes the tally the subject of the list beneath it', async () => {
+  it('shows the whole list when the rest is asked for, and folds it back', async () => {
     await draw(
-      marked([
-        { key: 'a', label: 'Slept well', status: 'done' },
-        { key: 'b', label: 'Missed lunch', status: 'overdue' },
-        { key: 'c', label: 'Later', at: 19 * 60, time: '19:00', status: 'ahead' },
-      ]),
+      marked(
+        ['a', 'b', 'c', 'd', 'e'].map((key, i) => ({
+          key,
+          label: `Question ${key}`,
+          at: (8 + i) * 60,
+          time: `${String(8 + i).padStart(2, '0')}:00`,
+          status: 'missed' as const,
+        })),
+      ),
     );
 
-    // It opens on what is still coming, which is what a day in progress is
-    // usually asking about.
-    expect(screen.getByText('NEXT UP')).toBeOnTheScreen();
-    expect(screen.getByText('Later')).toBeOnTheScreen();
+    // "+2 more" was words that did nothing when pressed, which left the rest
+    // of what the day owed with no way to be seen.
+    await fireEvent.press(screen.getByLabelText('Show all 5 unanswered questions'));
+    expect(screen.getByText('Question d')).toBeOnTheScreen();
+    expect(screen.getByText('Question e')).toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByLabelText('Show the 1 unanswered'));
-    expect(screen.getByText('STILL UNANSWERED')).toBeOnTheScreen();
-    expect(screen.getByText('Missed lunch')).toBeOnTheScreen();
-    expect(screen.queryByText('Later')).not.toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByLabelText('Show the 1 answered'));
-    expect(screen.getByText('ANSWERED')).toBeOnTheScreen();
-    expect(screen.getByText('Slept well')).toBeOnTheScreen();
-
-    // Pressing the lit one puts it back to what is coming.
-    await fireEvent.press(screen.getByLabelText('Show the 1 answered'));
-    expect(screen.getByText('NEXT UP')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('Show fewer unanswered questions'));
+    expect(screen.queryByText('Question e')).not.toBeOnTheScreen();
+    expect(screen.getByText('+2 more')).toBeOnTheScreen();
   });
 
-  it('words an empty list for the tally that is lit', async () => {
+  it('says nothing has been missed when nothing has', async () => {
     await draw(marked([{ key: 'a', label: 'Later', at: 19 * 60, time: '19:00', status: 'ahead' }]));
 
-    await fireEvent.press(screen.getByLabelText('Show the 0 answered'));
-
-    // "Nothing further today" under a tally of answered would be answering a
-    // question nobody asked.
-    expect(screen.getByText('Nothing answered on this day yet.')).toBeOnTheScreen();
+    expect(screen.getByText('Nothing has been missed.')).toBeOnTheScreen();
+    expect(screen.queryByText('Later')).not.toBeOnTheScreen();
   });
 
   it('says the day is done rather than showing three zeroes', async () => {
@@ -1030,26 +918,6 @@ describe('the ledger under the bars', () => {
     expect(screen.queryByTestId('day-ledger', { includeHiddenElements: true })).toBeNull();
   });
 
-  it('swipes horizontally between answered, unanswered, and upcoming tabs', async () => {
-    await draw(
-      marked([
-        { key: 'a', label: 'Slept well', status: 'done' },
-        { key: 'b', label: 'Missed lunch', status: 'overdue' },
-        { key: 'c', label: 'Later', at: 19 * 60, time: '19:00', status: 'ahead' },
-      ]),
-    );
-
-    const ledger = screen.getByTestId('day-ledger');
-    expect(screen.getByText('NEXT UP')).toBeOnTheScreen();
-
-    expect(ledger.props.onResponderRelease).toBeDefined();
-
-    await fireEvent.press(screen.getByLabelText('Show the 1 unanswered'));
-    expect(screen.getByText('STILL UNANSWERED')).toBeOnTheScreen();
-
-    await fireEvent.press(screen.getByLabelText('Show the 1 answered'));
-    expect(screen.getByText('ANSWERED')).toBeOnTheScreen();
-  });
 });
 
 /**
@@ -1093,9 +961,9 @@ describe('which routine a row belongs to', () => {
     // Stacking them put "Focus" over "Work" and "Focus" over "Meals" — the
     // word two rows share, in the larger type, above the words that tell them
     // apart. The glyph at the head of the row still says which kind it is.
-    expect(screen.getAllByText('Workday').length).toBeGreaterThan(0);
-    expect(screen.queryByText('Focus')).not.toBeOnTheScreen();
-    expect(screen.queryByText('Meals')).not.toBeOnTheScreen();
+    expect(screen.getAllByLabelText('Workday').length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText('Focus')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Meals')).not.toBeOnTheScreen();
   });
 
   it('says both when the row is read aloud', async () => {
@@ -1128,7 +996,7 @@ describe('which routine a row belongs to', () => {
     // blank and handing its bar to the routine named above it.
     expect(screen.getByLabelText('Focus · Workday: Work, 08:00 to 16:00')).toBeOnTheScreen();
     expect(screen.getByLabelText('Focus · Side project: Build, 09:00 to 11:00')).toBeOnTheScreen();
-    expect(screen.getByText('Side project')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Side project')).toBeOnTheScreen();
   });
 
   it('names them by their routines rather than twice by their kind', async () => {
@@ -1136,13 +1004,13 @@ describe('which routine a row belongs to', () => {
 
     // Two focus rows, one above the other. Named by kind they both read
     // "Focus" — the word they share, over nothing that tells them apart.
-    expect(screen.getAllByText('Workday').length).toBeGreaterThan(0);
-    expect(screen.getByText('Side project')).toBeOnTheScreen();
-    expect(screen.queryByText('Focus')).not.toBeOnTheScreen();
+    expect(screen.getAllByLabelText('Workday').length).toBeGreaterThan(0);
+    expect(screen.getByLabelText('Side project')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Focus')).not.toBeOnTheScreen();
     // Workday owns rows of several kinds here, and they all read "Workday" —
     // that is the cost of this, and it is the right way round for anybody
     // running more than one routine. See `rowOwner`.
-    expect(screen.getAllByText('Workday').length).toBeGreaterThan(1);
+    expect(screen.getAllByLabelText('Workday').length).toBeGreaterThan(1);
   });
 
   it('still says both when a row is read aloud', async () => {
@@ -1290,7 +1158,7 @@ describe('the timeline settings sheet', () => {
     await openSheet();
     await waitFor(() => screen.getByText('PARTS OF THE DAY'));
 
-    await fireEvent.press(screen.getByText('Done'));
+    await fireEvent.press(screen.getByLabelText('Done'));
 
     await waitFor(() =>
       expect(screen.queryByText('PARTS OF THE DAY')).not.toBeOnTheScreen(),
@@ -1329,8 +1197,8 @@ describe('the chart lines up with itself', () => {
     // Panning to the afternoon used to carry Sleep, Work and Meals off the
     // left edge with it, which leaves a chart of anonymous bars.
     const canvas = within(screen.getByTestId('day-canvas', { includeHiddenElements: true }));
-    expect(canvas.queryByText('Time', { includeHiddenElements: true })).toBeNull();
-    expect(screen.getByText('Time')).toBeOnTheScreen();
+    expect(canvas.queryByLabelText('Time', { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByLabelText('Time')).toBeOnTheScreen();
   });
 
   it('puts the clock over the point on the rail the day has got to', async () => {
@@ -1346,8 +1214,9 @@ describe('the chart lines up with itself', () => {
     await render(<CheckInTimeline points={POINTS} nowAt={13 * 60} waiting={2} onOpen={() => {}} />);
 
     // Sleep, Work, Meals all say what they are; the one line that is a scale
-    // rather than a thing was the only unlabelled one.
-    expect(screen.getByText('Time')).toBeOnTheScreen();
+    // rather than a thing was the only unlabelled one. A clock face now, with
+    // the word on it for a reader that gets nothing from a glyph.
+    expect(screen.getByLabelText('Time')).toBeOnTheScreen();
   });
 
   it('draws the day wider than the screen, so it can be panned', async () => {

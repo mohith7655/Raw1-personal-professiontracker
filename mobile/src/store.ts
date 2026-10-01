@@ -10,9 +10,10 @@ import { nextDueAhead } from './lib/deadline';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
 import { isUuid, uuid } from './lib/uuid';
+import { sleepFiling } from './lib/sleep';
 import { MOOD_WORDS, tagsIn, type Automation, type Dated, type EntrySource, type TagScope } from './types';
 import { dayParts } from './lib/slots';
-import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, DIAL_BASICS, dialSeats, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSeat, type DialSettings, MAX_DAY_PARTS, MAX_DIAL_BASICS, MAX_DIAL_HOLD_TAGS, type DayPart, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type ChecklistItem, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type DaySummary, type Trip, type Template, type Voice, DEFAULT_VOICE } from './types';
+import { DEFAULT_BREAKS, DEFAULT_DIAL, DEFAULT_GOALS, DEFAULT_REMINDERS, DEFAULT_SLEEP_SYNC, DIAL_BASICS, dialSeats, GLASS_ML, isCategory, type Ask, type AskAnchor, type BlockKind, type BreakSchedule, type Routine, type DialSeat, MAX_DAY_PARTS, MAX_DIAL_BASICS, MAX_DIAL_HOLD_TAGS, type DayPart, type Place, type PlaceKind, type Trigger, type TriggerWhen, type BreakSlot, type ChecklistItem, type EntryType, type Idea, type Meal, type MealKind, type Task, type DayMetrics, type Goals, type Meeting, type Night, type Person, type Reminders, type SleepSync, type State, type Tag, type TagKind, type Visit, type DayFeel, type DaySummary, type Trip, type Template } from './types';
 
 /**
  * Journals are namespaced per account, so switching users swaps the data.
@@ -96,7 +97,18 @@ export async function hydrate(nextScope: string) {
 
   try {
     const raw = await AsyncStorage.getItem(keyFor(nextScope));
-    state = raw ? migrateIds({ ...EMPTY, ...JSON.parse(raw) }) : EMPTY;
+    const loaded: State = raw ? { ...EMPTY, ...JSON.parse(raw) } : EMPTY;
+    const filing = sleepFiling(loaded.tags);
+    const rewriteSleepFiling = filing.length > 0 && loaded.nights.some((night) =>
+      night.feel?.tagIds?.length !== filing.length ||
+      filing.some((tagId, index) => night.feel?.tagIds?.[index] !== tagId),
+    );
+    state = migrateIds(loaded);
+    // Older journals may have filed nights under Work or left them unfiled.
+    // Save the canonical labels now, so the correction survives a restart too.
+    if (raw && rewriteSleepFiling) {
+      AsyncStorage.setItem(keyFor(nextScope), JSON.stringify(state)).catch(() => {});
+    }
   } catch {
     state = EMPTY;
   }
@@ -124,6 +136,23 @@ function migrateIds(loaded: State): State {
   // it now stands rather than on the damage.
   loaded = { ...loaded, triggers: fenceStrayPlaces(loaded) };
   loaded = { ...loaded, asks: silenceStrayClocks(loaded) };
+
+  // A sleep record always belongs to Health / Sleep, including journals
+  // written before sleep filing was fixed. Keep its mood and energy; only the
+  // category and tag are canonicalized.
+  const filing = sleepFiling(loaded.tags);
+  if (filing.length > 0) {
+    let changed = false;
+    const nights = loaded.nights.map((night) => {
+      const current = night.feel?.tagIds ?? [];
+      if (current.length === filing.length && filing.every((id, index) => current[index] === id)) {
+        return night;
+      }
+      changed = true;
+      return { ...night, feel: { ...(night.feel ?? {}), tagIds: filing } };
+    });
+    if (changed) loaded = { ...loaded, nights };
+  }
 
   const stale = (rows: { id: string }[]) => rows.some((r) => !isUuid(r.id));
   const fix = <T extends { id: string }>(rows: T[]): T[] =>
@@ -222,10 +251,14 @@ export function useSelect<T>(selector: (s: State) => T): T {
  * A back-filled record takes midday of the day it is about, because the honest
  * answer to "when" is "some time that day" and midday is the one hour that
  * cannot be mistaken for a bedtime or a wake-up.
+ *
+ * Unless somebody said when. `on` may carry the minute as well — `2026-09-29T08:45`
+ * — which is what an answer to a missed question arrives with once the check-in
+ * has asked "when was this?": breakfast answered at three files at breakfast.
  */
-const dayOf = (on?: string) => on ?? dayKey();
-const momentOf = (on?: string) => (on ? epochAt(on, '12:00') : Date.now());
-const clockOf = (on?: string) => (on ? '12:00' : clockNow());
+const dayOf = (on?: string) => (on ? on.slice(0, 10) : dayKey());
+const clockOf = (on?: string) => (on ? (on.length > 10 ? on.slice(11, 16) : '12:00') : clockNow());
+const momentOf = (on?: string) => (on ? epochAt(dayOf(on), clockOf(on)) : Date.now());
 
 /**
  * The parts of the day with one of them changed, written out in full.
@@ -318,11 +351,17 @@ export const actions = {
     // about it, are not measurements and are not being re-entered here — so
     // both survive the hours being corrected.
     const had = state.nights.find((n) => n.date === date);
+    const filing = sleepFiling(state.tags);
+    const feel = had?.feel
+      ? { ...had.feel, ...(filing.length ? { tagIds: filing } : {}) }
+      : filing.length
+        ? { tagIds: filing }
+        : undefined;
     const nights = state.nights
       .filter((n) => n.date !== date)
       .concat({
         ...night,
-        ...(had?.feel ? { feel: had.feel } : {}),
+        ...(feel ? { feel } : {}),
         ...(had?.aside ? { aside: had.aside } : {}),
       });
     nights.sort((a, b) => a.date.localeCompare(b.date));
@@ -345,16 +384,25 @@ export const actions = {
     if (fresh.length === 0) return;
 
     const replaced = new Set(fresh.map((n) => n.date));
+    const filing = sleepFiling(state.tags);
     // The watch corrects its own numbers; it has nothing to say about how the
     // night felt or what was written about it, so both ride across the
     // correction rather than being wiped by the next read.
     const feels = new Map(state.nights.filter((n) => n.feel).map((n) => [n.date, n.feel!]));
     const asides = new Map(state.nights.filter((n) => n.aside).map((n) => [n.date, n.aside!]));
-    const kept = fresh.map((n) => ({
-      ...n,
-      ...(feels.has(n.date) ? { feel: feels.get(n.date) } : {}),
-      ...(asides.has(n.date) ? { aside: asides.get(n.date) } : {}),
-    }));
+    const kept = fresh.map((n) => {
+      const priorFeel = feels.get(n.date);
+      const feel = priorFeel
+        ? { ...priorFeel, ...(filing.length ? { tagIds: filing } : {}) }
+        : filing.length
+          ? { tagIds: filing }
+          : undefined;
+      return {
+        ...n,
+        ...(feel ? { feel } : {}),
+        ...(asides.has(n.date) ? { aside: asides.get(n.date) } : {}),
+      };
+    });
     const nights = state.nights.filter((n) => !replaced.has(n.date)).concat(kept);
     nights.sort((a, b) => a.date.localeCompare(b.date));
     commit({ ...state, nights: nights.slice(-60) });
@@ -1404,17 +1452,13 @@ export const actions = {
 
   // ── the capture dial ──────────────────────────────────────────────────
 
-  setDial(patch: Partial<DialSettings>) {
-    commit({ ...state, dial: { ...state.dial, ...patch } });
-  },
-
   /**
-   * Adds or removes one seat from the inner ring.
+   * Adds or removes one seat from the dial.
    *
    * Full, the new one displaces the oldest rather than being refused: the ring
    * holds three because that is what the arc fits, and a tap that silently does
    * nothing reads as a broken control. Removing the last one is allowed — an
-   * empty inner ring is a dial that is only questions, which is a coherent
+   * empty ring is a dial that only offers the assistant, which is a coherent
    * thing to want.
    */
   toggleDialBasic(key: string) {
@@ -1583,15 +1627,6 @@ export const actions = {
     });
   },
 
-  /** Lets one question onto the outer ring, or takes it off. */
-  toggleDialQuestion(promptId: string) {
-    const current = state.dial.questionIds ?? [];
-    const questionIds = current.includes(promptId)
-      ? current.filter((id) => id !== promptId)
-      : [...current, promptId];
-    commit({ ...state, dial: { ...state.dial, questionIds } });
-  },
-
   /**
    * Lets one label onto the layer under a held seat, or takes it off.
    *
@@ -1741,7 +1776,12 @@ export const actions = {
   setNightFeel(date: string, part: DayFeel) {
     const night = state.nights.find((n) => n.date === date);
     if (!night) return;
-    const feel: DayFeel = { ...(night.feel ?? {}), ...part };
+    const filing = sleepFiling(state.tags);
+    const feel: DayFeel = {
+      ...(night.feel ?? {}),
+      ...part,
+      ...(filing.length ? { tagIds: filing } : {}),
+    };
     for (const key of ['mood', 'energy'] as const) {
       if (feel[key] === undefined) delete feel[key];
     }
@@ -2243,10 +2283,10 @@ export const actions = {
     return due.length;
   },
 
-  addTemplate(label: string, type: EntryType = 'idea', voice: Voice = DEFAULT_VOICE): Template | null {
+  addTemplate(label: string): Template | null {
     const name = label.trim();
     if (!name) return null;
-    const template: Template = { id: id(), label: name, type, questions: [], voice };
+    const template: Template = { id: id(), label: name, questions: [] };
     commit({ ...state, templates: [...state.templates, template] });
     return template;
   },

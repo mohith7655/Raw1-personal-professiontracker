@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarIcon, MonthPicker } from '../components/MonthPicker';
 import { FilterRail } from '../components/FilterRail';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { TagGlyph } from '../components/TagGlyph';
+import { TagWord } from '../components/TagWord';
 import { Card, EmptyState } from '../components/primitives';
 import {
   categoryLog,
@@ -16,7 +16,7 @@ import {
 } from '../lib/categoryLog';
 import { dayKey } from '../lib/date';
 import { useStore } from '../store';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, layout, radius, type } from '../theme';
 
 /**
  * One heading, read back over time.
@@ -115,7 +115,7 @@ export function CategoryLogScreen({
             difference between an empty window and an empty category, which is
             the one thing a blank page cannot say for itself. */}
         <View style={styles.summary}>
-          {heading && <TagGlyph name={heading.icon} color={heading.color} size={13} />}
+          {heading && <TagWord tag={heading} heading size={12} />}
           <Text style={styles.summaryText}>
             {onDate
               ? `${dayLabel(onDate)} · ${count} ${count === 1 ? 'entry' : 'entries'}`
@@ -221,7 +221,7 @@ const styles = StyleSheet.create({
   summaryText: { ...type.small, color: color.inkSoft, flex: 1 },
   clear: { ...type.small, color: color.primary, fontFamily: font.semibold },
   scroll: { flex: 1 },
-  content: { padding: 16, gap: 18 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop, paddingBottom: layout.pageGutter, gap: layout.sectionGap },
   emptyCard: { padding: 18 },
   day: { gap: 6 },
   dayHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },

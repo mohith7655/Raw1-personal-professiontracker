@@ -77,6 +77,16 @@ describe('the shell the web app boots into', () => {
     expect(html.indexOf('</body>')).toBe(html.lastIndexOf('</body>'));
   });
 
+  it('keeps the page no wider than the phone, so a popup cannot run off it', () => {
+    const { dom, doc } = boot();
+
+    // Anything wider than the screen and mobile Chrome widens the layout
+    // viewport to fit it; every popup is a fixed Modal sized against that, so
+    // the entry sheet ran off the right edge with its Save row below the fold.
+    // `body { overflow: hidden }` does not prevent it — clipping the root does.
+    expect(dom.window.getComputedStyle(doc.getElementById('root')!).overflowX).toBe('clip');
+  });
+
   it('says it is starting rather than showing nothing', () => {
     const { doc } = boot();
 

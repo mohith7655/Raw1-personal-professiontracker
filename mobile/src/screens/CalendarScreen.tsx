@@ -15,7 +15,7 @@ import {
   WEEKDAYS,
 } from '../lib/month';
 import { entryCountFor, nightFor, personalCompletionFor, useStore } from '../store';
-import { color, font, hairline, type } from '../theme';
+import { color, font, hairline, layout, type } from '../theme';
 import type { Domain, State } from '../types';
 
 export type MonthCursor = { year: number; month: number };
@@ -205,7 +205,7 @@ function Chevron({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.surface },
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 20 },
+  content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop },
 
   nav: {
     flexDirection: 'row',

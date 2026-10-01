@@ -4,7 +4,6 @@ import {
   DEFAULT_GOALS,
   DEFAULT_REMINDERS,
   DEFAULT_SLEEP_SYNC,
-  DEFAULT_VOICE,
   TAG_COLORS,
   type Ask,
   type BreakSlot,
@@ -19,6 +18,8 @@ import {
   type Tag,
   type Task,
   type Trigger,
+  type Trip,
+  type Visit,
 } from '../types';
 import { dayKey, epochAt, fromMinutes } from './date';
 import { END_OF_DAY } from './deadline';
@@ -31,12 +32,10 @@ import { uuid } from './uuid';
  * convenience — it is the only place it can work. The cloud is a strict mirror
  * of one phone: `pushState` upserts what the device holds and then *deletes
  * every row the device did not send*. Seeding Supabase directly therefore
- * survives exactly until that phone next syncs, which is minutes. Worse, four
- * of the things most worth testing against — categories, tags, routines and
- * triggers — have no table in the schema at all and exist only here.
+ * survives exactly until that phone next syncs, which is minutes.
  *
  * So this builds a whole `State` and the store commits it in one go. The
- * ordinary push then mirrors up whatever the schema can hold.
+ * ordinary push then mirrors the lot up — see `lib/cloudShape`.
  *
  * Deterministic: the same call makes the same journal, so a bug found against
  * it can be found again.
@@ -256,9 +255,9 @@ export function seedJournal(): Seeded {
 
   // ── places, and what they raise ─────────────────────────────────────
   const places: Place[] = [
-    { id: uuid(), name: 'The office', address: '12 Curzon Street', latitude: 12.9716, longitude: 77.5946, radius: 150, tagIds: [tagId('Work')!] },
-    { id: uuid(), name: 'The gym', address: 'Fitness First, Fifth Cross', latitude: 12.9611, longitude: 77.6387, radius: 120, tagIds: [tagId('Movement')!] },
-    { id: uuid(), name: 'Home', address: 'Flat 4, Bannerghatta Road', latitude: 12.9081, longitude: 77.6019, radius: 200 },
+    { id: uuid(), name: 'The office', address: '12 Curzon Street', latitude: 12.9716, longitude: 77.5946, radius: 150, kind: 'work', tagIds: [tagId('Work')!] },
+    { id: uuid(), name: 'The gym', address: 'Fitness First, Fifth Cross', latitude: 12.9611, longitude: 77.6387, radius: 120, kind: 'gym', stayMinutes: 60, tagIds: [tagId('Movement')!] },
+    { id: uuid(), name: 'Home', address: 'Flat 4, Bannerghatta Road', latitude: 12.9081, longitude: 77.6019, radius: 200, kind: 'home' },
   ];
 
   // ── the questions ───────────────────────────────────────────────────
@@ -268,6 +267,11 @@ export function seedJournal(): Seeded {
     type: Ask['type'],
     extra: Partial<Ask> = {},
   ): Ask => ({ id: uuid(), question, time, type, enabled: true, ...extra });
+
+  /** The clock `minutes` before the sample was made, never earlier than midnight. */
+  const madeAt = new Date();
+  const ago = (minutes: number) =>
+    fromMinutes(Math.max(0, madeAt.getHours() * 60 + madeAt.getMinutes() - minutes));
 
   const asks: Ask[] = [
     ask('How did you sleep?', '07:30', 'sleep', { ...filed('Health', 'Sleep'), responseFormat: 'text' }),
@@ -385,6 +389,72 @@ export function seedJournal(): Seeded {
         { id: uuid(), question: 'Where will you use it?', condition: 'if_yes', responseFormat: 'text' },
       ],
     }),
+
+    /**
+     * The day between breakfast and dinner, asked on the clock.
+     *
+     * A seeded journal is opened at whatever hour somebody tries it, and the
+     * list of what the day still owes is the first thing that had little in it
+     * before lunch — three questions from dawn to one o'clock. These fill the
+     * gaps, so there are missed questions to answer late at any hour (see the
+     * check-in's "When was this?"), and they cover the answer shapes the rest
+     * of the list leaves out: a Yes or a No with its own follow-up, a rating,
+     * the energy scale on its own, and a choice with a follow-up per choice.
+     */
+    ask('Did you take your vitamins?', '08:00', 'idea', {
+      ...filed('Health'),
+      responseFormat: 'yesno',
+      responseFormats: ['yesno'],
+      followUpNo: 'What got in the way?',
+    }),
+    ask('What did you snack on this morning?', '10:30', 'meal', filed('Health', 'Food')),
+    ask('How is your energy right now?', '11:00', 'idea', {
+      ...filed('Health', 'Energy'),
+      responseFormat: 'energy',
+      responseFormats: ['energy'],
+    }),
+    ask('Did you get outside today?', '12:00', 'idea', {
+      ...filed('Health', 'Movement'),
+      responseFormat: 'yesno',
+      responseFormats: ['yesno'],
+      followUpYes: 'Where did you go?',
+      followUpNo: 'What kept you in?',
+    }),
+    ask('How productive was the morning?', '12:15', 'idea', {
+      ...filed('Work', 'Deep work'),
+      responseFormat: 'rating',
+      responseFormats: ['rating'],
+    }),
+    ask('Who did you talk to over lunch?', '14:15', 'person', filed('Social', 'Friends')),
+    ask('Did you take a proper break this afternoon?', '15:30', 'idea', {
+      ...filed('Health', 'Energy'),
+      responseFormat: 'yesno',
+      responseFormats: ['yesno'],
+      followUpNo: 'What would have made room for one?',
+    }),
+    ask('What did you snack on this afternoon?', '16:00', 'meal', filed('Health', 'Food')),
+    ask('What did you spend money on today?', '19:00', 'idea', {
+      ...filed('Personal', 'Money'),
+      responseFormat: 'choice',
+      responseFormats: ['choice'],
+      options: ['Food', 'Travel', 'Home', 'Something else'],
+      followUpMap: { 'Something else': 'What was it?' },
+    }),
+
+    /**
+     * Late the moment the sample is loaded, whatever the hour.
+     *
+     * Every question above keeps a fixed hour, so a sample loaded before
+     * breakfast owed nothing yet: "Still unanswered" was empty, no point on the
+     * rail was missed, and "When was this?" could not be tried. These are set
+     * behind the minute the journal was made — twenty minutes, an hour and a
+     * half, three hours — held at midnight rather than wrapping into
+     * yesterday, so a fresh sample always has late questions to answer, and
+     * the oldest is usually far enough behind to read as overdue.
+     */
+    ask('How was your day?', ago(20), 'emotion', { ...filed('Health', 'Energy'), withEmotion: true }),
+    ask('What did you have for your last meal?', ago(90), 'meal', filed('Health', 'Food')),
+    ask('What did you get done in the last few hours?', ago(180), 'idea', filed('Work', 'Deep work')),
   ];
 
   /**
@@ -654,6 +724,8 @@ export function seedJournal(): Seeded {
     };
   });
 
+  const { visits, trips } = travelled(places);
+
   return {
     nights: nights.sort((a, b) => a.date.localeCompare(b.date)),
     metrics,
@@ -689,8 +761,6 @@ export function seedJournal(): Seeded {
       {
         id: uuid(),
         label: 'Meeting',
-        type: 'meeting',
-        voice: DEFAULT_VOICE,
         tagIds: [tagId('Work')!, tagId('Meetings')!],
         questions: [
           'What was the meeting about?',
@@ -702,8 +772,6 @@ export function seedJournal(): Seeded {
       {
         id: uuid(),
         label: 'Idea',
-        type: 'idea',
-        voice: DEFAULT_VOICE,
         tagIds: [tagId('Work')!, tagId('Planning')!],
         questions: ['What is the idea?', 'What is it for?', 'What would you have to do first?'],
       },
@@ -713,11 +781,114 @@ export function seedJournal(): Seeded {
     dial: DEFAULT_DIAL,
     sleepSync: DEFAULT_SLEEP_SYNC,
     autoCheckIn: true,
-    visits: [],
-    trips: [],
+    visits,
+    trips,
     // This device's memory of what it has already raised today. A seeded
     // journal has raised nothing, so the check-in opens on a full queue.
     answered: {},
     skipped: {},
   };
 }
+
+// ── where the fortnight went ──────────────────────────────────────────
+
+/**
+ * Two weeks of visits and the travel between them, so the Travel card and its
+ * week (`WeekVisits`) have something in them.
+ *
+ * Both halves of the log: the three saved places the fences would have
+ * recorded — office on weekdays, the gym four mornings a week, home every
+ * evening — and the kind a Google Timeline export brings in, places nobody
+ * saved: a café, a park, a beach on Saturdays. Those carry no place id of
+ * ours, as an import's do not.
+ *
+ * Patterned by weekday rather than drawn from the shuffle, and built after
+ * everything else, so the rest of the sample comes out exactly as it did.
+ * Today holds only what has already happened: a visit still running is open,
+ * one that has not started is not there.
+ */
+function travelled(places: Place[]): { visits: Visit[]; trips: Trip[] } {
+  const [office, gym, home] = places;
+  const google = (name: string, latitude: number, longitude: number) => ({
+    id: '',
+    name,
+    latitude,
+    longitude,
+  });
+  const coffee = google('Third Wave Coffee', 12.9719, 77.6412);
+  const park = google('Cubbon Park', 12.9763, 77.5929);
+  const beach = google('Malpe Beach', 13.35, 74.7032);
+
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const visits: Visit[] = [];
+  const trips: Trip[] = [];
+
+  for (let n = 13; n >= 0; n -= 1) {
+    const day = dayAgo(n);
+    const date = dayKey(day);
+    const weekday = day.getDay();
+    const today = n === 0;
+    const started = (hhmm: string) => !today || toMinutes(hhmm) <= nowMinutes;
+
+    const visit = (
+      at: { id: string; name: string; latitude: number; longitude: number },
+      arrived: string,
+      left: string,
+      extra: Partial<Visit> = {},
+    ) => {
+      if (!started(arrived)) return;
+      visits.push({
+        id: uuid(),
+        date,
+        placeId: at.id,
+        name: at.name,
+        latitude: at.latitude,
+        longitude: at.longitude,
+        arrived,
+        // Still there, today, if it has not ended yet.
+        ...(started(left) ? { left } : {}),
+        ...extra,
+      });
+    };
+    const trip = (start: string, end: string, metres: number, mode: string, from: string, to: string) => {
+      if (!started(end)) return;
+      trips.push({ id: uuid(), date, start, end, metres, mode, from, to });
+    };
+
+    const workday = weekday >= 1 && weekday <= 5;
+    if ([1, 3, 5, 6].includes(weekday)) {
+      visit(gym, weekday === 6 ? '09:00' : '07:00', weekday === 6 ? '10:20' : '08:05', {
+        workout: true,
+        workoutMinutes: weekday === 6 ? 70 : 55,
+        workoutFeel: weekday === 3 ? 3 : 4,
+      });
+    }
+    if (weekday === 2 || weekday === 4) visit(coffee, '08:30', '08:55');
+    if (workday) {
+      trip('09:05', '09:35', 8400, 'Driving', home.name, office.name);
+      visit(office, '09:40', '17:50');
+      trip('17:55', '18:30', 8600, 'Driving', office.name, home.name);
+    }
+    if (weekday === 2 || weekday === 4) {
+      trip('18:35', '18:50', 1800, 'Walking', home.name, park.name);
+      visit(park, '18:50', '19:35');
+    }
+    if (weekday === 0) {
+      trip('07:10', '07:30', 1800, 'Walking', home.name, park.name);
+      visit(park, '07:30', '08:45');
+    }
+    if (weekday === 6) {
+      trip('06:30', '10:40', 58000, 'Driving', home.name, beach.name);
+      visit(beach, '11:00', '15:30');
+    }
+    visit(home, workday ? '18:40' : '19:30', '23:45');
+  }
+
+  return { visits, trips };
+}
+
+const toMinutes = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};

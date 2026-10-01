@@ -6,9 +6,12 @@ import {
   minutesSince,
   saidMinutes,
   shouldAskWorkout,
+  weekVisits,
   workoutMinutes,
   type Presence,
 } from '../visits';
+import { weekOf } from '../date';
+import type { Place, Visit } from '../../types';
 
 /**
  * When a doorway becomes a visit, and when a gym gets to ask.
@@ -107,5 +110,78 @@ describe('saying a stretch of minutes out loud', () => {
     expect(saidMinutes(45)).toBe('45 mins');
     expect(saidMinutes(60)).toBe('1 hr');
     expect(saidMinutes(135)).toBe('2 hrs 15 mins');
+  });
+});
+
+/**
+ * Where the week went, place by place.
+ *
+ * The saved places and whatever a Google export brought in, counted together
+ * over the calendar week — Monday first, as "this week" means everywhere else
+ * in the app. If this stopped holding, the gym's four mornings could read as
+ * one place for each name it was ever saved under, or a Sunday could be
+ * counted into the week after it.
+ */
+describe('a week of visits', () => {
+  // Wednesday 30 September 2026: the week is Monday 28 September to Sunday 4 October.
+  const WEDNESDAY = new Date('2026-09-30T12:00:00');
+  const gym: Place = { id: 'gym', name: 'The gym', address: '', latitude: 0, longitude: 0, radius: 120, kind: 'gym' };
+  const at = (date: string, placeId: string, name: string, arrived: string, left?: string): Visit => ({
+    id: `${date}-${name}-${arrived}`,
+    date,
+    placeId,
+    name,
+    latitude: 0,
+    longitude: 0,
+    arrived,
+    ...(left ? { left } : {}),
+  });
+
+  it('counts the week from Monday', () => {
+    expect(weekOf(WEDNESDAY)).toEqual([
+      '2026-09-28', '2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04',
+    ]);
+    // A Sunday is the end of its week, not the start of the next.
+    expect(weekOf(new Date('2026-10-04T12:00:00'))[0]).toBe('2026-09-28');
+  });
+
+  it('groups a saved place by its id and counts its visits, time and days', () => {
+    const rows = weekVisits(
+      [
+        at('2026-09-28', 'gym', 'The gym', '07:00', '08:00'),
+        // Renamed since: still the same place.
+        at('2026-09-30', 'gym', 'Gym (old name)', '07:00', '07:45'),
+        at('2026-09-27', 'gym', 'The gym', '07:00', '08:00'), // the Sunday before
+      ],
+      [gym],
+      WEDNESDAY,
+    );
+
+    expect(rows).toEqual([
+      {
+        key: 'gym',
+        name: 'The gym',
+        kind: 'gym',
+        count: 2,
+        minutes: 105,
+        days: [true, false, true, false, false, false, false],
+      },
+    ]);
+  });
+
+  it('counts a place only Google knew by its name, and guesses what it is', () => {
+    const rows = weekVisits(
+      [
+        at('2026-10-03', '', 'Malpe Beach', '11:00', '15:30'),
+        at('2026-10-04', '', 'malpe beach', '10:00'),
+        at('2026-09-29', 'gym', 'The gym', '07:00', '08:00'),
+      ],
+      [gym],
+      WEDNESDAY,
+    );
+
+    expect(rows[0]).toMatchObject({ name: 'Malpe Beach', kind: 'outdoors', count: 2, minutes: 270 });
+    // Still there on Sunday: a visit, not yet a time.
+    expect(rows[1]).toMatchObject({ key: 'gym', count: 1 });
   });
 });

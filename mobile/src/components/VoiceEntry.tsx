@@ -7,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,9 +25,9 @@ import {
 } from '../lib/summary';
 import { armDeadline, armFollowUp } from '../notify';
 import { OWEABLE } from '../lib/fileEntry';
-import { makeLabel } from '../lib/filing';
+import { filingDone, makeLabel } from '../lib/filing';
 import { actions, useStore } from '../store';
-import { color, font, hairline, radius, TRANSITION_MS, type } from '../theme';
+import { color, font, hairline, layout, radius, TRANSITION_MS, type } from '../theme';
 import {
   categoriesOf,
   PRIORITY_LABEL,
@@ -44,11 +43,15 @@ import {
   type EntryType,
 } from '../types';
 import { closeMic, MAX_STORY_SECONDS, openMic, readClip } from '../voice';
+import { ActionPill } from './ActionPill';
+import { AfterFiling } from './AfterFiling';
 import { DueSheet } from './DueSheet';
 import { FeelScale } from './FeelScale';
 import { FilingPicker } from './FilingPicker';
 import { MicGlyph } from './MicGlyph';
 import { toast } from './Toast';
+import { WhenWasThis, type Moment } from './WhenWasThis';
+import { VoiceField } from './VoiceField';
 
 type Phase =
   /**
@@ -150,7 +153,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   }, [vocabulary, categories]);
 
   /**
-   * Whatever was held down on the dial, split across the two rows.
+   * Whatever was held down on the dial, split into the heading and its labels.
    *
    * The picker keeps the heading apart from the labels under it, and the dial
    * offers both in one list — so a capture that arrived already filed under
@@ -296,6 +299,26 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   const [asking, setAsking] = React.useState(false);
   const oweable = !!intent && OWEABLE.has(intent.type);
 
+  /**
+   * When the answer is filed at, for a question answered off the rail.
+   *
+   * It used to be filed at the point's own day and minute without a word on
+   * screen, where the same question typed into the check-in asks "When was
+   * this?" — see `WhenWasThis`. Asked here too, set to the same minute.
+   * Not for a feeling or a night, which belong to a day and have no minute.
+   *
+   * Read through a ref at filing time: the words arrive after a transcription
+   * and a sort, and a change made while they were on their way is the one meant.
+   */
+  const asksWhen = !!intent?.at && intent.type !== 'emotion' && intent.type !== 'sleep';
+  const [when, setWhen] = React.useState<Moment | undefined>(intent?.at);
+  const whenNow = React.useRef(when);
+  whenNow.current = when;
+  const momentFor = React.useCallback(
+    () => (asksWhen ? whenNow.current : intent?.at),
+    [asksWhen, intent],
+  );
+
   /** Files the day's feeling, on the day the sheet was opened for. */
   const saveFeeling = React.useCallback(() => {
     if (mood === undefined && energy === undefined) return;
@@ -311,7 +334,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
       onType(said);
       return;
     }
-    const entry = spokenAs(said, intent.type, intent.at);
+    const entry = spokenAs(said, intent.type, momentFor());
     if (!entry) {
       onType(said);
       return;
@@ -320,7 +343,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
     // takes it in — see `SpokenEntry`. Dropped by every kind that cannot owe
     // anything, because only a task and an idea carry a `Dated`.
     file([oweable ? { ...entry, ...owed } : entry], filing.length ? filing : intent.tagIds);
-  }, [file, filing, intent, onType, oweable, owed, words]);
+  }, [file, filing, intent, momentFor, onType, oweable, owed, words]);
 
   // ── stop, transcribe, split, file ─────────────────────────────────────
   const finish = React.useCallback(async () => {
@@ -382,7 +405,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
      * that ends in a typing form has broken it.
      */
     const entries = intent
-      ? pick(extracted, words, intent.type, intent.at)
+      ? pick(extracted, words, intent.type, momentFor())
       : extracted;
 
     // Words but no entries: offline, or nothing in them the journal files.
@@ -423,7 +446,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
     }
 
     file(entries, intent?.tagIds);
-  }, [file, intent, onClose, onType, recorder]);
+  }, [file, intent, momentFor, onClose, onType, recorder]);
 
   // A clip that runs to the ceiling files itself rather than being lost.
   React.useEffect(() => {
@@ -476,6 +499,8 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
   React.useEffect(() => () => abandon.current?.(), []);
 
   const working = phase === 'transcribing' || phase === 'sorting' || phase === 'summarising';
+  /** Only while there is something still to file; a feeling files on its day. */
+  const filingShown = (phase === 'idle' || phase === 'review') && !feeling;
 
   return (
     <Animated.View
@@ -491,6 +516,31 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
         },
       ]}
     >
+      {/* Filing first, above even the title, and everything under it faded
+          until it is filed — see `AfterFiling`. */}
+      {filingShown && (
+        <FilingPicker
+          categories={categories}
+          tags={offered}
+          categoryId={categoryId}
+          tagIds={tagIds}
+          onCreateTag={(label) => makeLabel(label, categoryId)}
+          onCategory={setCategoryId}
+          onToggleTag={(tagId) =>
+            setTagIds((current) =>
+              current.includes(tagId)
+                ? current.filter((id) => id !== tagId)
+                : [...current, tagId],
+            )
+          }
+          locked={false}
+        />
+      )}
+
+      <AfterFiling
+        filed={!filingShown || filingDone(categoryId, tagIds, offered)}
+        style={styles.afterFiling}
+      >
       <View style={styles.head}>
         <Text style={[type.eyebrow, styles.eyebrow]}>
           {phase === 'saved'
@@ -557,31 +607,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
               />
             </View>
 
-            {/* Optional, and said so. The heading and its labels are the one
-                thing here the model is not asked to guess at: where a meeting
-                belongs is a fact about how this person files, and a wrong
-                guess is a record filed under someone else's word for it. */}
-            {vocabulary.length > 0 && (
-              <>
-                <Text style={[type.eyebrow, styles.filingLabel]}>File it under · optional</Text>
-                <FilingPicker
-                  categories={categories}
-                  tags={offered}
-                  categoryId={categoryId}
-                  tagIds={tagIds}
-                  onCreateTag={(label) => makeLabel(label, categoryId)}
-                  onCategory={setCategoryId}
-                  onToggleTag={(tagId) =>
-                    setTagIds((current) =>
-                      current.includes(tagId)
-                        ? current.filter((id) => id !== tagId)
-                        : [...current, tagId],
-                    )
-                  }
-                  locked={false}
-                />
-              </>
-            )}
+
           </>
         ) : (
           <>
@@ -613,6 +639,10 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
               <Text style={styles.transcript}>{transcript}</Text>
             )}
 
+            {asksWhen && when && intent?.at && (phase === 'idle' || phase === 'recording') && (
+              <WhenWasThis asked={intent.at} value={when} onChange={setWhen} />
+            )}
+
             {/* Waiting, not listening.
                 A field to write in and a microphone to press — and the screen
                 does neither until it is asked to. Anything dictated lands in
@@ -640,32 +670,6 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
                   words={ENERGY_WORDS}
                   value={energy}
                   onChange={setEnergy}
-                />
-              </View>
-            )}
-
-            {/* Where it files, and when it is owed — on the way in rather
-                than afterwards. Every other door into the journal asks both;
-                this one asked neither, so an entry spoken here landed under
-                whatever the dial happened to carry and undated. */}
-            {phase === 'idle' && !feeling && vocabulary.length > 0 && (
-              <View style={styles.filingBlock}>
-                <Text style={[type.eyebrow, styles.filingLabel]}>File it under · optional</Text>
-                <FilingPicker
-                  categories={categories}
-                  tags={offered}
-                  categoryId={categoryId}
-                  tagIds={tagIds}
-                  onCreateTag={(label) => makeLabel(label, categoryId)}
-                  onCategory={setCategoryId}
-                  onToggleTag={(tagId) =>
-                    setTagIds((current) =>
-                      current.includes(tagId)
-                        ? current.filter((id) => id !== tagId)
-                        : [...current, tagId],
-                    )
-                  }
-                  locked={false}
                 />
               </View>
             )}
@@ -700,14 +704,17 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
 
             {phase === 'idle' && !feeling && (
               <View style={styles.compose}>
-                <TextInput
+                <VoiceField
                   value={words}
                   onChangeText={setWords}
-                  placeholder={intent ? 'Type it here' : 'Type it here, or press the microphone'}
+                  placeholder="Or type it"
                   placeholderTextColor={color.inkFaint}
                   multiline
                   autoFocus={false}
                   accessibilityLabel="What you want to say"
+                  showMicrophone={false}
+                  boxed
+                  rowStyle={styles.composeField}
                   style={styles.field}
                 />
                 <Pressable
@@ -745,16 +752,11 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
           // A feeling is saved from the scales; everything else from the box.
           const nothing = feeling ? mood === undefined && energy === undefined : !words.trim();
           return (
-            <Pressable
-              onPress={feeling ? saveFeeling : saveTyped}
+            <ActionPill
               disabled={nothing}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: nothing }}
+              onPress={feeling ? saveFeeling : saveTyped}
               accessibilityLabel="Save it"
-              style={[styles.stop, nothing && styles.stopDim]}
-            >
-              <Text style={styles.stopText}>Save</Text>
-            </Pressable>
+            />
           );
         })()}
 
@@ -778,11 +780,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
           </Pressable>
         )}
 
-        {phase === 'saved' && (
-          <Pressable onPress={onClose} style={styles.stop} accessibilityRole="button">
-            <Text style={styles.stopText}>Done</Text>
-          </Pressable>
-        )}
+        {phase === 'saved' && <ActionPill onPress={onClose} accessibilityLabel="Done" />}
 
         {(phase === 'blocked' || phase === 'recording' || phase === 'review') && (
           <Pressable
@@ -812,6 +810,7 @@ export function VoiceEntry({ onClose, onType, intent }: Props) {
           </Pressable>
         )}
       </View>
+      </AfterFiling>
 
       {/* The same sheet the composer opens. Staged: what it hands back is
           written by this screen's own Save. */}
@@ -929,24 +928,26 @@ const styles = StyleSheet.create({
   eyebrow: { ...type.eyebrow, color: color.inkSoft },
   dismiss: { ...type.eyebrow, color: color.inkSoft },
 
+  /** The title, the page and the foot: everything that waits on filing. */
+  afterFiling: { flex: 1 },
   scroll: { flex: 1 },
-  content: { paddingTop: 48, paddingBottom: 24 },
+  content: { paddingTop: layout.pageTop, paddingBottom: layout.sectionGap },
   headline: { ...type.h2 },
   note: {
     ...type.body,
     color: color.inkSoft,
-    marginTop: 18,
+    marginTop: layout.sectionGap,
   },
   transcript: {
     ...type.small,
     color: color.inkSoft,
-    marginTop: 24,
+    marginTop: layout.sectionGap,
     borderLeftWidth: 1,
     borderLeftColor: color.line,
     paddingLeft: 12,
   },
 
-  choices: { marginTop: 28, gap: 12 },
+  choices: { marginTop: layout.sectionGap, gap: layout.controlGap },
   choice: {
     borderWidth: hairline.borderWidth,
     borderColor: color.line,
@@ -969,9 +970,9 @@ const styles = StyleSheet.create({
   choiceHeading: { ...type.body, fontFamily: font.semibold },
   choiceBody: { ...type.small, color: color.inkSoft },
 
-  filingLabel: { ...type.eyebrow, color: color.inkSoft, marginTop: 28, marginBottom: 4 },
+  filingLabel: { ...type.eyebrow, color: color.inkSoft, marginTop: layout.sectionGap, marginBottom: layout.controlGap },
 
-  list: { marginTop: 28, borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
+  list: { marginTop: layout.sectionGap, borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
   row: {
     flexDirection: 'row',
     alignItems: 'baseline',
@@ -1016,18 +1017,8 @@ const styles = StyleSheet.create({
   owedNote: { ...type.small, fontSize: 11, color: color.inkSoft },
 
   compose: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, marginTop: 18 },
-  field: {
-    flex: 1,
-    minHeight: 96,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    textAlignVertical: 'top',
-    ...type.body,
-    color: color.ink,
-  },
+  composeField: { flex: 1, minWidth: 0 },
+  field: { ...type.body, minHeight: 44, textAlignVertical: 'top', color: color.ink },
   mic: {
     width: 56,
     height: 56,
@@ -1036,7 +1027,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: color.primary,
   },
-  stopDim: { opacity: 0.45 },
   stopText: { ...type.button, color: color.onAccent },
 
   waitBar: {
@@ -1067,8 +1057,8 @@ function pick(
 ): SpokenEntry[] {
   const mine = found.filter((entry) => entry.type === type);
   // Everything the splitter found is dated relative to today; a question taken
-  // off a past day's rail has to be filed on that day instead.
-  if (mine.length > 0) return at ? mine.map((entry) => restamp(entry, at.date)) : mine;
+  // off the rail files at the day and minute "When was this?" says instead.
+  if (mine.length > 0) return at ? mine.map((entry) => restamp(entry, at.date, at.time)) : mine;
   const whole = spokenAs(words, type, at);
   return whole ? [whole] : [];
 }
@@ -1083,4 +1073,3 @@ const PROMPT: Record<EntryType, string> = {
   meeting: 'What is the meeting?',
   sleep: 'How did you sleep?',
 };
-

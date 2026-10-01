@@ -14,6 +14,13 @@ beforeEach(() => {
   unloadStore();
 });
 
+/**
+ * An hour after the blocks below, on today — so a question they raise is due,
+ * and one marked answered today is marked on the day they are asked about.
+ */
+const EVENING = new Date();
+EVENING.setHours(20, 0, 0, 0);
+
 /** A block inside a routine, as the Triggers screen makes one. */
 const blockIn = (routineId: string, label: string, time = '19:00') =>
   actions.addBreakSlot(time, 0, label, routineId, 'focus');
@@ -24,7 +31,7 @@ describe('blockPrompts', () => {
     const dinner = blockIn(meals.id, 'Dinner');
 
     // Still just a nudge, which is what every block written before this was.
-    expect(blockPrompts(getState(), dinner.id)).toEqual([]);
+    expect(blockPrompts(getState(), dinner.id, EVENING)).toEqual([]);
   });
 
   it('names the block, so the check-in says why it is being asked', () => {
@@ -33,7 +40,7 @@ describe('blockPrompts', () => {
     const ask = actions.addAsk('What did you have for dinner?', '19:00', 'meal')!;
     actions.toggleAskOnBlock(dinner.id, ask.id);
 
-    const raised = blockPrompts(getState(), dinner.id);
+    const raised = blockPrompts(getState(), dinner.id, EVENING);
     expect(raised).toHaveLength(1);
     expect(raised[0].hint).toBe('Raised by Dinner.');
   });
@@ -44,7 +51,7 @@ describe('blockPrompts', () => {
     const ask = actions.addAsk('Did you cook?', '19:00', 'meal');
     actions.toggleAskOnBlock(dinner.id, ask.id);
 
-    expect(blockPrompts(getState(), dinner.id)).toHaveLength(1);
+    expect(blockPrompts(getState(), dinner.id, EVENING)).toHaveLength(1);
   });
 
   it('files the answer under the routine that owns the block', () => {
@@ -55,7 +62,7 @@ describe('blockPrompts', () => {
 
     // The routine reaches the answer through the block, the same way it does
     // through a trigger — see `Prompt.routineId`.
-    expect(blockPrompts(getState(), dinner.id)[0].routineId).toBe(meals.id);
+    expect(blockPrompts(getState(), dinner.id, EVENING)[0].routineId).toBe(meals.id);
   });
 
   it('goes quiet with the routine it belongs to', () => {
@@ -66,7 +73,7 @@ describe('blockPrompts', () => {
 
     // The switch is over everything the routine does. A block that still asked
     // would be the switch not working.
-    expect(blockPrompts(getState(), dinner.id)).toEqual([]);
+    expect(blockPrompts(getState(), dinner.id, EVENING)).toEqual([]);
   });
 
   it('does not ask again what the day already answered', () => {
@@ -74,11 +81,11 @@ describe('blockPrompts', () => {
     const dinner = blockIn(meals.id, 'Dinner');
     const ask = actions.addAsk('What did you have for dinner?', '19:00', 'meal')!;
     actions.toggleAskOnBlock(dinner.id, ask.id);
-    const raised = blockPrompts(getState(), dinner.id);
+    const raised = blockPrompts(getState(), dinner.id, EVENING);
     expect(raised).toHaveLength(1);
 
     actions.markAnswered(raised[0].id);
-    expect(blockPrompts(getState(), dinner.id)).toEqual([]);
+    expect(blockPrompts(getState(), dinner.id, EVENING)).toEqual([]);
   });
 
   it('drops the list rather than storing it empty', () => {
@@ -225,6 +232,20 @@ describe('a lag after each block', () => {
     const raised = blockPrompts(getState(), focus.id, at('09:00'));
     expect(raised).toHaveLength(1);
     expect(raised[0].hint).toBe('Raised by Deep work.');
+  });
+
+  it('still waits for the block to start when there is no lag', () => {
+    // No lag was read as no wait at all, so "Did you stop for lunch properly?"
+    // was in a check-in opened at a quarter to nine, four hours before the
+    // Lunch block it is about.
+    const work = actions.addRoutine('Workday')!;
+    const lunch = blockIn(work.id, 'Lunch', '13:00');
+    const ask = actions.addAsk('Did you stop for lunch properly?', '13:00', 'emotion')!;
+    actions.toggleAskOnBlock(lunch.id, ask.id);
+
+    expect(blockPrompts(getState(), lunch.id, at('08:45'))).toEqual([]);
+    expect(blockPrompts(getState(), lunch.id, at('12:59'))).toEqual([]);
+    expect(blockPrompts(getState(), lunch.id, at('13:00'))).toHaveLength(1);
   });
 });
 
@@ -397,7 +418,7 @@ describe('what the reader is shown', () => {
     })!;
     actions.toggleAskOnBlock(dinner.id, ask.id);
 
-    expect(blockPrompts(getState(), dinner.id)[0].question).toBe(
+    expect(blockPrompts(getState(), dinner.id, EVENING)[0].question).toBe(
       'What did you have for dinner?',
     );
   });
@@ -412,7 +433,7 @@ describe('what the reader is shown', () => {
     })!;
     actions.toggleAskOnBlock(dinner.id, ask.id);
 
-    expect(blockPrompts(getState(), dinner.id)[0].question).toBe(
+    expect(blockPrompts(getState(), dinner.id, EVENING)[0].question).toBe(
       'What did you have for dinner?',
     );
   });
@@ -430,7 +451,7 @@ describe('what the reader is shown', () => {
     // The text is kept rather than cleared on the way past — switching back
     // and forth while writing should not cost you the sentence you typed —
     // but a simple question is its own name and asks that.
-    expect(blockPrompts(getState(), dinner.id)[0].question).toBe('Did you cook?');
+    expect(blockPrompts(getState(), dinner.id, EVENING)[0].question).toBe('Did you cook?');
   });
 });
 
@@ -657,5 +678,72 @@ describe('a routine-raised question on the rail', () => {
     // The trigger has a point of its own. A second one at the fallback hour is
     // one question drawn twice, and once at an hour nobody chose.
     expect(askPoints(on('12:00'))).toEqual([]);
+  });
+});
+
+/**
+ * A question on a routine that none of its blocks lists.
+ *
+ * Which blocks raise a question is written on the blocks, and "none of them"
+ * means "all of them" — the Questions row says "5 min after each #work" and
+ * `askTimes` projects the hour that way. The asking read the blocks' own lists
+ * alone, so a question put on a routine before its blocks were made (or whose
+ * blocks were made again) was promised on every block and asked on none. If
+ * this stopped holding, that silence would come back with nothing on screen to
+ * explain it.
+ */
+describe('a question on a routine none of whose blocks lists it', () => {
+  const at = (time: string) => new Date(`2026-09-02T${time}:00`);
+
+  /** The routine first, its question second, its block last — the order that lost it. */
+  const workFirstBlockLater = (blockAfter = 5) => {
+    const work = actions.addRoutine('Work')!;
+    const ask = actions.addAsk('How was your day?', '20:00', 'idea', undefined, { blockAfter })!;
+    actions.setAskRaising(ask.id, { routineId: work.id });
+    const block = blockIn(work.id, 'Work', '09:00');
+    return { work, ask, block };
+  };
+
+  it('is asked by every block of the routine, once its lag is up', () => {
+    const { block } = workFirstBlockLater();
+
+    expect(getState().breaks.slots.find((s) => s.id === block.id)?.askIds).toBeUndefined();
+    expect(blockPrompts(getState(), block.id, at('09:04'))).toEqual([]);
+    expect(blockPrompts(getState(), block.id, at('09:05'))).toHaveLength(1);
+  });
+
+  it('reaches the check-in, which is what the notification opens', () => {
+    const { ask } = workFirstBlockLater();
+
+    const ids = pendingPrompts(getState(), at('09:30')).map((p) => p.id);
+    expect(ids).toContain(`ask:${ask.id}`);
+  });
+
+  it('is drawn on the day’s rail at the minute it will be asked', () => {
+    const { ask } = workFirstBlockLater();
+
+    const point = checkPoints(getState(), at('08:00')).find((p) =>
+      p.questions.some((q) => q.text === 'How was your day?'),
+    );
+    expect(point?.time).toBe('09:05');
+    expect(point?.key).toContain(ask.id);
+  });
+
+  it('is not asked by a block of another routine', () => {
+    workFirstBlockLater();
+    const home = actions.addRoutine('Home')!;
+    const evening = blockIn(home.id, 'Evening', '09:00');
+
+    expect(blockPrompts(getState(), evening.id, at('09:30'))).toEqual([]);
+  });
+
+  it('keeps to the blocks it was narrowed to, where some list it', () => {
+    const { work, ask } = workFirstBlockLater(0);
+    const second = blockIn(work.id, 'Late shift', '14:00');
+    const first = getState().breaks.slots.find((s) => s.routineId === work.id && s.id !== second.id)!;
+    actions.setAskOnRoutineBlocks(ask.id, work.id, [first.id]);
+
+    expect(blockPrompts(getState(), first.id, at('15:00'))).toHaveLength(1);
+    expect(blockPrompts(getState(), second.id, at('15:00'))).toEqual([]);
   });
 });

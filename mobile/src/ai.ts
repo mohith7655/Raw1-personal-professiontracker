@@ -12,7 +12,7 @@ import { clockFor, normaliseSegments, type Segment } from './lib/segment';
 import type { Unheard } from './lib/heard';
 import { normaliseSummary, worthSummarising, type MeetingSummary, type RawSummary } from './lib/summary';
 import type { TimelineEvent } from './lib/timeline';
-import type { DaySummary, Domain, EntryType, Night } from './types';
+import type { DaySummary, EntryType, Night } from './types';
 
 /**
  * Client for the local AI proxy. The OpenAI key lives in `server/.env` and is
@@ -125,18 +125,6 @@ async function request<T>(path: string, body: unknown, timeoutMs: number): Promi
 async function post<T>(path: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<T | null> {
   const reply = await request<T>(path, body, timeoutMs);
   return reply.ok ? reply.data : null;
-}
-
-export type Suggestion = { type: EntryType; domain: Domain; confidence: number };
-
-/**
- * Smart Tags. Resolves to null unless the model is confident enough that
- * surfacing a tag is an improvement over saying nothing.
- */
-export async function classify(text: string): Promise<Suggestion | null> {
-  if (text.trim().length < 8) return null;
-  const out = await post<{ show: boolean } & Suggestion>('/api/classify', { text });
-  return out?.show ? { type: out.type, domain: out.domain, confidence: out.confidence } : null;
 }
 
 /**

@@ -4,7 +4,7 @@ import { connectSleepSync, SLEEP_SYNC_SUPPORTED, sleepSyncStatus } from '../heal
 import { syncSleep } from '../sleepSync';
 import { actions, useStore } from '../store';
 import { color, font, hairline, radius, type } from '../theme';
-import { Card } from './ui';
+import { Card } from './primitives';
 import { toast } from './Toast';
 
 /**

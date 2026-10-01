@@ -1,9 +1,11 @@
 /**
  * Shared OpenAI plumbing for the Netlify Functions.
  *
- * Mirrors server/server.js so local dev and production behave identically.
- * The key is read from the OPENAI_API_KEY environment variable and never
- * reaches the browser.
+ * The prompts here are the only copy: `server/server.js`, the local proxy,
+ * reads them from this module rather than keeping its own — see
+ * `mobile/src/__tests__/proxyPrompts.test.ts`. Its plumbing still mirrors this
+ * one's. The key is read from the OPENAI_API_KEY environment variable and
+ * never reaches the browser.
  */
 
 const MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
@@ -133,33 +135,6 @@ export function extensionFor(mime = '') {
 export function quiet(extra = {}) {
   return Response.json({ ok: false, show: false, ...extra });
 }
-
-export const CLASSIFY_SYSTEM = `You categorise short journal captures for a two-domain journal app.
-
-Return ONLY JSON:
-{"domain":"personal"|"professional","type":"emotion"|"meal"|"sleep"|"person"|"idea"|"task"|"meeting","confidence":0.0-1.0}
-
-Type meanings:
-- emotion: a feeling or mood state ("feeling wired", "anxious about nothing")
-- meal: something eaten or drunk ("ate a grain bowl", "skipped lunch")
-- sleep: rest, bedtime, or sleep quality ("slept badly", "7 hours, woke twice")
-- person: someone newly met, worth remembering ("met Priya at the design meetup")
-- idea: an unassigned work thought or proposal ("redesign onboarding flow")
-- task: a work action with an implied doer ("send the Atlas deck to Priya")
-- meeting: a scheduled work conversation ("sync with design at 4")
-
-'emotion', 'meal', 'sleep' and 'person' are always domain personal.
-'idea', 'task' and 'meeting' are always domain professional.
-
-'person' is for an encounter with someone new. A named person inside a work
-action is still a task ("send the deck to Priya"), and a scheduled conversation
-is still a meeting.
-
-Confidence rules — be strict:
-- 0.9+ only when the type is unmistakable.
-- 0.7-0.85 when it is likely but the wording is loose.
-- Below 0.5 for anything vague, fragmentary, or fitting two types equally.
-Never guess to be helpful. A low score is the correct answer for ambiguous text.`;
 
 export const EXTRACT_SYSTEM = `You split ONE spoken journal note into the separate entries it contains.
 

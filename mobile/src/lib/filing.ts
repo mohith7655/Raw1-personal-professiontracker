@@ -1,5 +1,5 @@
 import { actions, getState } from '../store';
-import { TAG_COLORS, categoriesOf, tagsIn, type State, type Tag } from '../types';
+import { TAG_COLORS, categoriesOf, tagsIn, type EntryType, type State, type Tag, type TagScope } from '../types';
 
 /**
  * Where a record files, held as one flat list of tag ids.
@@ -15,6 +15,18 @@ import { TAG_COLORS, categoriesOf, tagsIn, type State, type Tag } from '../types
  * chances for a record to file one way and read back another.
  */
 
+/**
+ * A label without the emoji somebody once typed into it, for a filter chip
+ * that draws the label's own glyph beside it — two icons on one chip is one
+ * too many.
+ */
+export function bareLabel(label: string): string {
+  if (!label) return '';
+  return label
+    .replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F1E6}-\u{1F1FF}\u{2B50}\u{2B55}\u{2934}\u{2935}\u{25AA}-\u{25FE}]/gu, '')
+    .trim();
+}
+
 /** Every tag that is not itself a heading. */
 export function offeredTags(tags: Tag[]): Tag[] {
   const categories = categoriesOf(tags);
@@ -22,9 +34,44 @@ export function offeredTags(tags: Tag[]): Tag[] {
 }
 
 /** Which of a list's tags is the heading, if any. */
-export function chosenCategory(state: State, tagIds: string[]): string | undefined {
-  const categories = categoriesOf(tagsIn(state.tags, 'question'));
+export function chosenCategory(state: State, tagIds: string[], scope: TagScope = 'question'): string | undefined {
+  const categories = categoriesOf(tagsIn(state.tags, scope));
   return tagIds.find((id) => categories.some((c) => c.id === id));
+}
+
+/**
+ * The labels a heading offers: its own, or every label while it has none.
+ *
+ * Nothing before a heading is chosen — the labels only show once there is a
+ * heading to read them against. A heading with nothing under it borrows the
+ * whole list rather than ending the row: "no tags under Idea yet" is a
+ * sentence with no next step in it.
+ */
+export function labelsUnder(tags: Tag[], categoryId: string | undefined): Tag[] {
+  if (!categoryId) return [];
+  const own = tags.filter((tag) => tag.parentId === categoryId);
+  return own.length > 0 ? own : tags;
+}
+
+/**
+ * Whether filing is finished, so the rest of the form can come up to full.
+ *
+ * A heading, and a label beside it — unless the journal has no label to give,
+ * in which case the heading alone is all the filing there can be, and a form
+ * held back for a choice that does not exist would never come up at all.
+ * `tagIds` may hold the heading itself, as a flat list does; it is not
+ * counted as a label.
+ */
+export function filingDone(categoryId: string | undefined, tagIds: string[], tags: Tag[]): boolean {
+  if (!categoryId) return false;
+  if (tagIds.some((id) => id !== categoryId)) return true;
+  return labelsUnder(tags, categoryId).length === 0;
+}
+
+/** `filingDone` for a record filed as one flat list of ids — see `EntryFiling`. */
+export function isFiled(state: State, tagIds: string[], scope: TagScope = 'question'): boolean {
+  const vocabulary = tagsIn(state.tags, scope);
+  return filingDone(chosenCategory(state, tagIds, scope), tagIds, offeredTags(vocabulary));
 }
 
 /**
@@ -38,8 +85,9 @@ export function withCategory(
   state: State,
   tagIds: string[],
   categoryId: string | undefined,
+  scope: TagScope = 'question',
 ): string[] {
-  const categories = categoriesOf(tagsIn(state.tags, 'question'));
+  const categories = categoriesOf(tagsIn(state.tags, scope));
   const withoutHeadings = tagIds.filter((id) => !categories.some((c) => c.id === id));
   return categoryId ? [categoryId, ...withoutHeadings] : withoutHeadings;
 }
@@ -74,13 +122,14 @@ export function makeLabel(
   label: string,
   categoryId: string | undefined,
   state: State = getState(),
+  scope: TagScope = 'question',
 ): Tag | null {
   const name = label.trim();
   if (!name) return null;
 
-  const vocabulary = tagsIn(state.tags, 'question');
+  const vocabulary = tagsIn(state.tags, scope);
   const parent = categoriesOf(vocabulary).find((c) => c.id === categoryId);
-  const made = actions.addTag(name, 'tag', parent?.color ?? TAG_COLORS[0], parent?.id, 'tag');
+  const made = actions.addTag(name, 'tag', parent?.color ?? TAG_COLORS[0], parent?.id, 'tag', scope);
   if (made) return made;
 
   // Refused, which in practice means the word is taken. Among the labels only:
@@ -98,4 +147,48 @@ export function makeLabel(
 export function labelNamed(label: string, tags: Tag[]): Tag | undefined {
   const name = label.trim().toLowerCase();
   return tags.find((tag) => tag.label.toLowerCase() === name);
+}
+
+/**
+ * The words that say which of the journal's lists a filing belongs to.
+ *
+ * Checked as whole words in a label, so "Meetings" and "#meal" count and
+ * "Mealtime planning" does too, while "Planning" says nothing.
+ */
+const KIND_WORDS: [EntryType, RegExp][] = [
+  ['meal', /\b(meals?|food|eat(ing)?|ate|breakfast|lunch|dinner|snacks?|nutrition|diet)\b/i],
+  ['meeting', /\b(meetings?|calls?|syncs?|standups?|1:1s?|one-on-ones?)\b/i],
+  ['task', /\b(tasks?|to-?dos?|chores?|errands?)\b/i],
+  ['person', /\b(people|person|friends?|family|contacts?|networking|relationships?)\b/i],
+];
+
+/**
+ * Which list a run of a template files into, read off where it files.
+ *
+ * A template used to carry a "record type" of its own — five chips, Idea to
+ * Person — beside its category and tags, which was the second set of
+ * categories RULES §10 forbids, and it was asked in a language that rarely
+ * agreed with the first. The owner's call: the filing already says it. So the
+ * kind is read from the filing's own words — a tag first, being the finer of
+ * the two, then the heading — and anything that names none of the lists is an
+ * idea, which is where a thing somebody said lands when it is nothing more
+ * particular. "Work · #meetings" is a meeting; "Health · #food" a meal;
+ * "Work · #planning" an idea.
+ *
+ * Whatever opened the run can still say otherwise — a Meal seat on the dial
+ * files a meal whatever the template it asks is filed under — and the run's
+ * own "file this as a task" still turns it into a task.
+ */
+export function kindOfFiling(tags: Tag[], tagIds: string[] | undefined): EntryType {
+  const chosen = (tagIds ?? [])
+    .map((id) => tags.find((tag) => tag.id === id))
+    .filter((tag): tag is Tag => !!tag);
+  const heads = new Set(categoriesOf(tags).map((tag) => tag.id));
+  // Labels before headings: "Health" says little, "#food" says a meal.
+  const ordered = [...chosen.filter((t) => !heads.has(t.id)), ...chosen.filter((t) => heads.has(t.id))];
+  for (const tag of ordered) {
+    const hit = KIND_WORDS.find(([, words]) => words.test(tag.label));
+    if (hit) return hit[0];
+  }
+  return 'idea';
 }

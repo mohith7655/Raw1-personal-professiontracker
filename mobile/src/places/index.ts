@@ -14,6 +14,15 @@ import type { Place, State } from '../types';
 export const PLACES_SUPPORTED = false;
 
 /**
+ * Whether this device can say where it is right now.
+ *
+ * Not the same question as `PLACES_SUPPORTED`. A browser holds no fence, but
+ * it can give one fix through the Geolocation API — which is all "Current
+ * location" on an entry, and "Use where I am now" on a new place, ask for.
+ */
+export const CAN_LOCATE = typeof navigator !== 'undefined' && !!navigator.geolocation;
+
+/**
  * - `unsupported` — not a phone.
  * - `denied` — location refused outright.
  * - `foreground` — location granted, but not in the background, which is the
@@ -40,8 +49,22 @@ export async function openPlaceSettings(): Promise<void> {
 
 export type Coords = { latitude: number; longitude: number };
 
+/**
+ * One fix from the browser, or null where it has none or was refused.
+ *
+ * Coarse and allowed to be a minute old: it places an entry, it does not
+ * draw a fence, and a browser asked for high accuracy on a laptop waits for a
+ * GPS it does not have.
+ */
 export async function hereNow(): Promise<Coords | null> {
-  return null;
+  if (!CAN_LOCATE) return null;
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (at) => resolve({ latitude: at.coords.latitude, longitude: at.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+    );
+  });
 }
 
 export type Found = { address: string; latitude: number; longitude: number };

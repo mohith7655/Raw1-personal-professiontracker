@@ -12,6 +12,23 @@ export function daysAgo(n: number): string {
   return dayKey(d);
 }
 
+/**
+ * The seven days of the calendar week a day falls in, Monday first.
+ *
+ * Monday, because "this week" is what "have I done it this week" means — see
+ * `categoryLog`'s `since` — and `getDay` counts from Sunday, so Sunday is six
+ * days into the week rather than the start of the next one.
+ */
+export function weekOf(day: Date = new Date()): string[] {
+  const monday = new Date(day);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    return dayKey(d);
+  });
+}
+
 export function clockNow(d: Date = new Date()): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }

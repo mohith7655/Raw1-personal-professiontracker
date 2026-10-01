@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, render, screen } from '@testing-library/react-native';
-import { Listener } from '../Listener';
+import { Listener, type ListenerHandle } from '../Listener';
 
 /**
  * A turn that answers itself.
@@ -98,8 +98,32 @@ describe('listening for one answer', () => {
     await listen(jest.fn());
 
     expect(mockRecorder.record).toHaveBeenCalled();
-    expect(screen.getByLabelText('Listening')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Stop recording')).toBeOnTheScreen();
+    // And draws nothing while it does: the talk row's microphone is red and
+    // square for the length of the turn, which is the whole signal.
+    expect(screen.queryByLabelText('Listening')).not.toBeOnTheScreen();
+  });
+
+  /**
+   * The stop lives on the screen holding the listener, not here — the talk
+   * row's own microphone becomes it while a turn is live, so a footer never
+   * shows two ways to end the same recording. All this has to offer is the
+   * handle that does it.
+   */
+  it('offers no stop of its own, and ends the turn when the screen asks', async () => {
+    const heard = jest.fn();
+    const handle = React.createRef<ListenerHandle>();
+    await render(<Listener ref={handle} onHeard={heard} silenceMs={PAUSE} />);
+    await act(async () => {});
+
+    expect(screen.queryByLabelText('Stop recording')).not.toBeOnTheScreen();
+
+    await act(async () => {
+      handle.current?.stop();
+    });
+
+    // Kept, not discarded: a tap on stop is "I have finished talking".
+    expect(heard).toHaveBeenCalledWith('the spoken answer');
+    expect(mockRecorder.stop).toHaveBeenCalled();
   });
 
   it('hands over the words once the room has been quiet long enough', async () => {
@@ -123,8 +147,9 @@ describe('listening for one answer', () => {
     await tick(-10, 200);
     await tick(-90, PAUSE - 200);
 
+    // Still open: nothing has been handed over, and the turn has not ended.
     expect(heard).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Listening')).toBeOnTheScreen();
+    expect(mockRecorder.stop).not.toHaveBeenCalled();
   });
 
   it('says nothing was heard rather than nothing at all', async () => {

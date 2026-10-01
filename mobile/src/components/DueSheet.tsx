@@ -16,7 +16,7 @@ import {
   splitDue,
 } from '../lib/deadline';
 import { addMonths, monthGrid, monthLabel, WEEKDAYS } from '../lib/month';
-import { color, font, hairline, radius, type } from '../theme';
+import { color, font, hairline, layout, radius, type } from '../theme';
 import {
   PRIORITIES,
   PRIORITY_LABEL,
@@ -31,7 +31,9 @@ import {
   type RepeatUnit,
 } from '../types';
 import { TimePicker } from './TimePicker';
+import { ActionPill } from './ActionPill';
 import { BottomSheet } from './BottomSheet';
+import { PillRow } from './PillRow';
 
 /**
  * One sheet for everything a deadline is, opened from everywhere one is set.
@@ -442,27 +444,16 @@ export function DueSheet({
             </Fold>
           </ScrollView>
 
-          <View style={styles.foot}>
-            <Pressable
-              onPress={onClose}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel"
-              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryText}>Cancel</Text>
-            </Pressable>
-            <Pressable
+          <PillRow style={styles.foot}>
+            <ActionPill kind="cancel" onPress={onClose} accessibilityLabel="Cancel" />
+            <ActionPill
               onPress={() => {
                 onChange(draft);
                 onClose();
               }}
-              accessibilityRole="button"
               accessibilityLabel="Set the deadline"
-              style={({ pressed }) => [styles.primary, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryText}>Done</Text>
-            </Pressable>
-          </View>
+            />
+          </PillRow>
       {clock && (
         <TimePicker
           title="The hour it is owed"
@@ -801,7 +792,7 @@ const Arrow = ({ direction, faded }: { direction: 'left' | 'right'; faded?: bool
 
 const styles = StyleSheet.create({
   sheet: {
-    paddingHorizontal: 16,
+    paddingHorizontal: layout.pageGutter,
     maxHeight: '86%',
   },
 
@@ -827,7 +818,7 @@ const styles = StyleSheet.create({
   body: { flexGrow: 0 },
   bodyContent: { paddingBottom: 12 },
 
-  chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingVertical: 6 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: layout.controlGap, paddingVertical: layout.controlGap },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -913,30 +904,8 @@ const styles = StyleSheet.create({
   cellDayOn: { color: color.onAccent, fontFamily: font.semibold },
   cellGone: { color: color.line },
 
-  foot: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingTop: 10,
-    borderTopWidth: hairline.borderWidth,
-    borderTopColor: color.line,
-  },
-  secondary: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 13,
-    borderRadius: radius.lg,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.line,
-  },
-  secondaryText: { ...type.body, fontFamily: font.medium, color: color.inkSoft },
-  primary: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 13,
-    borderRadius: radius.lg,
-    backgroundColor: color.primary,
-  },
-  primaryText: { ...type.body, fontFamily: font.semibold, color: color.onAccent },
+  /** The pills, under a hairline that ends the scrolling part. */
+  foot: { borderTopWidth: hairline.borderWidth, borderTopColor: color.line },
 
   pressed: { opacity: 0.6 },
 });

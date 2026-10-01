@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { CHECK_IN_STATUS_ICON } from '../lib/checkInStatus';
 import { inbox, INBOX_MAX, type InboxItem } from '../lib/inbox';
 import { dayKey, rowDate } from '../lib/date';
 import { settleTask } from '../notify';
@@ -46,7 +47,7 @@ export function NotificationsSheet({
 }: {
   onClose: () => void;
   /** A point on a day, or nothing at all for whatever is due now. */
-  onOpenCheckIn: (target?: { at: number; date: string }) => void;
+  onOpenCheckIn: (item: InboxItem) => void;
 }) {
   const state = useStore();
   const insets = useSafeAreaInsets();
@@ -85,7 +86,7 @@ export function NotificationsSheet({
       return;
     }
     onClose();
-    onOpenCheckIn(item.target);
+    onOpenCheckIn(item);
   };
 
   return (
@@ -98,10 +99,14 @@ export function NotificationsSheet({
       sheetStyle={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}
     >
         <View style={styles.head}>
-          <Text style={type.h3}>Not answered</Text>
+          <Text style={type.h3}>
+            {CHECK_IN_STATUS_ICON.unanswered} Not answered
+          </Text>
           <View style={styles.headRight}>
             <Text style={styles.count}>
-              {all.length === 0 ? 'All clear' : `${all.length} waiting`}
+              {all.length === 0
+                ? `${CHECK_IN_STATUS_ICON.answered} All clear`
+                : `${all.length} waiting`}
             </Text>
 
             {all.length > 0 ? (
@@ -200,6 +205,7 @@ function Row({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={`${item.title}${item.time ? `, due ${item.time}` : ''}`}
+      accessibilityHint={item.kind === 'task' ? 'Marks this task complete' : 'Opens this question to answer it'}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
       <View style={[styles.bar, { backgroundColor: tone }]} />
@@ -215,6 +221,7 @@ function Row({
         ) : null}
         <Text style={[styles.when, { color: tone }]}>
           {item.time ? `${item.time} · ` : ''}
+          {item.kind !== 'task' ? `${CHECK_IN_STATUS_ICON.unanswered} · ` : ''}
           {KIND_LABEL[item.kind]}
           {item.status === 'overdue' ? ' · overdue' : ''}
         </Text>
