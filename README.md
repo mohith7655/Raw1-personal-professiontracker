@@ -337,7 +337,11 @@ name     : "Priya"
 Supabase Auth, with three ways in:
 
 - **Email + password** — `signInWithPassword` / `signUp`. If email confirmation
-  is on, sign-up returns no session and the screen says so.
+  is on, sign-up returns no session and the screen says so. **Forgot password?**
+  on the gate emails a reset link (`resetPasswordForEmail`); the link signs the
+  web build in, and the new password is set from Account → **Change password**
+  (`updatePassword`). Both ride the project's email settings — if confirmation
+  mail is not arriving, nor will the reset link.
 - **Guest** — `signInAnonymously`. Needs **Authentication → Providers →
   Anonymous sign-ins** enabled; the error message says as much if it isn't.
 - **This device** — skips accounts entirely. Also the only option shown when no

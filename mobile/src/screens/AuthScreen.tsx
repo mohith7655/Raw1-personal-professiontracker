@@ -11,7 +11,14 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { continueAsGuest, isSupabaseConfigured, signIn, signUp, useLocally } from '../auth';
+import {
+  continueAsGuest,
+  isSupabaseConfigured,
+  resetPassword,
+  signIn,
+  signUp,
+  useLocally,
+} from '../auth';
 import { Rule } from '../components/primitives';
 import { color, hairline, layout, radius, type } from '../theme';
 
@@ -28,12 +35,37 @@ export function AuthScreen({ onBrowseLibrary }: { onBrowseLibrary?: () => void }
   const [password, setPassword] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // A quiet confirmation, kept apart from `error` so a success never reads red.
+  const [notice, setNotice] = React.useState<string | null>(null);
 
   const valid = email.includes('@') && password.length >= 6;
+
+  // The one action that needs only the email, so it has its own guard rather
+  // than riding `valid`, which also waits on a password nobody can remember.
+  const sendReset = async () => {
+    if (!email.includes('@')) {
+      setNotice(null);
+      setError('Enter your email above, then tap this to get a reset link.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const message = await resetPassword(email);
+      if (message) setError(message);
+      else setNotice('Check your inbox for a link to set a new password.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not send a reset link.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const run = async (action: () => Promise<string | null>) => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const message = await action();
       if (message) setError(message);
@@ -87,6 +119,7 @@ export function AuthScreen({ onBrowseLibrary }: { onBrowseLibrary?: () => void }
             />
 
             {error && <Text style={styles.error}>{error}</Text>}
+            {notice && <Text style={styles.notice}>{notice}</Text>}
 
             <Pressable
               disabled={!valid || busy}
@@ -104,10 +137,23 @@ export function AuthScreen({ onBrowseLibrary }: { onBrowseLibrary?: () => void }
               )}
             </Pressable>
 
+            {mode === 'signIn' && (
+              <Pressable
+                disabled={busy}
+                onPress={() => void sendReset()}
+                style={styles.forgotBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Email me a link to reset my password"
+              >
+                <Text style={styles.forgotText}>Forgot password?</Text>
+              </Pressable>
+            )}
+
             <Pressable
               onPress={() => {
                 setMode(mode === 'signIn' ? 'signUp' : 'signIn');
                 setError(null);
+                setNotice(null);
               }}
               style={styles.switchBtn}
             >
@@ -225,6 +271,10 @@ const styles = StyleSheet.create({
 
   switchBtn: { paddingVertical: 16, alignItems: 'center' },
   switchText: { ...type.button, color: color.inkSoft },
+
+  // Quieter than the mode switch: a way out of a bad day, not a second button.
+  forgotBtn: { paddingTop: 16, paddingBottom: 4, alignItems: 'center' },
+  forgotText: { ...type.small, color: color.inkSoft },
 
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 8 },
   dividerLine: { flex: 1, height: hairline.borderWidth, backgroundColor: color.line },

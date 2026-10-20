@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Account, isSupabaseConfigured, signOut } from '../auth';
+import { Account, isSupabaseConfigured, signOut, updatePassword } from '../auth';
 import { pushState, useSyncStatus } from '../cloud';
 import { Card, Rule, SectionLabel } from '../components/primitives';
 import { ScreenHeader } from '../components/ScreenHeader';
@@ -62,6 +62,10 @@ export function AccountScreen({ account, onBack }: Props) {
           )}
         </Card>
 
+        {/* Only a real email account has a password to change — a guest session
+            and local mode have none. */}
+        {!account.isLocal && !account.isGuest && <PasswordCard />}
+
         <SectionLabel style={styles.gap}>Reminders & Notifications</SectionLabel>
         <CheckInCard />
         <RemindersCard />
@@ -92,6 +96,102 @@ export function AccountScreen({ account, onBack }: Props) {
         </Pressable>
       </ScrollView>
     </View>
+  );
+}
+
+/**
+ * Sets a new password for a signed-in email account.
+ *
+ * Folded away behind one row until it is wanted, because a password field left
+ * standing open on a settings page reads as something that needs doing. It is
+ * also the far end of "Forgot password?" on the sign-in gate: the reset link
+ * signs the browser in, and this is where the new password is actually set.
+ */
+function PasswordCard() {
+  const [open, setOpen] = React.useState(false);
+  const [password, setPassword] = React.useState('');
+  const [confirm, setConfirm] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+
+  const valid = password.length >= 6 && password === confirm;
+
+  const reset = () => {
+    setPassword('');
+    setConfirm('');
+    setOpen(false);
+  };
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const message = await updatePassword(password);
+      if (message) {
+        toast(message);
+        return;
+      }
+      reset();
+      toast('Password updated');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <Pressable
+        onPress={() => setOpen(true)}
+        accessibilityRole="button"
+        style={({ pressed }) => [styles.card, styles.changeRow, pressed && styles.pressed]}
+      >
+        <Text style={type.body}>Change password</Text>
+      </Pressable>
+    );
+  }
+
+  return (
+    <Card style={styles.card}>
+      <Text style={styles.metaLabel}>New password</Text>
+      <TextInput
+        value={password}
+        onChangeText={setPassword}
+        placeholder="At least 6 characters"
+        placeholderTextColor={color.inkFaint}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="new-password"
+        style={styles.pwInput}
+        accessibilityLabel="New password"
+      />
+      <TextInput
+        value={confirm}
+        onChangeText={setConfirm}
+        placeholder="Repeat it"
+        placeholderTextColor={color.inkFaint}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="new-password"
+        style={[styles.pwInput, { marginTop: 8 }]}
+        accessibilityLabel="Repeat the new password"
+      />
+      <Pressable
+        onPress={() => void save()}
+        disabled={!valid || busy}
+        accessibilityRole="button"
+        style={({ pressed }) => [
+          styles.seedBtn,
+          { marginTop: 12 },
+          (!valid || busy) && styles.pressed,
+          pressed && styles.pressed,
+        ]}
+      >
+        <Text style={styles.seedBtnText}>{busy ? 'Saving…' : 'Save password'}</Text>
+      </Pressable>
+      <Pressable onPress={reset} accessibilityRole="button">
+        <Text style={styles.seedCancel}>Cancel</Text>
+      </Pressable>
+    </Card>
   );
 }
 
@@ -651,6 +751,16 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { paddingHorizontal: layout.pageGutter, paddingTop: layout.pageTop },
   card: { padding: 16 },
+  changeRow: { marginTop: 12 },
+  pwInput: {
+    ...type.body,
+    color: color.ink,
+    borderWidth: hairline.borderWidth,
+    borderColor: color.line,
+    borderRadius: radius.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
   gap: { marginTop: 40 },
   rule: { marginVertical: 14 },
   metaLabel: { ...type.eyebrow, color: color.inkSoft, marginBottom: 6 },

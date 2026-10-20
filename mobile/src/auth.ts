@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from '@supabase/supabase-js';
 import { useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 import { isSupabaseConfigured, supabase } from './supabase';
 
 /** Kept at the pre-rename key: changing it signs every local-mode user out. */
@@ -109,6 +110,42 @@ export async function signUp(email: string, password: string): Result {
   // With email confirmation on, sign-up returns a user but no session.
   if (!data.session) return 'Check your inbox to confirm the address, then sign in.';
   return null;
+}
+
+/**
+ * Emails a link to set a new password.
+ *
+ * The link opens on the web build, where `detectSessionInUrl` turns the token
+ * into a signed-in session; the new password is then set from the Account
+ * screen (`updatePassword`). A native build has no URL to catch, so it sends
+ * the link to the deployed site, which runs the same app in a browser.
+ *
+ * Delivery rides the project's email settings. If sign-up confirmation mail is
+ * not arriving, nor will this — the fix is the same SMTP configuration.
+ */
+export async function resetPassword(email: string): Result {
+  if (!supabase) return 'Supabase is not configured.';
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: resetRedirect(),
+  });
+  return error ? error.message : null;
+}
+
+/** Sets a new password for the signed-in account — a reset, or a plain change. */
+export async function updatePassword(password: string): Result {
+  if (!supabase) return 'Supabase is not configured.';
+  const { error } = await supabase.auth.updateUser({ password });
+  return error ? error.message : null;
+}
+
+/**
+ * Where the reset link lands. On web that is this origin, so the token is
+ * caught here; native has none and falls back to the deployed site. With
+ * neither, Supabase uses the project's own Site URL.
+ */
+function resetRedirect(): string | undefined {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.origin;
+  return process.env.EXPO_PUBLIC_SITE_URL ?? process.env.EXPO_PUBLIC_API_URL;
 }
 
 export async function continueAsGuest(): Result {

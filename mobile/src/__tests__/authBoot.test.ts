@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, renderHook } from '@testing-library/react-native';
-import { initAuth, signOut, useAuth, useLocally } from '../auth';
+import { initAuth, resetPassword, signOut, updatePassword, useAuth, useLocally } from '../auth';
 
 type Session = { user: { id: string; email: string; is_anonymous: boolean } } | null;
 let mockSession: Session = null;
@@ -10,6 +10,8 @@ const mockGetSession = jest.fn(async () => {
   mockAuthChanged('INITIAL_SESSION', mockSession);
   return { data: { session: mockSession } };
 });
+const mockResetPasswordForEmail = jest.fn(async (_email: string, _opts?: unknown) => ({ error: null as { message: string } | null }));
+const mockUpdateUser = jest.fn(async (_attrs: { password: string }) => ({ error: null as { message: string } | null }));
 
 jest.mock('../supabase', () => ({
   isSupabaseConfigured: true,
@@ -21,6 +23,8 @@ jest.mock('../supabase', () => ({
       },
       getSession: () => mockGetSession(),
       signOut: async () => { mockAuthChanged('SIGNED_OUT', null); },
+      resetPasswordForEmail: (email: string, opts?: unknown) => mockResetPasswordForEmail(email, opts),
+      updateUser: (attrs: { password: string }) => mockUpdateUser(attrs),
     },
   },
 }));
@@ -32,6 +36,10 @@ beforeEach(async () => {
     mockAuthChanged('INITIAL_SESSION', mockSession);
     return { data: { session: mockSession } };
   });
+  mockResetPasswordForEmail.mockReset();
+  mockResetPasswordForEmail.mockResolvedValue({ error: null });
+  mockUpdateUser.mockReset();
+  mockUpdateUser.mockResolvedValue({ error: null });
   await AsyncStorage.clear();
 });
 
@@ -117,6 +125,24 @@ it('restores the saved local choice when the cloud session read fails', async ()
   const { result } = await renderHook(() => useAuth());
   await act(async () => { await initAuth(); });
   expect(result.current).toMatchObject({ status: 'ready', account: { id: 'local', isLocal: true } });
+});
+
+it('emails a reset link to the trimmed address', async () => {
+  const message = await resetPassword('  person@example.com  ');
+  expect(message).toBeNull();
+  expect(mockResetPasswordForEmail).toHaveBeenCalledWith('person@example.com', expect.any(Object));
+});
+
+it('reports the reason a reset link could not be sent', async () => {
+  mockResetPasswordForEmail.mockResolvedValueOnce({ error: { message: 'For security purposes, wait a minute' } });
+  expect(await resetPassword('person@example.com')).toBe('For security purposes, wait a minute');
+});
+
+it('sets a new password through Supabase, and reports when it cannot', async () => {
+  expect(await updatePassword('a-brand-new-password')).toBeNull();
+  expect(mockUpdateUser).toHaveBeenCalledWith({ password: 'a-brand-new-password' });
+  mockUpdateUser.mockResolvedValueOnce({ error: { message: 'New password should be different' } });
+  expect(await updatePassword('a-brand-new-password')).toBe('New password should be different');
 });
 
 it('shares concurrent boot work and keeps one auth subscription across repeated boots', async () => {
