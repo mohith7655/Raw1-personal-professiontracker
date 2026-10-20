@@ -58,6 +58,9 @@ const SPOKEN =
   'main gist is we worked on what should be the hook using a market fact, kind of improve ' +
   'what we are going to talk about in the September game plan.';
 
+const LONG_SPOKEN = `${SPOKEN} We agreed that Juan would send the revised budget on Tuesday, ` +
+  'Priya would review the design, and I would confirm the launch date after both replies.';
+
 const SUMMARY: MeetingSummary = {
   title: 'September game plan',
   people: ['Juan'],
@@ -279,6 +282,28 @@ describe('a spoken meeting the summary cannot help', () => {
 
     expect(await screen.findByText('One entry saved.')).toBeOnTheScreen();
     expect(meetings()[0].title).toBe('Sync with design at four');
+  });
+
+  it('keeps the complete transcript when the extractor returns only an excerpt', async () => {
+    ai.transcribe.mockResolvedValue({ text: LONG_SPOKEN });
+    ai.extractEntries.mockResolvedValue([{
+      type: 'meeting', date: dayKey(), time: '16:30', text: LONG_SPOKEN.slice(0, 280),
+    }]);
+    ai.summariseMeeting.mockResolvedValue(null);
+    await speak();
+
+    expect(await screen.findByText('One entry saved.')).toBeOnTheScreen();
+    expect(meetings()[0].title).toBe(LONG_SPOKEN);
+    expect(meetings()[0].time).toBe('16:30');
+  });
+
+  it('keeps the complete transcript when the extractor finds no meeting', async () => {
+    ai.transcribe.mockResolvedValue({ text: LONG_SPOKEN });
+    ai.summariseMeeting.mockResolvedValue(null);
+    await speak();
+
+    expect(await screen.findByText('One entry saved.')).toBeOnTheScreen();
+    expect(meetings()[0].title).toBe(LONG_SPOKEN);
   });
 });
 

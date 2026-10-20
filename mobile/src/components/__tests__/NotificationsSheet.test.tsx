@@ -85,7 +85,7 @@ describe('setting an outstanding item aside', () => {
 
     await fireEvent.press(screen.getByLabelText(/^Confirm setting aside all /));
     expect(screen.queryByText('Post the letter')).not.toBeOnTheScreen();
-    expect(screen.getByText('All clear')).toBeOnTheScreen();
+    expect(screen.getByText(/All clear$/)).toBeOnTheScreen();
   });
 
   it('offers a way back once the list is empty, and puts everything back', async () => {

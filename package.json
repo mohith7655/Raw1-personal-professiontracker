@@ -2,13 +2,13 @@
   "name": "personal-tracker",
   "version": "1.0.0",
   "private": true,
-  "description": "Personal Tracker — a journaling utility that separates personal well-being from professional output.",
+  "description": "Personal Tracker â€” a journaling utility that separates personal well-being from professional output.",
   "scripts": {
     "build": "npm --prefix mobile ci && npm --prefix mobile run build:web",
     "app": "npm --prefix mobile start",
     "ai": "node server/server.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   }
 }

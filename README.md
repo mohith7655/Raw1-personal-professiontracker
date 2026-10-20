@@ -61,9 +61,8 @@ never sends any.
 
 ## Speaking an entry
 
-The capture button opens a microphone, not a keyboard. It starts recording on
-open — pressing **+** is the consent to speak, and a second tap on a mic would
-put a button between you and a sentence you already have ready.
+The capture sheet opens ready for typing or speech. Tap its microphone to start
+recording, then tap Stop to transcribe and file the words.
 
 One clip carries the whole day. It is transcribed, split into separate entries,
 and each one is filed under its own type and its own day without another tap:
@@ -193,10 +192,13 @@ Local notifications only:
 - **Deadline**, on the hour a task or an idea is owed by, and — where one was
   asked for — at the head start before it.
 
-Off by default; the switch is under **Account → Reminders**, along with the two
-times and the follow-up delay. Permission is requested at the moment you switch
-them on, not at launch. Scheduling is declarative — ours are cancelled and
-rewritten on every change, so a changed time cannot leave a stale notification
+The daily check-in and follow-up notifications are off by default; their switch
+is under **Account → Reminders**, along with the two times and the follow-up
+delay. Deadlines and questions you set yourself have their own schedules.
+**Disable All Notifications** in Questions pauses every schedule on this device
+until **Resync Notifications** or the daily check-in switch turns them back on.
+Permission is requested from the reminder controls, not at launch. Scheduling
+is declarative — ours are cancelled and rewritten on every change, so a changed time cannot leave a stale notification
 behind — and `resyncAll` on sign-in re-arms follow-ups and deadlines that a
 reinstall or a late-granted permission left with nothing scheduled. Tapping a
 notification opens the check-in on the question it was about.
@@ -263,6 +265,10 @@ the zero-dependency Node proxy and the Netlify function share one payload shape.
 Here the transcript is *appended to the draft*, not committed — so editing it
 behaves as if it were typed. This call has a long
 timeout, because the user is waiting on it.
+For a meeting captured with the dedicated voice sheet, up to 4,000 characters
+of the transcript are kept even when the entry extractor returns only an
+excerpt. A longer meeting can also be reviewed as a summary before filing.
+The proxy uses `gpt-transcribe` by default.
 
 **Spoken day** (`POST /api/extract`) — the split behind the capture button. One
 transcript in, a list of entries out, each with a type, the speaker's own words
@@ -392,12 +398,43 @@ it, and renaming the channel would register a second one beside the first.
   ＋. Both halves are narrowed by category and tag, with the same rails as
   Questions, read off what is on that half. Sharing sends the wording, the
   shape and the category and tags it is filed under — as words, never ids —
-  and never answers, times or places, under a name you choose the first time.
+  and never answers or places, under a name you choose the first time. Routine
+  block times and question assignments are included in a routine definition.
   The ＋ opens a sheet that files the copy first: your own category and tags of
   the same names are already chosen, and can be changed; **Use theirs** makes
   the author's yours where you have not got them. A copy arrives switched off,
-  so it does not start asking on its author's timetable. Browsing needs an
-  account (a guest can browse); sharing needs a real one.
+  so it does not start asking on its author's timetable. Anyone can browse
+  `/library` without signing in. Every published item has a shareable
+  `/library/<public-id>` link and a preview of its questions or routine blocks.
+  **Use this in my journal** retains the chosen item through sign-in or the
+  choice to continue on this device. Sharing needs a non-anonymous account.
+  Public also includes **RA1 samples**, drawn from the same definitions as
+  Profile's sample import: Meeting and Idea templates, Workday, Evening and
+  Weekend routines, and the sample questions. These are bundled starters,
+  available to every profile without publishing the sample journal's entries.
+  A copy receives new ids and can be edited independently. Routine questions
+  keep their block assignments; legacy anchored questions arrive switched off
+  until reviewed. Community loading errors leave the starters available and
+  offer a retry. Sample links use stable `/library/sample-…` paths.
+  To publish these starters to Supabase, apply `supabase/seed-library.sql` as
+  an administrator after the schema. It updates the same 36 definitions
+  without creating auth users or touching private journals. Null authors mark
+  these curated rows; client RLS permits only real users' own authored rows,
+  so app users cannot create, edit or remove starters. The app reads published
+  versions first, merges each starter once, and keeps bundled copies offline.
+  Library reads time out after eight seconds so a stalled connection cannot
+  prevent opening or copying a bundled starter.
+  `sampleLibrary.test.ts` guards the generated SQL against the app definitions.
+  Cloud writes and cleanup filters pin the journal owner's id, including when
+  an account changes during a backup. A failed auth/network check is shown as
+  a backup error rather than silently leaving the previous status on screen.
+  `node scripts/check-public-library.cjs` compares every published starter with
+  the exported definitions using the public key. `supabase/verify-library.sql`
+  and `supabase/verify-cloud.sql` run rollback-only access and save/read checks
+  as an administrator. They are also exercised by
+  `node scripts/verify-supabase-sql.cjs` with a temporary PGlite installation in
+  `artifacts/sql-validation`; that run is local PostgreSQL validation, not a
+  live Supabase result.
 - **Triggers** — routines and saved places on one page, narrowed by All /
   Routines / Places. Each place wears its kind as a drawn mark — home, work,
   gym, food, outdoors, social, errands, other — and once there are two kinds a
@@ -563,12 +600,15 @@ it, and renaming the channel would register a second one beside the first.
 
 The device is the source of truth; Supabase is its mirror.
 
-Every write lands in AsyncStorage first and the whole journal is pushed up two
-seconds after the writing stops, so the app is fully usable with no signal and a
-failed backup costs nothing. `mobile/src/cloud.ts` holds all of it.
+Every write is queued to AsyncStorage in commit order, and the whole journal is
+pushed up two seconds after writing stops. Cloud pushes also run in order, so a
+slow older snapshot cannot finish after a newer one. The app is usable with no
+signal; a failed backup leaves the local journal intact. `mobile/src/cloud.ts`
+holds the mirror.
 
 **A pull only ever happens into an empty journal** — a fresh install, a new
-phone, a reinstall. This is the part worth understanding, because it is a
+phone, a reinstall. A journal with only tags, templates or changed settings is
+already in use and is not replaced. This is the part worth understanding, because it is a
 deliberate limit rather than an oversight:
 
 - Real merge needs a per-field clock on every record and a rule for every kind
@@ -596,8 +636,8 @@ migration.
 
 Not mirrored: this phone's own memory — `answered` and `skipped`, which
 check-in prompts it has already raised (synced, one phone's skip would silence
-the question on another), and `discoverPlaces`, which turns on background
-location and is chosen per phone.
+the question on another); `discoverPlaces`, which turns on background
+location; and the all-notifications pause. The last two are chosen per phone.
 
 Account → **Storage** shows the last backup and offers a manual one.
 
@@ -608,16 +648,49 @@ Account → **Storage** shows the last backup and offers a manual one.
 Dashboard → **SQL Editor** → New query → paste [`supabase/schema.sql`](supabase/schema.sql) → Run.
 It is idempotent, so re-running after edits is safe.
 
-Then **Authentication → Providers → Anonymous sign-ins → Enable** (or wire a
-real provider). Every table is keyed to `auth.uid()` with row-level security
-forced on, so with no session attached the API returns zero rows by design.
+The app uses `tracker_` table names, including `tracker_ideas` and
+`tracker_people`, so it can share a Supabase project with another app without
+changing that app's records or policies. The selected project is **raw1
+journal** (`eleywszucoclmnmhlazi`). Keep the local `.env`, EAS profiles and
+hosting environment on the same project when releasing a new build.
+
+Email sign-in works with the project's existing provider settings. To offer
+cloud-backed guest sessions, enable **Authentication → Providers → Anonymous
+sign-ins**. Local-only mode and public browsing work without enabling it.
+Private journal tables are keyed to `auth.uid()` with row-level security
+forced on, so with no session attached their API reads return zero rows.
 
 The two library tables at the end of the file are the exception, on purpose:
-`library_items` and `profiles` are readable by every signed-in account, and
+`tracker_library_items` and `tracker_profiles` are readable without signing in, and
 writable only by their owner from a non-anonymous account. Re-running the whole
-file adds them to an existing project, adds `library_items.filing` to one made
+file adds them to an existing project, adds `tracker_library_items.filing` to one made
 before it, and tells the API to reload its schema — without that the app reports
-"Could not find the table 'public.profiles' in the schema cache".
+"Could not find the table 'public.tracker_profiles' in the schema cache".
+
+`python scripts/android-qa.py snapshot --name <step>` saves the QA emulator's
+accessibility tree and screenshot under `artifacts/android-qa/`. It targets
+only `emulator-5554`; the helper also supports tapping a visible label,
+typing, swiping, Back and restarting the app. Release tests use a build with
+`-PreactNativeArchitectures=x86_64` for this emulator; phone releases retain
+the configured ARM64 architecture.
+
+For a release smoke test, build from `mobile/android` with
+`gradlew.bat :app:assembleRelease -PreactNativeArchitectures=x86_64 --init-script ../../scripts/android-release-qa.gradle`.
+The init script gives this emulator build the separate
+`us.raw1.personaltracker.qa` application ID, preserving the development
+install and its data. Install its APK on `emulator-5554`, then run
+`python scripts/android-smoke.py --offline` from the repo root. This checks
+public browsing before sign-in, an offline entry save, cold-start recovery,
+tab navigation and fatal runtime logs. It restores the emulator's network
+and handwriting settings afterward and writes results under `artifacts/android-smoke/`.
+Add `--samples` to check starter routine/template copying and persistence.
+Authenticated publishing/copying and cloud backup also need a signed-in test
+account; local-mode success does not verify those account flows.
+
+For a signed phone APK, run from `mobile/android`:
+`gradlew.bat :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=1 --init-script ../../scripts/android-build-resources.gradle`.
+The resource init script bounds native compilation to two compiler jobs and
+one linker. Complete emulator tests before building on a busy machine.
 
 Keys, from **Project Settings → API Keys**:
 
@@ -638,7 +711,7 @@ Then **Site configuration → Environment variables**:
 | --- | --- |
 | `OPENAI_API_KEY` | your OpenAI key |
 | `OPENAI_MODEL` | `gpt-4o-mini` (optional) |
-| `OPENAI_TRANSCRIBE_MODEL` | `gpt-4o-mini-transcribe` (optional) |
+| `OPENAI_TRANSCRIBE_MODEL` | `gpt-transcribe` (optional) |
 | `GOOGLE_MAPS_API_KEY` | Geocoding API key (optional — without it place search falls back to the phone's own geocoder, and the web build cannot search at all) |
 | `EXPO_PUBLIC_SUPABASE_URL` | `https://YOUR-PROJECT-REF.supabase.co` |
 | `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_…` |

@@ -36,6 +36,7 @@ const EMPTY: State = {
   meetings: [],
   projects: [],
   reminders: DEFAULT_REMINDERS,
+  notificationsEnabled: true,
   goals: DEFAULT_GOALS,
   hydration: {},
   breaks: DEFAULT_BREAKS,
@@ -56,6 +57,8 @@ const EMPTY: State = {
 
 let state: State = EMPTY;
 let scope: string | null = null;
+let hydrationEpoch = 0;
+let writes: Promise<void> = Promise.resolve();
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -66,8 +69,15 @@ function commit(next: State) {
   state = next;
   emit();
   if (!scope) return;
-  AsyncStorage.setItem(keyFor(scope), JSON.stringify(next)).catch(() => {
-    /* a failed write only costs the user this session's persistence */
+  persist(scope, next);
+}
+
+/** Keep snapshots in commit order, including across a quick sign-out and back in. */
+function persist(forScope: string, snapshot: State) {
+  const key = keyFor(forScope);
+  const value = JSON.stringify(snapshot);
+  writes = writes.then(() => AsyncStorage.setItem(key, value)).catch(() => {
+    /* the next write must still run if storage rejected this one */
   });
 }
 
@@ -94,9 +104,14 @@ const id = () => uuid();
 export async function hydrate(nextScope: string) {
   if (scope === nextScope) return;
   scope = nextScope;
+  const epoch = ++hydrationEpoch;
 
   try {
+    // A save immediately followed by an account swap must finish before this
+    // read, or a stale disk snapshot can replace the entry still in memory.
+    await writes;
     const raw = await AsyncStorage.getItem(keyFor(nextScope));
+    if (scope !== nextScope || epoch !== hydrationEpoch) return;
     const loaded: State = raw ? { ...EMPTY, ...JSON.parse(raw) } : EMPTY;
     const filing = sleepFiling(loaded.tags);
     const rewriteSleepFiling = filing.length > 0 && loaded.nights.some((night) =>
@@ -107,9 +122,10 @@ export async function hydrate(nextScope: string) {
     // Older journals may have filed nights under Work or left them unfiled.
     // Save the canonical labels now, so the correction survives a restart too.
     if (raw && rewriteSleepFiling) {
-      AsyncStorage.setItem(keyFor(nextScope), JSON.stringify(state)).catch(() => {});
+      persist(nextScope, state);
     }
   } catch {
+    if (scope !== nextScope || epoch !== hydrationEpoch) return;
     state = EMPTY;
   }
   emit();
@@ -179,34 +195,40 @@ function migrateIds(loaded: State): State {
  * Replaces the journal with what the cloud held.
  *
  * Only ever called into an empty journal — see the note in cloud.ts on why a
- * pull never merges. The commit writes it straight to disk, so the download
- * survives even if the app is closed before anything else happens.
+ * pull never merges. The commit queues the local write in the same order as
+ * every other save, and the next hydration waits for that queue before reading.
  */
 export function applyPulled(pulled: Partial<State>) {
-  commit(migrateIds({ ...EMPTY, ...pulled }));
+  commit(migrateIds({
+    ...EMPTY,
+    ...pulled,
+    answered: state.answered,
+    skipped: state.skipped,
+    discoverPlaces: state.discoverPlaces,
+    notificationsEnabled: state.notificationsEnabled,
+  }));
 }
 
 /** Whether this journal has anything in it — the test a pull is gated on. */
 export function isEmptyJournal(s: State = state): boolean {
-  return (
-    s.nights.length === 0 &&
-    s.meals.length === 0 &&
-    s.people.length === 0 &&
-    s.ideas.length === 0 &&
-    s.tasks.length === 0 &&
-    s.meetings.length === 0 &&
-    s.projects.length === 0 &&
-    s.asks.length === 0 &&
-    s.places.length === 0 &&
-    s.triggers.length === 0 &&
-    Object.keys(s.metrics).length === 0 &&
-    Object.keys(s.emotions).length === 0 &&
-    Object.keys(s.hydration).length === 0
-  );
+  // A pull replaces every part of the journal. Tags, templates, schedules and
+  // preferences count as work even when no entry has been filed yet.
+  const {
+    answered: _answered, skipped: _skipped,
+    discoverPlaces: _discoverPlaces, notificationsEnabled: _notificationsEnabled,
+    ...saved
+  } = s;
+  const {
+    answered: _emptyAnswered, skipped: _emptySkipped,
+    discoverPlaces: _emptyDiscoverPlaces, notificationsEnabled: _emptyNotificationsEnabled,
+    ...blank
+  } = EMPTY;
+  return JSON.stringify(saved) === JSON.stringify(blank);
 }
 
 /** Drops the in-memory journal without touching what is on disk. */
 export function unloadStore() {
+  hydrationEpoch += 1;
   scope = null;
   state = EMPTY;
   emit();
@@ -1219,6 +1241,10 @@ export const actions = {
 
   setReminders(patch: Partial<Reminders>) {
     commit({ ...state, reminders: { ...state.reminders, ...patch } });
+  },
+
+  setNotificationsEnabled(enabled: boolean) {
+    commit({ ...state, notificationsEnabled: enabled });
   },
 
   /**

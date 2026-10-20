@@ -60,6 +60,12 @@ const MIN_CONFIDENCE = 0.6;
 /** One paragraph is a day, not a diary. */
 const MAX_ENTRIES = 8;
 
+/**
+ * A meeting can be a dictated paragraph. Share its limit with summary review so
+ * saving either version cannot silently discard words the review showed.
+ */
+export const MAX_MEETING_TEXT = 4000;
+
 const TYPES: EntryType[] = ['emotion', 'meal', 'sleep', 'person', 'idea', 'task', 'meeting'];
 
 /**
@@ -133,7 +139,7 @@ export function spokenAs(
    */
   at?: { date: string; time: string },
 ): SpokenEntry | null {
-  const words = text.trim().slice(0, 280);
+  const words = text.trim().slice(0, type === 'meeting' ? MAX_MEETING_TEXT : 280);
   if (!words) return null;
 
   const date = at?.date ?? dayKey();
@@ -181,7 +187,7 @@ function normaliseOne(raw: unknown): SpokenEntry | null {
   if (!TYPES.includes(type)) return null;
   if (toNumber(item.confidence, 0) < MIN_CONFIDENCE) return null;
 
-  const text = String(item.text ?? '').trim().slice(0, 280);
+  const text = String(item.text ?? '').trim().slice(0, type === 'meeting' ? MAX_MEETING_TEXT : 280);
   const date = dayAt(toNumber(item.dayOffset, 0));
 
   switch (type) {

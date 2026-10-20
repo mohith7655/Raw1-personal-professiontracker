@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { extraFrom, extraOf, journalOf } from './lib/cloudShape';
+import { cloudTable } from './lib/cloudTables';
 import { fromMinutes, minutesOfDay } from './lib/date';
 import { supabase } from './supabase';
 import {
@@ -181,6 +182,7 @@ const toMetrics = (r: any): DayMetrics =>
  * the next reinstall, having been deleted on the phone and never anywhere else.
  */
 async function mirror(
+  userId: string,
   table: string,
   rows: object[],
   conflict: string,
@@ -190,15 +192,17 @@ async function mirror(
   if (!db) return;
 
   if (rows.length > 0) {
-    const { error } = await db.from(table).upsert(rows, { onConflict: conflict });
+    const owned = rows.map((row) => ({ ...row, user_id: userId }));
+    const { error } = await db.from(cloudTable(table)).upsert(owned, { onConflict: conflict });
     if (error) throw new Error(`${table}: ${error.message}`);
   }
 
   if (!keep) return;
 
   // `not in ()` is a syntax error in PostgREST, so an empty journal clears the
-  // table with an unfiltered delete instead. RLS still scopes it to this user.
-  const query = db.from(table).delete();
+  // table with a user-scoped delete instead. The explicit owner also protects
+  // an in-flight backup if auth changes before its HTTP headers are resolved.
+  const query = db.from(cloudTable(table)).delete().eq('user_id', userId);
   const { error } = await (keep.values.length > 0
     ? query.not(keep.column, 'in', `(${keep.values.map(quote).join(',')})`)
     : query.gte('created_at', '1970-01-01'));
@@ -223,17 +227,15 @@ const quote = (value: string | number) => `"${String(value).replace(/"/g, '""')}
  * and the insert is the honest cost: a process killed inside it leaves the
  * cloud short of emotions the device still has, and the next push restores it.
  */
-async function replaceAll(table: string, rows: object[]) {
+async function replaceAll(userId: string, table: string, rows: object[]) {
   const db = supabase;
   if (!db) return;
 
-  // RLS scopes this to the caller; the filter is only there because PostgREST
-  // refuses an unqualified delete.
-  const { error: cleared } = await db.from(table).delete().not('date', 'is', null);
+  const { error: cleared } = await db.from(cloudTable(table)).delete().eq('user_id', userId).not('date', 'is', null);
   if (cleared) throw new Error(`${table} clear: ${cleared.message}`);
 
   if (rows.length === 0) return;
-  const { error } = await db.from(table).insert(rows);
+  const { error } = await db.from(cloudTable(table)).insert(rows.map((row) => ({ ...row, user_id: userId })));
   if (error) throw new Error(`${table}: ${error.message}`);
 }
 
@@ -241,13 +243,36 @@ async function replaceAll(table: string, rows: object[]) {
  * Writes the whole journal up. Safe to call as often as the store changes —
  * `schedulePush` below is what actually keeps that from being every keystroke.
  */
-export async function pushState(state: State): Promise<void> {
+let pushQueue: Promise<void> = Promise.resolve();
+let pushEpoch = 0;
+
+/** A backup rewrites whole tables, so two snapshots must never race to finish. */
+export function pushState(state: State, expectedUserId?: string): Promise<void> {
+  const epoch = pushEpoch;
+  const next = pushQueue.then(() =>
+    epoch === pushEpoch ? writeCloud(state, expectedUserId, epoch) : undefined,
+  );
+  pushQueue = next.catch(() => {});
+  return next;
+}
+
+async function writeCloud(state: State, expectedUserId: string | undefined, epoch: number): Promise<void> {
   const db = supabase;
   if (!db) return;
 
-  const { data } = await db.auth.getUser();
+  const { data, error: authError } = await db.auth.getUser().catch((error: unknown) => ({
+    data: { user: null }, error: error instanceof Error ? error : new Error('Could not reach the cloud.'),
+  }));
   const userId = data.user?.id;
-  if (!userId) return;
+  if (epoch !== pushEpoch) return;
+  if (authError || !userId) {
+    setStatus({ state: 'error', error: authError?.message || 'Sign in again to back up your journal.' });
+    return;
+  }
+  if (expectedUserId && userId !== expectedUserId) return;
+
+  const save = mirror.bind(null, userId);
+  const rewrite = replaceAll.bind(null, userId);
 
   setStatus({ state: 'syncing', error: null });
 
@@ -257,19 +282,19 @@ export async function pushState(state: State): Promise<void> {
     );
 
     await settle([
-      mirror('nights', state.nights.map(nightRow), 'user_id,date', {
+      save('nights', state.nights.map(nightRow), 'user_id,date', {
         column: 'date',
         values: state.nights.map((n) => n.date),
       }),
 
-      mirror(
+      save(
         'day_metrics',
         Object.values(state.metrics).map(metricRow),
         'user_id,date',
         { column: 'date', values: Object.keys(state.metrics) },
       ),
 
-      mirror(
+      save(
         'meals',
         state.meals.map((m: Meal) => ({
           id: m.id,
@@ -283,7 +308,7 @@ export async function pushState(state: State): Promise<void> {
         { column: 'id', values: state.meals.map((m) => m.id) },
       ),
 
-      mirror(
+      save(
         'people',
         state.people.map((p: Person) => ({
           id: p.id,
@@ -300,7 +325,7 @@ export async function pushState(state: State): Promise<void> {
         { column: 'id', values: state.people.map((p) => p.id) },
       ),
 
-      mirror(
+      save(
         'ideas',
         state.ideas.map((i) => ({
           id: i.id,
@@ -312,7 +337,7 @@ export async function pushState(state: State): Promise<void> {
         { column: 'id', values: state.ideas.map((i) => i.id) },
       ),
 
-      mirror(
+      save(
         'tasks',
         state.tasks.map((t) => ({
           id: t.id,
@@ -325,7 +350,7 @@ export async function pushState(state: State): Promise<void> {
         { column: 'id', values: state.tasks.map((t) => t.id) },
       ),
 
-      mirror(
+      save(
         'meetings',
         state.meetings.map((m: Meeting) => ({
           id: m.id,
@@ -339,7 +364,7 @@ export async function pushState(state: State): Promise<void> {
         { column: 'id', values: state.meetings.map((m) => m.id) },
       ),
 
-      mirror(
+      save(
         'projects',
         state.projects.map((p) => ({
           id: p.id,
@@ -351,7 +376,7 @@ export async function pushState(state: State): Promise<void> {
         { column: 'id', values: state.projects.map((p) => p.id) },
       ),
 
-      mirror(
+      save(
         'asks',
         state.asks.map((a: Ask) => ({
           id: a.id,
@@ -371,10 +396,10 @@ export async function pushState(state: State): Promise<void> {
       ),
 
       // Rewritten whole rather than pruned — see replaceAll.
-      replaceAll('emotions', emotionRows),
+      rewrite('emotions', emotionRows),
 
       // Both of these are exactly one row per user: upsert, never delete.
-      mirror(
+      save(
         'break_schedule',
         [
           {
@@ -388,7 +413,7 @@ export async function pushState(state: State): Promise<void> {
         null,
       ),
 
-      mirror(
+      save(
         'settings',
         [
           {
@@ -405,14 +430,16 @@ export async function pushState(state: State): Promise<void> {
       ),
 
       // Every part of the journal without a table, whole — see `journalOf`.
-      mirror('journal_state', [{ user_id: userId, data: journalOf(state) }], 'user_id', null),
+      save('journal_state', [{ user_id: userId, data: journalOf(state) }], 'user_id', null),
     ]);
 
-    setStatus({ state: 'idle', lastAt: Date.now(), error: null });
+    if (epoch === pushEpoch) setStatus({ state: 'idle', lastAt: Date.now(), error: null });
   } catch (e) {
     // A failed push is not a failed save: the journal on disk is already
     // complete, and the next change tries again.
-    setStatus({ state: 'error', error: e instanceof Error ? e.message : 'Sync failed' });
+    if (epoch === pushEpoch) {
+      setStatus({ state: 'error', error: e instanceof Error ? e.message : 'Sync failed' });
+    }
   }
 }
 
@@ -479,19 +506,19 @@ export async function pullState(): Promise<PullResult> {
       settings,
       journal,
     ] = await Promise.all([
-      db.from('nights').select('*').order('date'),
-      db.from('day_metrics').select('*').order('date'),
-      db.from('emotions').select('*'),
-      db.from('meals').select('*'),
-      db.from('people').select('*'),
-      db.from('ideas').select('*').order('created_at', { ascending: false }),
-      db.from('tasks').select('*').order('created_at', { ascending: false }),
-      db.from('meetings').select('*'),
-      db.from('projects').select('*').eq('archived', false),
-      db.from('asks').select('*').order('time'),
-      db.from('break_schedule').select('*').maybeSingle(),
-      db.from('settings').select('*').maybeSingle(),
-      db.from('journal_state').select('*').maybeSingle(),
+      db.from(cloudTable('nights')).select('*').order('date'),
+      db.from(cloudTable('day_metrics')).select('*').order('date'),
+      db.from(cloudTable('emotions')).select('*'),
+      db.from(cloudTable('meals')).select('*'),
+      db.from(cloudTable('people')).select('*'),
+      db.from(cloudTable('ideas')).select('*').order('created_at', { ascending: false }),
+      db.from(cloudTable('tasks')).select('*').order('created_at', { ascending: false }),
+      db.from(cloudTable('meetings')).select('*'),
+      db.from(cloudTable('projects')).select('*').eq('archived', false),
+      db.from(cloudTable('asks')).select('*').order('time'),
+      db.from(cloudTable('break_schedule')).select('*').maybeSingle(),
+      db.from(cloudTable('settings')).select('*').maybeSingle(),
+      db.from(cloudTable('journal_state')).select('*').maybeSingle(),
     ]);
 
     // A table the project's schema has not caught up to reads as "nothing
@@ -637,7 +664,7 @@ export async function pullState(): Promise<PullResult> {
 // ── scheduling ───────────────────────────────────────────────────────────
 
 let timer: ReturnType<typeof setTimeout> | null = null;
-let pending: State | null = null;
+let pending: { state: State; userId: string } | null = null;
 
 /**
  * Coalesces a burst of writes into one push.
@@ -646,20 +673,21 @@ let pending: State | null = null;
  * keystroke would be both pointless and rate-limited. Two seconds after the
  * writing stops, the whole journal goes up once.
  */
-export function schedulePush(state: State, delay = 2000) {
+export function schedulePush(state: State, userId: string, delay = 2000) {
   if (!supabase) return;
-  pending = state;
+  pending = { state, userId };
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
     timer = null;
     const next = pending;
     pending = null;
-    if (next) void pushState(next);
+    if (next) void pushState(next.state, next.userId);
   }, delay);
 }
 
 /** Drops a queued push — for signing out, where the journal is no longer ours. */
 export function cancelPush() {
+  pushEpoch += 1;
   if (timer) clearTimeout(timer);
   timer = null;
   pending = null;

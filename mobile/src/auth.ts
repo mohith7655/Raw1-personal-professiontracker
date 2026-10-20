@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { Session } from '@supabase/supabase-js';
 import { useSyncExternalStore } from 'react';
 import { isSupabaseConfigured, supabase } from './supabase';
 
@@ -21,52 +22,73 @@ export type AuthState =
   | { status: 'ready'; account: Account };
 
 let state: AuthState = { status: 'loading', account: null };
+let revision = 0;
+let subscribed = false;
+let initializing: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: AuthState) {
+  revision += 1;
   state = next;
   for (const l of listeners) l();
 }
 
 const LOCAL_ACCOUNT: Account = { id: 'local', email: null, isGuest: true, isLocal: true };
 
+function sessionState(session: Session): AuthState {
+  return {
+    status: 'ready',
+    account: {
+      id: session.user.id,
+      email: session.user.email ?? null,
+      isGuest: session.user.is_anonymous === true,
+      isLocal: false,
+    },
+  };
+}
+
 /** Boot: restore a Supabase session, or fall back to whatever local choice was made. */
-export async function initAuth() {
-  if (!supabase) {
-    // Nothing to sign into. Still show the gate once, so the missing
-    // configuration is visible rather than silently skipped.
-    const chosen = await AsyncStorage.getItem(LOCAL_FLAG);
-    set(
-      chosen === '1'
-        ? { status: 'ready', account: LOCAL_ACCOUNT }
-        : { status: 'signedOut', account: null },
-    );
-    return;
+export function initAuth(): Promise<void> {
+  if (!initializing) {
+    initializing = restoreAuth().finally(() => { initializing = null; });
+  }
+  return initializing;
+}
+
+async function restoreAuth() {
+  const startedAt = revision;
+  if (supabase) {
+    if (!subscribed) {
+      supabase.auth.onAuthStateChange((event, session) => {
+        if (session?.user) {
+          set(sessionState(session));
+        } else if (event !== 'INITIAL_SESSION') {
+          // An empty initial cloud session says nothing about a saved local choice.
+          AsyncStorage.removeItem(LOCAL_FLAG).catch(() => {});
+          set({ status: 'signedOut', account: null });
+        }
+      });
+      subscribed = true;
+    }
+
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (revision !== startedAt) return;
+      // INITIAL_SESSION is delivered separately, so use the returned session too.
+      if (data.session?.user) {
+        set(sessionState(data.session));
+        return;
+      }
+    } catch {
+      // A failed restore must still leave a usable sign-in/local-mode gate.
+    }
   }
 
-  supabase.auth.onAuthStateChange((_event, session) => {
-    if (session?.user) {
-      set({
-        status: 'ready',
-        account: {
-          id: session.user.id,
-          email: session.user.email ?? null,
-          isGuest: session.user.is_anonymous === true,
-          isLocal: false,
-        },
-      });
-    } else {
-      // Signing out drops the local-mode flag too, so the auth screen returns.
-      AsyncStorage.removeItem(LOCAL_FLAG).catch(() => {});
-      set({ status: 'signedOut', account: null });
-    }
-  });
-
-  const { data } = await supabase.auth.getSession();
-  if (data.session?.user) return; // onAuthStateChange already delivered it
-
-  const local = await AsyncStorage.getItem(LOCAL_FLAG);
-  set(local === '1' ? { status: 'ready', account: LOCAL_ACCOUNT } : { status: 'signedOut', account: null });
+  const local = await AsyncStorage.getItem(LOCAL_FLAG).catch(() => null);
+  // A sign-in, sign-out or local choice made during boot owns the newer state.
+  if (revision === startedAt) {
+    set(local === '1' ? { status: 'ready', account: LOCAL_ACCOUNT } : { status: 'signedOut', account: null });
+  }
 }
 
 // ── actions ─────────────────────────────────────────────────────────────

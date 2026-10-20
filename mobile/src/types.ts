@@ -2228,6 +2228,8 @@ export type State = {
   meetings: Meeting[];
   projects: Project[];
   reminders: Reminders;
+  /** A device-wide pause chosen with Disable All Notifications. */
+  notificationsEnabled?: boolean;
   goals: Goals;
   /**
    * date -> millilitres logged in this app by hand.

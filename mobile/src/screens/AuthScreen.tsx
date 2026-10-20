@@ -21,7 +21,7 @@ type Mode = 'signIn' | 'signUp';
  * Sign-in gate. Uses the same two-horizon language as the app: a sage rule for
  * the personal side, a slate one for the professional side.
  */
-export function AuthScreen() {
+export function AuthScreen({ onBrowseLibrary }: { onBrowseLibrary?: () => void }) {
   const insets = useSafeAreaInsets();
   const [mode, setMode] = React.useState<Mode>('signIn');
   const [email, setEmail] = React.useState('');
@@ -34,9 +34,14 @@ export function AuthScreen() {
   const run = async (action: () => Promise<string | null>) => {
     setBusy(true);
     setError(null);
-    const message = await action();
-    setBusy(false);
-    if (message) setError(message);
+    try {
+      const message = await action();
+      if (message) setError(message);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to sign in. Please try again.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -136,6 +141,14 @@ export function AuthScreen() {
             </Pressable>
           </>
         )}
+        {onBrowseLibrary && <Pressable onPress={onBrowseLibrary} style={styles.switchBtn}
+          accessibilityRole="button" accessibilityLabel="Browse the public library">
+          <Text style={styles.switchText}>Public library</Text>
+        </Pressable>}
+        {isSupabaseConfigured && <Pressable onPress={() => useLocally()} style={styles.switchBtn}
+          accessibilityRole="button" accessibilityLabel="Continue on this device">
+          <Text style={styles.switchText}>Continue on this device</Text>
+        </Pressable>}
       </ScrollView>
     </KeyboardAvoidingView>
   );

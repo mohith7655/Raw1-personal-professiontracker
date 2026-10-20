@@ -316,6 +316,11 @@ export function EntryActions({
       const person = getState().people.find((p) => p.id === event.rowId);
       void cancelFollowUp(person?.reminderId);
     }
+    if (event.kind === 'Task' || event.kind === 'Idea') {
+      const journal = getState();
+      const owed = [...journal.tasks, ...journal.ideas].find((row) => row.id === event.rowId);
+      void cancelDeadline(owed?.remindId, owed?.earlyId);
+    }
     actions.removeEntry(event.kind, event.rowId);
     toast(`${event.kind} deleted`);
     onClose();

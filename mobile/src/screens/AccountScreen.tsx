@@ -22,7 +22,7 @@ import { isFiled } from '../lib/filing';
 import { DISCOVER_SUPPORTED, watchForNewPlaces } from '../places/discover';
 import { syncGeofences } from '../places';
 import { silencingIds } from '../lib/prompts';
-import { disableAll, ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '../notify';
+import { ensurePermission, REMINDERS_SUPPORTED, resyncAll } from '../notify';
 import { syncSleep } from '../sleepSync';
 import { actions, getState, useStore } from '../store';
 import { color, hairline, layout, radius, type } from '../theme';
@@ -71,7 +71,7 @@ export function AccountScreen({ account, onBack }: Props) {
         <DiscoverPlacesCard />
 
         <SectionLabel style={styles.gap}>Storage</SectionLabel>
-        <SyncCard isLocal={account.isLocal} />
+        <SyncCard isLocal={account.isLocal} userId={account.id} />
 
         {(account.isGuest || account.isLocal) && (
           <Card style={[styles.card, styles.warnCard]}>
@@ -171,7 +171,7 @@ function TestDataCard() {
  * a backup you cannot see the state of is one you have to take on faith, and
  * "Back up now" is the difference between believing it works and checking.
  */
-function SyncCard({ isLocal }: { isLocal: boolean }) {
+function SyncCard({ isLocal, userId }: { isLocal: boolean; userId: string }) {
   const sync = useSyncStatus();
 
   if (isLocal || !isSupabaseConfigured) {
@@ -207,7 +207,7 @@ function SyncCard({ isLocal }: { isLocal: boolean }) {
 
       <Rule style={styles.rule} />
       <Pressable
-        onPress={() => void pushState(getState())}
+        onPress={() => void pushState(getState(), userId)}
         disabled={sync.state === 'syncing'}
         accessibilityRole="button"
         style={({ pressed }) => [styles.timeRow, pressed && { opacity: 0.6 }]}
@@ -473,13 +473,14 @@ function RemindersCard() {
   const toggle = async (next: boolean) => {
     if (!next) {
       actions.setReminders({ enabled: false });
-      await disableAll();
+      await resyncAll(getState());
       return;
     }
     if (!(await ensurePermission())) {
       toast('Notifications are turned off for this app');
       return;
     }
+    actions.setNotificationsEnabled(true);
     actions.setReminders({ enabled: true });
     await resyncAll(getState());
   };

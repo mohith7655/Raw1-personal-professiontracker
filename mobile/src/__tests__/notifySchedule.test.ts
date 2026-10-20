@@ -1,4 +1,5 @@
-import { syncAsks, syncBreaks } from '../notify';
+import * as Notifications from 'expo-notifications';
+import { armDeadline, armFollowUp, disableAll, resyncAll, syncAsks, syncBreaks } from '../notify';
 import { actions, getState, unloadStore } from '../store';
 
 /**
@@ -121,6 +122,72 @@ describe('two rewrites racing', () => {
     // One set, not three, and not a set with holes in it.
     expect(hours()).toEqual(['09:00', '13:00']);
   });
+});
+
+describe('disabling notifications', () => {
+  it('does not ask for OS permission just because the app launched', async () => {
+    actions.addAsk('Did you walk today?', '09:00', 'idea');
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({ granted: false } as never);
+
+    await resyncAll(getState());
+
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(hours()).toEqual([]);
+  });
+
+  it('keeps a user-created question quiet across a launch resync until re-enabled', async () => {
+    actions.addAsk('Did you walk today?', '09:00', 'idea');
+    await syncAsks(getState());
+    expect(hours()).toEqual(['09:00']);
+
+    await disableAll();
+    await resyncAll(getState());
+    expect(hours()).toEqual([]);
+
+    actions.setNotificationsEnabled(true);
+    await resyncAll(getState());
+    expect(hours()).toEqual(['09:00']);
+  });
+});
+
+it('removes a deadline notification when its entry is gone', async () => {
+  const task = actions.addTask('Old promise', undefined, undefined, undefined, undefined, {
+    due: Date.now() + 60 * 60 * 1000,
+  });
+  await armDeadline(task);
+  expect(mockQueued.some((item) => (item.content.data as { kind?: string }).kind === 'due')).toBe(true);
+
+  actions.removeEntry('Task', task.id);
+  await resyncAll(getState());
+
+  expect(mockQueued.some((item) => (item.content.data as { kind?: string }).kind === 'due')).toBe(false);
+});
+
+it('rebuilds a missing early alert without duplicating the due alert', async () => {
+  const task = actions.addTask('Prepare the report', undefined, undefined, undefined, undefined, {
+    due: Date.now() + 2 * 60 * 60 * 1000,
+    early: 30,
+  });
+  await armDeadline(task);
+  mockQueued = mockQueued.filter((item) => (item.content.data as { kind?: string }).kind !== 'early');
+
+  await resyncAll(getState());
+
+  const kinds = mockQueued.map((item) => (item.content.data as { kind?: string }).kind);
+  expect(kinds.filter((kind) => kind === 'due')).toHaveLength(1);
+  expect(kinds.filter((kind) => kind === 'early')).toHaveLength(1);
+});
+
+it('removes a follow-up notification when its person is gone', async () => {
+  actions.setReminders({ enabled: true });
+  const person = actions.addPerson('Alex', 3);
+  await armFollowUp(person);
+  expect(mockQueued.some((item) => (item.content.data as { kind?: string }).kind === 'follow-up')).toBe(true);
+
+  actions.removeEntry('Person', person.id);
+  await resyncAll(getState());
+
+  expect(mockQueued.some((item) => (item.content.data as { kind?: string }).kind === 'follow-up')).toBe(false);
 });
 
 /**

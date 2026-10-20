@@ -1018,6 +1018,7 @@ export function QuestionsScreen({
       toast(`${askMsg} (Notifications are off for this app)`);
       return;
     }
+    actions.setNotificationsEnabled(true);
     reschedule();
     toast(askMsg);
   };
@@ -1039,8 +1040,13 @@ export function QuestionsScreen({
         key: 'resync',
         label: 'Resync Notifications',
         emoji: '🔔',
-        onPress: () => {
-          void resyncAll(getState());
+        onPress: async () => {
+          if (!(await ensurePermission())) {
+            toast('Notifications are turned off for this app.');
+            return;
+          }
+          actions.setNotificationsEnabled(true);
+          await resyncAll(getState());
           toast('Notifications re-synced.');
         },
       },
@@ -1049,8 +1055,8 @@ export function QuestionsScreen({
         label: 'Disable All Notifications',
         emoji: '🚫',
         destructive: true,
-        onPress: () => {
-          void disableAll();
+        onPress: async () => {
+          await disableAll();
           toast('Notifications disabled.');
         },
       },

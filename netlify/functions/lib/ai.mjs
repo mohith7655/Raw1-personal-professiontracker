@@ -9,7 +9,7 @@
  */
 
 const MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe';
+const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-transcribe';
 
 /**
  * The model for the calls that have to *understand* rather than classify.

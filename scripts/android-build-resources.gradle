@@ -1,0 +1,15 @@
+// Bound Ninja as well as Gradle workers on machines running an emulator.
+// CMAKE_JOB_POOLS and CMAKE_JOB_POOL_COMPILE/LINK are supported since CMake 3.11.
+gradle.beforeProject { project ->
+    ['com.android.application', 'com.android.library'].each { pluginId ->
+        project.pluginManager.withPlugin(pluginId) {
+            project.androidComponents.finalizeDsl { android ->
+                android.defaultConfig.externalNativeBuild.cmake.arguments(
+                    '-DCMAKE_JOB_POOLS=ra1_compile=2;ra1_link=1',
+                    '-DCMAKE_JOB_POOL_COMPILE=ra1_compile',
+                    '-DCMAKE_JOB_POOL_LINK=ra1_link'
+                )
+            }
+        }
+    }
+}

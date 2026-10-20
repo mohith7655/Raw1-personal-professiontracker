@@ -16,8 +16,11 @@ import { TagWord } from '../components/TagWord';
 import { toast } from '../components/Toast';
 import { Pill } from '../components/ui';
 import { VoiceField } from '../components/VoiceField';
+import { LibraryLink } from '../components/LibraryLink';
+import { LibraryPreview } from '../components/LibraryPreview';
 import {
   loadLibrary,
+  loadLibraryItem,
   loadPublicName,
   publish,
   sharedKey,
@@ -43,6 +46,7 @@ import {
   type SharedFiling,
 } from '../lib/library';
 import { getState, useStore } from '../store';
+import { sampleLibrary } from '../lib/sampleLibrary';
 import { color, font, hairline, nav, radius, space, type } from '../theme';
 
 const KIND_HEADING: Record<LibraryKind, string> = {
@@ -68,23 +72,29 @@ type PrivateRow = { kind: LibraryKind; id: string; title: string; line: string; 
  * The rails are read off what is on the half, not off your vocabulary: the
  * public half is filed in other people's words. See `railsOf`.
  *
- * Reading the shelf needs an account, and sharing to it needs a real one — a
- * guest can browse but not publish. Both are held by the database (see
+ * Everyone can read the shelf; sharing needs a real account. Both are held by the database (see
  * `supabase/schema.sql`); this screen only says so before anyone tries.
  */
 export function LibraryScreen({
   account,
   half = 'private',
   onBack,
+  publicOnly = false,
+  initialItemId,
+  onUse,
 }: {
   account: Account | null;
   /** The half it opens on — Questions has a door for each. */
   half?: LibraryHalf;
   onBack: () => void;
+  publicOnly?: boolean;
+  initialItemId?: string;
+  /** Public visitors enter their own hydrated journal before copying anything. */
+  onUse?: (itemId: string) => void;
 }) {
   const insets = useSafeAreaInsets();
   const state = useStore();
-  const [tab, setTab] = React.useState<LibraryHalf>(half);
+  const [tab, setTab] = React.useState<LibraryHalf>(publicOnly ? 'public' : half);
   const [category, setCategory] = React.useState('all');
   const [tag, setTag] = React.useState('all');
 
@@ -98,13 +108,30 @@ export function LibraryScreen({
   const online = !!account && !account.isLocal;
   const canShare = online && !account.isGuest;
 
-  const [shelf, setShelf] = React.useState<LibraryItem[] | null>(null);
+  const [shelf, setShelf] = React.useState<LibraryItem[] | null>(sampleLibrary);
   const [shelfError, setShelfError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [publicName, setPublicName] = React.useState<string | null>(null);
+  const [preview, setPreview] = React.useState<LibraryItem | null>(null);
+  const [itemError, setItemError] = React.useState<string | null>(null);
+  const [itemLoading, setItemLoading] = React.useState(false);
+  const [itemAttempt, retryItem] = React.useReducer((n: number) => n + 1, 0);
+
+  React.useEffect(() => {
+    if (!initialItemId) return;
+    let live = true;
+    setItemLoading(true);
+    setItemError(null);
+    void loadLibraryItem(initialItemId).then((item) => {
+      if (!live) return;
+      setItemLoading(false);
+      if ('error' in item) setItemError(item.error);
+      else setPreview(item);
+    });
+    return () => { live = false; };
+  }, [initialItemId, itemAttempt]);
 
   const refresh = React.useCallback(async () => {
-    if (!online) return;
     setLoading(true);
     const got = await loadLibrary();
     setLoading(false);
@@ -114,7 +141,7 @@ export function LibraryScreen({
     }
     setShelfError(null);
     setShelf(got);
-  }, [online]);
+  }, []);
 
   React.useEffect(() => {
     void refresh();
@@ -175,14 +202,15 @@ export function LibraryScreen({
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Library" onBack={onBack} compact />
+      <ScreenHeader title={publicOnly ? 'Public library' : 'Library'} onBack={onBack} compact
+        right={<LibraryLink title="Public library" />} />
 
-      <View style={styles.tabs}>
+      {!publicOnly && <View style={styles.tabs}>
         <FilterRail>
           <TabChip label="Private" on={tab === 'private'} onPress={() => switchTo('private')} />
           <TabChip label="Public" on={tab === 'public'} onPress={() => switchTo('public')} />
         </FilterRail>
-      </View>
+      </View>}
 
       <ScrollView
         style={styles.scroll}
@@ -190,14 +218,21 @@ export function LibraryScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        {itemLoading && <ActivityIndicator color={color.inkFaint} />}
+        {itemError && <View style={styles.failed}>
+          <Text style={styles.problem}>{itemError}</Text>
+          <Pressable onPress={retryItem} accessibilityRole="button" accessibilityLabel="Retry this public item">
+            <Text style={styles.shareWord}>Try again</Text>
+          </Pressable>
+        </View>}
         {tab === 'private' ? (
           <>
             <Text style={styles.blurb}>
               {canShare
-                ? 'Yours alone. Share one and its wording, category and tags go to the public library under a name you choose — your answers, times and places never do.'
+                ? 'Share a definition under your public name. Routine block times are included; answers and places stay private.'
                 : online
                   ? 'Yours alone. Guests can browse the public library but not share to it — make an account to share.'
-                  : 'Yours alone. Sign in to share to the public library, or to browse it.'}
+                  : 'Yours alone. Browse the public library, or sign in to share.'}
             </Text>
             {privateRows.length === 0 && (
               <EmptyState>Nothing of yours yet — make a question, a template or a routine first.</EmptyState>
@@ -252,8 +287,6 @@ export function LibraryScreen({
               );
             })}
           </>
-        ) : !online ? (
-          <EmptyState>The public library needs an account. Sign in from Account to browse it.</EmptyState>
         ) : loading && !shelf ? (
           <ActivityIndicator color={color.inkFaint} style={styles.loading} />
         ) : shelfError && !shelf ? (
@@ -273,7 +306,10 @@ export function LibraryScreen({
           <>
             {filter}
             {!(shelf ?? []).some(shows) && narrowedAway}
-            {LIBRARY_KINDS.map((kind) => {
+            {shelfError && <Pressable onPress={() => void refresh()} accessibilityRole="button" accessibilityLabel="Retry community library">
+              <Text style={styles.problem}>Community items unavailable. Try again.</Text>
+            </Pressable>}
+            {[...LIBRARY_KINDS].reverse().map((kind) => {
               const items = (shelf ?? []).filter((item) => item.kind === kind && shows(item));
               if (items.length === 0) return null;
               return (
@@ -285,7 +321,8 @@ export function LibraryScreen({
                       const taken = added.has(item.id);
                       return (
                         <View key={item.id} style={[styles.row, i > 0 && styles.rowDivided]}>
-                          <View style={styles.rowText}>
+                          <Pressable style={styles.rowText} onPress={() => setPreview(item)}
+                            accessibilityRole="button" accessibilityLabel={`Preview ${item.title}`}>
                             <Text style={styles.rowTitle} numberOfLines={2}>
                               {item.title}
                             </Text>
@@ -294,14 +331,15 @@ export function LibraryScreen({
                               {item.summary ? ` · ${item.summary}` : ''}
                             </Text>
                             <FilingWords filing={item.filing} />
-                          </View>
+                          </Pressable>
+                          <LibraryLink itemId={item.id} title={item.title} />
                           {mine ? (
                             <Pill label="Yours" />
                           ) : taken ? (
                             <Pill label="Added" tone="accent" />
                           ) : (
                             <Pressable
-                              onPress={() => setAdopting(item)}
+                              onPress={() => publicOnly ? setPreview(item) : setAdopting(item)}
                               hitSlop={8}
                               accessibilityRole="button"
                               accessibilityLabel={`Add ${item.title} to yours`}
@@ -320,6 +358,25 @@ export function LibraryScreen({
           </>
         )}
       </ScrollView>
+
+      {preview && <BottomSheet onClose={() => setPreview(null)} closeLabel="Close preview">
+        <View style={styles.sheet}>
+          <FilingWords filing={preview.filing} />
+          <Text style={type.h2}>{preview.title}</Text>
+          <Text style={styles.rowLine}>by {preview.authorName}</Text>
+          {preview.summary && <Text style={styles.note}>{preview.summary}</Text>}
+          <LibraryPreview item={preview} />
+          <PillRow>
+            <LibraryLink itemId={preview.id} title={preview.title} />
+            <ActionPill accessibilityLabel="Use this in my journal" onPress={() => {
+              const item = preview;
+              setPreview(null);
+              if (onUse) onUse(item.id);
+              else setAdopting(item);
+            }} />
+          </PillRow>
+        </View>
+      </BottomSheet>}
 
       {sharing && account && (
         <ShareSheet
@@ -346,7 +403,7 @@ export function LibraryScreen({
             const { where } = adoptShared(adopting, tagIds);
             setAdded((was) => new Set(was).add(adopting.id));
             setAdopting(null);
-            toast(`Added to ${where}, switched off until you set it up.`);
+            toast(`Added to ${where}${adopting.kind === 'template' ? '.' : ', switched off until you set it up.'}`);
           }}
         />
       )}
@@ -476,8 +533,8 @@ function ShareSheet({
           style={styles.input}
         />
         <Text style={styles.note}>
-          Its wording, its shape and the words it is filed under are shared. Your answers, times and
-          places stay in your journal, and anyone who adds it gets a copy of their own.
+          {outgoing.kind === 'routine' ? 'Block times and question assignments are included. ' : ''}
+          Answers and places stay private. Others get their own copy.
         </Text>
         {problem && <Text style={styles.problem}>{problem}</Text>}
         <PillRow>
@@ -546,9 +603,9 @@ function AdoptSheet({
               )}
             </View>
           )}
+          <LibraryPreview item={item} />
           <Text style={styles.note}>
-            It arrives switched off, so it asks nothing until you set it up. The copy is yours: its
-            author changing theirs changes nothing here.
+            {item.kind === 'template' ? 'Your copy. Edit it anytime.' : 'Off until you set it up. Your copy stays independent.'}
           </Text>
           <PillRow>
             <ActionPill kind="cancel" onPress={onClose} accessibilityLabel="Close without adding" />

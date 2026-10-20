@@ -12,7 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { extractEntries, summariseMeeting, transcribe } from '../ai';
-import { describe, restamp, spokenAs, type SpokenEntry } from '../lib/extract';
+import { describe, MAX_MEETING_TEXT, restamp, spokenAs, type SpokenEntry } from '../lib/extract';
 import { whyUnheard, type Unheard } from '../lib/heard';
 import { dayKey } from '../lib/date';
 import { earlyLabel, owedLabel } from '../lib/deadline';
@@ -1058,7 +1058,15 @@ function pick(
   const mine = found.filter((entry) => entry.type === type);
   // Everything the splitter found is dated relative to today; a question taken
   // off the rail files at the day and minute "When was this?" says instead.
-  if (mine.length > 0) return at ? mine.map((entry) => restamp(entry, at.date, at.time)) : mine;
+  if (mine.length > 0) {
+    const dated = at ? mine.map((entry) => restamp(entry, at.date, at.time)) : mine;
+    // The extractor only needs to find the meeting's date and time. Its text is
+    // a short excerpt, and saving that would discard the rest of the recording.
+    if (type === 'meeting' && dated.length === 1) {
+      return [{ ...dated[0], text: words.trim().slice(0, MAX_MEETING_TEXT) }];
+    }
+    return dated;
+  }
   const whole = spokenAs(words, type, at);
   return whole ? [whole] : [];
 }

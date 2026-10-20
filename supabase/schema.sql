@@ -2,6 +2,7 @@
 --  Personal Tracker — Supabase schema
 --
 --  Run this in the Supabase SQL Editor (Dashboard → SQL Editor → New query).
+--  Tables use tracker_ to coexist with other apps in this project.
 --  Safe to re-run: everything is idempotent.
 --
 --  Every table is keyed to auth.uid() and locked behind RLS, so the
@@ -14,7 +15,7 @@
 -- ── updated_at trigger ─────────────────────────────────────────────────
 -- search_path is pinned; an unpinned SECURITY DEFINER-adjacent function is
 -- flagged by Supabase's database linter.
-create or replace function public.touch_updated_at()
+create or replace function public.tracker_touch_updated_at()
 returns trigger
 language plpgsql
 set search_path = ''
@@ -31,7 +32,7 @@ $$;
 
 -- One row per user per night. The app logs totals, not cycles; the
 -- chronogram derives its shape client-side.
-create table if not exists public.nights (
+create table if not exists public.tracker_nights (
   user_id     uuid        not null references auth.users(id) on delete cascade,
   date        date        not null,
   total_hours numeric(4,2) not null check (total_hours >= 0 and total_hours <= 24),
@@ -46,7 +47,7 @@ create table if not exists public.nights (
 
 -- One row per active tag per day. Deleting the row clears the tag, which is
 -- exactly what the emotion grid's toggle does.
-create table if not exists public.emotions (
+create table if not exists public.tracker_emotions (
   user_id    uuid        not null references auth.users(id) on delete cascade,
   date       date        not null,
   tag        text        not null check (char_length(tag) between 1 and 24),
@@ -54,7 +55,7 @@ create table if not exists public.emotions (
   primary key (user_id, date, tag)
 );
 
-create table if not exists public.meals (
+create table if not exists public.tracker_meals (
   id         uuid        primary key default gen_random_uuid(),
   user_id    uuid        not null references auth.users(id) on delete cascade,
   date       date        not null default current_date,
@@ -67,7 +68,7 @@ create table if not exists public.meals (
 --  PROFESSIONAL HORIZON
 -- ════════════════════════════════════════════════════════════════════════
 
-create table if not exists public.ideas (
+create table if not exists public.tracker_ideas (
   id         uuid        primary key default gen_random_uuid(),
   user_id    uuid        not null references auth.users(id) on delete cascade,
   text       text        not null check (char_length(text) between 1 and 2000),
@@ -75,7 +76,7 @@ create table if not exists public.ideas (
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.tasks (
+create table if not exists public.tracker_tasks (
   id         uuid        primary key default gen_random_uuid(),
   user_id    uuid        not null references auth.users(id) on delete cascade,
   text       text        not null check (char_length(text) between 1 and 500),
@@ -84,7 +85,7 @@ create table if not exists public.tasks (
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.meetings (
+create table if not exists public.tracker_meetings (
   id         uuid        primary key default gen_random_uuid(),
   user_id    uuid        not null references auth.users(id) on delete cascade,
   date       date        not null default current_date,
@@ -95,7 +96,7 @@ create table if not exists public.meetings (
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.projects (
+create table if not exists public.tracker_projects (
   id         uuid        primary key default gen_random_uuid(),
   user_id    uuid        not null references auth.users(id) on delete cascade,
   name       text        not null check (char_length(name) between 1 and 200),
@@ -117,7 +118,7 @@ create table if not exists public.projects (
 --  protect — the sync upserts on (user_id, date) and the newest read wins.
 -- ════════════════════════════════════════════════════════════════════════
 
-create table if not exists public.day_metrics (
+create table if not exists public.tracker_day_metrics (
   user_id          uuid        not null references auth.users(id) on delete cascade,
   date             date        not null,
   steps            integer     check (steps >= 0),
@@ -151,7 +152,7 @@ create table if not exists public.day_metrics (
 --  loses every follow-up, every question you wrote, and your working week.
 -- ════════════════════════════════════════════════════════════════════════
 
-create table if not exists public.people (
+create table if not exists public.tracker_people (
   id           uuid        primary key default gen_random_uuid(),
   user_id      uuid        not null references auth.users(id) on delete cascade,
   date         date        not null default current_date,
@@ -165,7 +166,7 @@ create table if not exists public.people (
   updated_at   timestamptz not null default now()
 );
 
-create table if not exists public.asks (
+create table if not exists public.tracker_asks (
   id         uuid        primary key default gen_random_uuid(),
   user_id    uuid        not null references auth.users(id) on delete cascade,
   time       time        not null,
@@ -189,7 +190,7 @@ create table if not exists public.asks (
 );
 
 -- One row per user, not one per break: the schedule is edited and read whole.
-create table if not exists public.break_schedule (
+create table if not exists public.tracker_break_schedule (
   user_id    uuid        primary key references auth.users(id) on delete cascade,
   enabled    boolean     not null default false,
   -- 0 = Sunday, matching Date#getDay, which is what the app counts in.
@@ -218,7 +219,7 @@ create table if not exists public.break_schedule (
 --  the question on another.
 -- ════════════════════════════════════════════════════════════════════════
 
-create table if not exists public.settings (
+create table if not exists public.tracker_settings (
   user_id       uuid        primary key references auth.users(id) on delete cascade,
   -- { "steps": 10000, "hydrationMl": 2500 }
   goals         jsonb       not null default '{}'::jsonb,
@@ -244,7 +245,7 @@ create table if not exists public.settings (
 --  a part added to the app later is saved without a migration.
 -- ════════════════════════════════════════════════════════════════════════
 
-create table if not exists public.journal_state (
+create table if not exists public.tracker_journal_state (
   user_id    uuid        primary key references auth.users(id) on delete cascade,
   data       jsonb       not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
@@ -252,29 +253,29 @@ create table if not exists public.journal_state (
 
 -- ── Indexes ────────────────────────────────────────────────────────────
 -- Every screen queries "my rows, newest first" or "my rows for today".
-create index if not exists metrics_user_date_idx  on public.day_metrics (user_id, date desc);
-create index if not exists people_user_date_idx   on public.people   (user_id, date desc);
+create index if not exists tracker_metrics_user_date_idx  on public.tracker_day_metrics (user_id, date desc);
+create index if not exists tracker_people_user_date_idx   on public.tracker_people   (user_id, date desc);
 -- The follow-up queue: open nudges only, soonest first.
-create index if not exists people_followup_idx    on public.people   (user_id, follow_up_at)
+create index if not exists tracker_people_followup_idx    on public.tracker_people   (user_id, follow_up_at)
   where followed_up = false and follow_up_at is not null;
-create index if not exists asks_user_time_idx     on public.asks     (user_id, time);
-create index if not exists nights_user_date_idx    on public.nights   (user_id, date desc);
-create index if not exists emotions_user_date_idx  on public.emotions (user_id, date desc);
-create index if not exists meals_user_date_idx     on public.meals    (user_id, date desc, time);
-create index if not exists ideas_user_created_idx  on public.ideas    (user_id, created_at desc);
-create index if not exists tasks_user_created_idx  on public.tasks    (user_id, created_at desc);
-create index if not exists meetings_user_date_idx  on public.meetings (user_id, date desc, time);
-create index if not exists projects_user_idx       on public.projects (user_id) where archived = false;
+create index if not exists tracker_asks_user_time_idx     on public.tracker_asks     (user_id, time);
+create index if not exists tracker_nights_user_date_idx    on public.tracker_nights   (user_id, date desc);
+create index if not exists tracker_emotions_user_date_idx  on public.tracker_emotions (user_id, date desc);
+create index if not exists tracker_meals_user_date_idx     on public.tracker_meals    (user_id, date desc, time);
+create index if not exists tracker_ideas_user_created_idx  on public.tracker_ideas    (user_id, created_at desc);
+create index if not exists tracker_tasks_user_created_idx  on public.tracker_tasks    (user_id, created_at desc);
+create index if not exists tracker_meetings_user_date_idx  on public.tracker_meetings (user_id, date desc, time);
+create index if not exists tracker_projects_user_idx       on public.tracker_projects (user_id) where archived = false;
 
 -- ── updated_at triggers ────────────────────────────────────────────────
 do $$
 declare t text;
 begin
-  foreach t in array array['nights', 'ideas', 'tasks', 'meetings', 'projects', 'day_metrics', 'people', 'asks', 'break_schedule', 'settings', 'journal_state'] loop
+  foreach t in array array['tracker_nights', 'tracker_ideas', 'tracker_tasks', 'tracker_meetings', 'tracker_projects', 'tracker_day_metrics', 'tracker_people', 'tracker_asks', 'tracker_break_schedule', 'tracker_settings', 'tracker_journal_state'] loop
     execute format('drop trigger if exists touch_%1$s on public.%1$s', t);
     execute format(
       'create trigger touch_%1$s before update on public.%1$s
-         for each row execute function public.touch_updated_at()', t);
+         for each row execute function public.tracker_touch_updated_at()', t);
   end loop;
 end $$;
 
@@ -288,9 +289,13 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['nights','emotions','meals','ideas','tasks','meetings','projects','day_metrics','people','asks','break_schedule','settings','journal_state'] loop
+  foreach t in array array['tracker_nights','tracker_emotions','tracker_meals','tracker_ideas','tracker_tasks','tracker_meetings','tracker_projects','tracker_day_metrics','tracker_people','tracker_asks','tracker_break_schedule','tracker_settings','tracker_journal_state'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
+
+    -- Do not depend on a project's default grants for private backups. RLS
+    -- still limits every operation to auth.uid().
+    execute format('grant select, insert, update, delete on public.%I to authenticated', t);
 
     execute format('drop policy if exists "own rows: select" on public.%I', t);
     execute format($p$create policy "own rows: select" on public.%I
@@ -319,26 +324,26 @@ end $$;
 -- Note: a bare function call only. Postgres rejects a subquery in DEFAULT
 -- ("cannot use subquery in DEFAULT expression"), so the (select auth.uid())
 -- form used in the policies above is not valid here.
-alter table public.nights   alter column user_id set default auth.uid();
-alter table public.emotions alter column user_id set default auth.uid();
-alter table public.meals    alter column user_id set default auth.uid();
-alter table public.ideas    alter column user_id set default auth.uid();
-alter table public.tasks    alter column user_id set default auth.uid();
-alter table public.meetings alter column user_id set default auth.uid();
-alter table public.projects alter column user_id set default auth.uid();
-alter table public.day_metrics    alter column user_id set default auth.uid();
-alter table public.people         alter column user_id set default auth.uid();
-alter table public.asks           alter column user_id set default auth.uid();
-alter table public.break_schedule alter column user_id set default auth.uid();
-alter table public.settings       alter column user_id set default auth.uid();
-alter table public.journal_state  alter column user_id set default auth.uid();
+alter table public.tracker_nights   alter column user_id set default auth.uid();
+alter table public.tracker_emotions alter column user_id set default auth.uid();
+alter table public.tracker_meals    alter column user_id set default auth.uid();
+alter table public.tracker_ideas    alter column user_id set default auth.uid();
+alter table public.tracker_tasks    alter column user_id set default auth.uid();
+alter table public.tracker_meetings alter column user_id set default auth.uid();
+alter table public.tracker_projects alter column user_id set default auth.uid();
+alter table public.tracker_day_metrics    alter column user_id set default auth.uid();
+alter table public.tracker_people         alter column user_id set default auth.uid();
+alter table public.tracker_asks           alter column user_id set default auth.uid();
+alter table public.tracker_break_schedule alter column user_id set default auth.uid();
+alter table public.tracker_settings       alter column user_id set default auth.uid();
+alter table public.tracker_journal_state  alter column user_id set default auth.uid();
 
 -- ── columns added after the first release ───────────────────────────────
 --
 -- `create table if not exists` above leaves an existing table untouched, so a
 -- project created before a column existed never gets it from the DDL alone.
 -- These run on every apply and are no-ops once the column is there.
-alter table public.asks add column if not exists anchor jsonb;
+alter table public.tracker_asks add column if not exists anchor jsonb;
 
 -- Every field of a record that has no column of its own: a question's
 -- formats, filing, days, routine and place; an entry's tags, deadline and
@@ -348,7 +353,7 @@ alter table public.asks add column if not exists anchor jsonb;
 do $$
 declare t text;
 begin
-  foreach t in array array['nights','day_metrics','meals','people','ideas','tasks','meetings','projects','asks'] loop
+  foreach t in array array['tracker_nights','tracker_day_metrics','tracker_meals','tracker_people','tracker_ideas','tracker_tasks','tracker_meetings','tracker_projects','tracker_asks'] loop
     execute format(
       'alter table public.%I add column if not exists extra jsonb not null default ''{}''::jsonb', t);
   end loop;
@@ -364,22 +369,22 @@ end $$;
 --  "permission denied for table users" at query time.
 -- ════════════════════════════════════════════════════════════════════════
 
-create or replace view public.today_summary
+create or replace view public.tracker_today_summary
 with (security_invoker = true) as
 select
   auth.uid() as user_id,
-  (select n.total_hours from public.nights n
+  (select n.total_hours from public.tracker_nights n
     where n.date = current_date)                            as sleep_hours,
-  (select n.deep_hours from public.nights n
+  (select n.deep_hours from public.tracker_nights n
     where n.date = current_date)                            as deep_hours,
-  (select e.tag from public.emotions e
+  (select e.tag from public.tracker_emotions e
     where e.date = current_date
     order by e.created_at limit 1)                          as emotion,
-  (select count(*) from public.meals m
+  (select count(*) from public.tracker_meals m
     where m.date = current_date)                            as meal_count,
-  (select count(*) from public.meetings mt
+  (select count(*) from public.tracker_meetings mt
     where mt.date = current_date and not mt.attended)       as meetings_remaining,
-  (select coalesce(round(avg(p.progress)), 0) from public.projects p
+  (select coalesce(round(avg(p.progress)), 0) from public.tracker_projects p
     where not p.archived)                                   as avg_project_progress;
 
 -- ════════════════════════════════════════════════════════════════════════
@@ -388,28 +393,28 @@ select
 --  Everything above is one person's journal, reachable only by its owner.
 --  The library is the one place anything is readable by someone else: a
 --  question, a template or a routine its author chose to publish, as a copy
---  of its wording and shape, and the words it is filed under. Answers, times
---  and places never reach it — the app builds what it sends without them
+--  of its wording and shape, and the words it is filed under. Routine block
+--  times are included; answers and places never reach it
 --  (see lib/library.ts).
 --
---  Readable by every signed-in account, guests included. Written only by its
+--  Readable by everyone, including visitors with no account. Written only by its
 --  author, and only from a real account: an anonymous guest can browse but
 --  not publish, so a throwaway session cannot fill the shelf.
 -- ════════════════════════════════════════════════════════════════════════
 
 -- The name an author is shown by, chosen the first time they share.
 -- Readable by everyone because it is printed beside what they share.
-create table if not exists public.profiles (
+create table if not exists public.tracker_profiles (
   user_id      uuid primary key default auth.uid() references auth.users (id) on delete cascade,
   display_name text not null check (char_length(btrim(display_name)) between 1 and 40),
   updated_at   timestamptz not null default now()
 );
 
-create table if not exists public.library_items (
+create table if not exists public.tracker_library_items (
   id         uuid primary key default gen_random_uuid(),
   -- To profiles rather than straight to auth.users, so a read can bring the
   -- author's name with it in one query.
-  author_id  uuid not null default auth.uid() references public.profiles (user_id) on delete cascade,
+  author_id  uuid default auth.uid() references public.tracker_profiles (user_id) on delete cascade,
   kind       text not null check (kind in ('question', 'template', 'routine')),
   -- The id of the thing in its author's journal: sharing it again updates
   -- the one copy rather than adding a second.
@@ -429,25 +434,35 @@ create table if not exists public.library_items (
 -- author's journal. What the Library's filters narrow by, and what a copy is
 -- filed under when its words match yours. Added apart from the table so that
 -- re-running this file adds it to a shelf made before filing travelled.
-alter table public.library_items
+alter table public.tracker_library_items
   add column if not exists filing jsonb not null default '{}'::jsonb
   check (jsonb_typeof(filing) = 'object' and octet_length(filing::text) <= 4096);
 
-create index if not exists library_items_created_idx on public.library_items (created_at desc);
+create index if not exists tracker_library_items_created_idx on public.tracker_library_items (created_at desc);
+
+-- BEGIN PUBLIC STARTER MIGRATION
+-- NULL authors are app-curated starters, written only by an administrator.
+-- The existing owner checks still reject NULL for every client write, so this
+-- does not grant publishing or editing rights to visitors or other users.
+alter table public.tracker_library_items alter column author_id drop not null;
+create unique index if not exists tracker_library_starter_source_idx
+  on public.tracker_library_items (kind, source_id) where author_id is null;
+-- END PUBLIC STARTER MIGRATION
 
 -- Said outright rather than left to the project's default privileges: RLS
 -- below decides which rows, and these decide that signed-in callers may ask.
-grant select, insert, update on public.profiles to authenticated;
-grant select, insert, update, delete on public.library_items to authenticated;
+grant select, insert, update on public.tracker_profiles to authenticated;
+grant select, insert, update, delete on public.tracker_library_items to authenticated;
+grant select on public.tracker_profiles, public.tracker_library_items to anon;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles', 'library_items'] loop
+  foreach t in array array['tracker_profiles', 'tracker_library_items'] loop
     execute format('drop trigger if exists touch_%1$s on public.%1$s', t);
     execute format(
       'create trigger touch_%1$s before update on public.%1$s
-         for each row execute function public.touch_updated_at()', t);
+         for each row execute function public.tracker_touch_updated_at()', t);
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
   end loop;
@@ -456,38 +471,38 @@ end $$;
 -- A real account: signed in, and not an anonymous session. `is_anonymous` is
 -- missing from tokens minted before anonymous sign-ins existed, hence the
 -- coalesce — those were all real accounts.
-drop policy if exists "profiles: read" on public.profiles;
-create policy "profiles: read" on public.profiles
-  for select to authenticated using (true);
+drop policy if exists "profiles: read" on public.tracker_profiles;
+create policy "profiles: read" on public.tracker_profiles
+  for select to anon, authenticated using (true);
 
-drop policy if exists "profiles: write own" on public.profiles;
-create policy "profiles: write own" on public.profiles
+drop policy if exists "profiles: write own" on public.tracker_profiles;
+create policy "profiles: write own" on public.tracker_profiles
   for insert to authenticated
   with check (
     user_id = (select auth.uid())
     and not coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false)
   );
 
-drop policy if exists "profiles: update own" on public.profiles;
-create policy "profiles: update own" on public.profiles
+drop policy if exists "profiles: update own" on public.tracker_profiles;
+create policy "profiles: update own" on public.tracker_profiles
   for update to authenticated
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()));
 
-drop policy if exists "library: read" on public.library_items;
-create policy "library: read" on public.library_items
-  for select to authenticated using (true);
+drop policy if exists "library: read" on public.tracker_library_items;
+create policy "library: read" on public.tracker_library_items
+  for select to anon, authenticated using (true);
 
-drop policy if exists "library: publish own" on public.library_items;
-create policy "library: publish own" on public.library_items
+drop policy if exists "library: publish own" on public.tracker_library_items;
+create policy "library: publish own" on public.tracker_library_items
   for insert to authenticated
   with check (
     author_id = (select auth.uid())
     and not coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false)
   );
 
-drop policy if exists "library: update own" on public.library_items;
-create policy "library: update own" on public.library_items
+drop policy if exists "library: update own" on public.tracker_library_items;
+create policy "library: update own" on public.tracker_library_items
   for update to authenticated
   using (author_id = (select auth.uid()))
   with check (
@@ -495,8 +510,8 @@ create policy "library: update own" on public.library_items
     and not coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false)
   );
 
-drop policy if exists "library: withdraw own" on public.library_items;
-create policy "library: withdraw own" on public.library_items
+drop policy if exists "library: withdraw own" on public.tracker_library_items;
+create policy "library: withdraw own" on public.tracker_library_items
   for delete to authenticated using (author_id = (select auth.uid()));
 
 -- The API caches the schema, and a table it has not seen is "not in the

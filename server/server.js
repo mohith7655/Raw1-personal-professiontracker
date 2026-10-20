@@ -34,7 +34,7 @@ const MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
  * mirrors so local dev and production behave identically.
  */
 const DEEP_MODEL = process.env.OPENAI_DEEP_MODEL || 'gpt-4o';
-const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-4o-mini-transcribe';
+const TRANSCRIBE_MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-transcribe';
 const KEY = process.env.OPENAI_API_KEY || '';
 const PUBLIC = path.join(__dirname, 'public');
 

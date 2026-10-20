@@ -17,6 +17,7 @@ import {
   type TagScope,
 } from '../types';
 import { FALLBACK_TIME } from './askClock';
+import { blocksRaising } from './asks';
 import { chosenCategory, labelNamed, offeredTags } from './filing';
 import { uuid } from './uuid';
 
@@ -24,11 +25,12 @@ import { uuid } from './uuid';
  * What the library holds, and how one of your things becomes a shared copy and
  * back again.
  *
- * Private is your journal; public is a shelf everyone signed in can read. A
+ * Private is your journal; public is a shelf anyone can read. A
  * thing goes from one to the other only when its author shares it, and what
  * goes is its wording, its shape, and the words it is filed under — never an
- * answer, an hour or a place, which are facts about a life that are nobody
- * else's business. The filing goes as words, not ids: an id points into its
+ * answer or a place. Routine block times are part of the reusable definition;
+ * standalone questions leave their clock behind. The filing goes as words,
+ * not ids: an id points into its
  * author's journal and means nothing in anybody else's. See the LIBRARY
  * section of `supabase/schema.sql` for who may read and write the shelf.
  *
@@ -63,6 +65,10 @@ export type SharedQuestion = {
   flowSteps?: Omit<FlowStep, 'id'>[];
   /** Inside a shared routine: minutes after each of its blocks (negative is before). */
   blockAfter?: number;
+  /** Positions in the shared block list, never ids from the author's journal. */
+  blockIndexes?: number[];
+  /** A legacy anchor counts from a block's start, even when it has an end. */
+  anchorBlock?: { index: number; offset: number };
 };
 
 /** A template as it is shared: its name and its questions. What it files as is read off its filing, which stays private. */
@@ -74,8 +80,7 @@ export type SharedBlock = { label: string; time: string; kind?: BlockKind; endTi
 /**
  * A routine as it is shared: its blocks and the questions it raises.
  *
- * The questions go onto every block of the copy. A question narrowed to some
- * of its author's blocks names blocks by id, and those ids are the author's.
+ * Block positions preserve question assignments without carrying private ids.
  */
 export type SharedRoutine = {
   label: string;
@@ -108,6 +113,8 @@ export type Outgoing = Shared & {
   summary: string;
   filing: SharedFiling;
 };
+
+type LibrarySource = Pick<State, 'tags' | 'asks' | 'templates' | 'routines' | 'breaks'>;
 
 /**
  * Which vocabulary each kind is filed in. A routine's labels are their own —
@@ -162,7 +169,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
  * A question keeps its heading apart from its labels; a template and a
  * routine keep the heading among them. This is the one place that knows it.
  */
-export function filedAs(state: State, kind: LibraryKind, sourceId: string): string[] {
+export function filedAs(state: LibrarySource, kind: LibraryKind, sourceId: string): string[] {
   if (kind === 'question') {
     const ask = state.asks.find((a) => a.id === sourceId);
     if (!ask) return [];
@@ -173,7 +180,7 @@ export function filedAs(state: State, kind: LibraryKind, sourceId: string): stri
 }
 
 /** Your filing, in words. A tag id that is gone is left off. */
-function filingOf(state: State, kind: LibraryKind, sourceId: string): SharedFiling {
+function filingOf(state: LibrarySource, kind: LibraryKind, sourceId: string): SharedFiling {
   const vocabulary = tagsIn(state.tags, SCOPE_OF[kind]);
   const heads = categoriesOf(vocabulary);
   const chosen = filedAs(state, kind, sourceId)
@@ -191,7 +198,7 @@ function filingOf(state: State, kind: LibraryKind, sourceId: string): SharedFili
  * One of your things as it would be shared, or null when there is nothing to
  * share — an id that is gone, or a question with no words.
  */
-export function shareable(state: State, kind: LibraryKind, sourceId: string): Outgoing | null {
+export function shareable(state: LibrarySource, kind: LibraryKind, sourceId: string): Outgoing | null {
   if (kind === 'question') {
     const ask = state.asks.find((a) => a.id === sourceId);
     if (!ask || !ask.question.trim()) return null;
@@ -223,20 +230,30 @@ export function shareable(state: State, kind: LibraryKind, sourceId: string): Ou
 
   const routine = state.routines.find((r) => r.id === sourceId);
   if (!routine) return null;
-  const blocks: SharedBlock[] = state.breaks.slots
-    .filter((slot) => slot.routineId === routine.id)
+  const slots = state.breaks.slots.filter((slot) => slot.routineId === routine.id);
+  const blocks: SharedBlock[] = slots
     .map((slot) => ({
       label: slot.label,
       time: slot.startTime ?? slot.time,
       ...(slot.kind ? { kind: slot.kind } : {}),
       ...(slot.hasEndTime && slot.endTime ? { endTime: slot.endTime } : {}),
     }));
-  const questions = state.asks
-    .filter((ask) => ask.routineId === routine.id && ask.question.trim())
-    .map((ask) => ({
+  const questions = state.asks.flatMap((ask): SharedQuestion[] => {
+    if (!ask.question.trim()) return [];
+    const anchorIndex = ask.anchor?.kind === 'break'
+      ? slots.findIndex((slot) => slot.id === ask.anchor!.ref) : -1;
+    if (anchorIndex >= 0 && !ask.routineId) {
+      return [{ ...questionShape(ask), anchorBlock: { index: anchorIndex, offset: ask.anchor!.offset } }];
+    }
+    const targets = blocksRaising(state, ask);
+    const indexes = slots.flatMap((slot, index) => targets.some((target) => target.id === slot.id) ? [index] : []);
+    if (ask.routineId !== routine.id && !indexes.length) return [];
+    return [{
       ...questionShape(ask),
       ...(ask.blockAfter ? { blockAfter: ask.blockAfter } : {}),
-    }));
+      ...(indexes.length && indexes.length < slots.length ? { blockIndexes: indexes } : {}),
+    }];
+  });
   return {
     kind,
     sourceId,
@@ -354,7 +371,7 @@ export function readShared(kind: unknown, payload: unknown): Shared | null {
   if (kind === 'question') {
     const q = readQuestion(payload);
     if (!q) return null;
-    const { blockAfter: _lag, ...question } = q;
+    const { blockAfter: _lag, blockIndexes: _blocks, anchorBlock: _anchor, ...question } = q;
     return { kind, payload: question };
   }
 
@@ -373,9 +390,11 @@ export function readShared(kind: unknown, payload: unknown): Shared | null {
     const days = Array.isArray(payload.days)
       ? [...new Set(payload.days.filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6))]
       : undefined;
-    const blocks = (Array.isArray(payload.blocks) ? payload.blocks : [])
-      .filter(isRecord)
-      .map((b): SharedBlock | null => {
+    const sourceBlocks = Array.isArray(payload.blocks) ? payload.blocks : [];
+    const keptIndexes: number[] = [];
+    const blocks = sourceBlocks
+      .map((b, index): SharedBlock | null => {
+        if (!isRecord(b)) return null;
         const blockLabel = text(b.label, 60);
         const time = typeof b.time === 'string' && CLOCK.test(b.time) ? b.time : undefined;
         if (!blockLabel || !time) return null;
@@ -383,12 +402,29 @@ export function readShared(kind: unknown, payload: unknown): Shared | null {
         const blockKind = oneOf(b.kind, BLOCK_KINDS);
         if (blockKind) block.kind = blockKind;
         if (typeof b.endTime === 'string' && CLOCK.test(b.endTime)) block.endTime = b.endTime;
+        keptIndexes.push(index);
         return block;
       })
       .filter((b): b is SharedBlock => !!b)
       .slice(0, 24);
     const questions = (Array.isArray(payload.questions) ? payload.questions : [])
-      .map(readQuestion)
+      .map((value): SharedQuestion | null => {
+        const q = readQuestion(value);
+        if (!q || !isRecord(value)) return null;
+        if (isRecord(value.anchorBlock)) {
+          const index = keptIndexes.slice(0, blocks.length).indexOf(value.anchorBlock.index as number);
+          const offset = value.anchorBlock.offset;
+          if (index < 0 || typeof offset !== 'number' || !Number.isInteger(offset) || Math.abs(offset) > 720) return null;
+          q.anchorBlock = { index, offset };
+        } else if (Array.isArray(value.blockIndexes)) {
+          const indexes = [...new Set(value.blockIndexes.filter(Number.isInteger)
+            .map((index) => keptIndexes.slice(0, blocks.length).indexOf(index)).filter((index) => index >= 0))];
+          // An invalid target must not silently become "every block".
+          if (!indexes.length) return null;
+          q.blockIndexes = indexes;
+        }
+        return q;
+      })
       .filter((q): q is SharedQuestion => !!q)
       .slice(0, 20);
     return {
@@ -550,7 +586,7 @@ export function takeTheirFiling(filing: SharedFiling, scope: TagScope): string[]
 
 /** A shared question's shape as `addAsk` takes it. */
 function aspectsOf(q: SharedQuestion) {
-  const { question: _q, type: _t, flowSteps, blockAfter, ...rest } = q;
+  const { question: _q, type: _t, flowSteps, blockAfter, blockIndexes: _blocks, anchorBlock: _anchor, ...rest } = q;
   return {
     ...rest,
     ...(flowSteps ? { flowSteps: flowSteps.map((step) => ({ id: uuid(), ...step })) } : {}),
@@ -600,19 +636,27 @@ export function adoptShared(shared: Shared, tagIds: string[] = []): { where: str
   const routine = actions.addRoutine(r.label, r.days);
   if (!routine) return { where: 'your routines' };
   actions.updateRoutine(routine.id, { enabled: false, ...filed });
-  for (const block of r.blocks) {
+  const slots = r.blocks.map((block) => {
     const slot = actions.addBreakSlot(block.time, 0, block.label, routine.id, block.kind);
     if (block.endTime) {
       actions.updateBreakSlot(slot.id, { startTime: block.time, endTime: block.endTime, hasEndTime: true });
     }
-  }
+    return slot;
+  });
   for (const q of r.questions) {
     const ask = actions.addAsk(q.question, FALLBACK_TIME, q.type, undefined, {
       ...aspectsOf(q),
       noClock: true,
     });
-    actions.setAskRaising(ask.id, { routineId: routine.id });
-    actions.setAskOnRoutineBlocks(ask.id, routine.id);
+    if (q.anchorBlock) {
+      const slot = slots[q.anchorBlock.index];
+      if (slot) actions.updateAsk(ask.id, {
+        anchor: { kind: 'break', ref: slot.id, offset: q.anchorBlock.offset }, enabled: false, noClock: undefined,
+      });
+    } else {
+      actions.setAskRaising(ask.id, { routineId: routine.id });
+      actions.setAskOnRoutineBlocks(ask.id, routine.id, q.blockIndexes?.map((index) => slots[index]?.id).filter(Boolean));
+    }
   }
   return { where: 'your routines' };
 }

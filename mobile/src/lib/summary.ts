@@ -1,5 +1,5 @@
 import { shortDate } from './date';
-import type { SpokenEntry } from './extract';
+import { MAX_MEETING_TEXT, type SpokenEntry } from './extract';
 
 /**
  * Turning a spoken meeting into something readable a week later.
@@ -54,16 +54,6 @@ const MAX_TITLE = 70;
 const MAX_LINES = 4;
 const MAX_SUMMARY = 700;
 const MAX_PEOPLE = 6;
-
-/**
- * How much of a transcript is filed when the transcript is what you chose.
- *
- * Far past `spokenAs`'s 280, which is a sentence-length cap meant for a note.
- * A meeting kept as spoken is being kept precisely because the words matter,
- * and clipping it mid-sentence at 280 would file a record that stops talking
- * halfway through — while the screen that offered the choice showed all of it.
- */
-const MAX_TRANSCRIPT = 4000;
 
 export const worthSummarising = (text: string) => text.trim().length >= MIN_CHARS;
 
@@ -120,7 +110,7 @@ export function meetingOf(
   transcript: string,
   at: { date: string; time: string },
 ): SpokenEntry {
-  const words = transcript.trim().slice(0, MAX_TRANSCRIPT);
+  const words = transcript.trim().slice(0, MAX_MEETING_TEXT);
   if (version === 'transcript') {
     return { type: 'meeting', date: at.date, time: at.time, text: words };
   }

@@ -26,7 +26,7 @@ import type { DaySummary, EntryType, Night } from './types';
 const PORT = 5173;
 const TIMEOUT_MS = 3500;
 /** Transcription uploads a file and is worth waiting for; suggestions are not. */
-const VOICE_TIMEOUT_MS = 20000;
+const VOICE_TIMEOUT_MS = 60000;
 /** Splitting a spoken day is text-only, but the user is still watching it. */
 const EXTRACT_TIMEOUT_MS = 15000;
 /** Writing a heading and a few lines is the longest of the text calls. */

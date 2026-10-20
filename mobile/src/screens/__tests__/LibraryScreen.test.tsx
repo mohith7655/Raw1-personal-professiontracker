@@ -11,6 +11,7 @@ const mockPublish = jest.fn(async () => null);
 jest.mock('../../library', () => ({
   ...jest.requireActual('../../library'),
   loadLibrary: jest.fn(async () => mockShelf),
+  loadLibraryItem: jest.fn(async (id: string) => mockShelf.find((item) => item.id === id) ?? { error: 'This item is no longer available.' }),
   loadPublicName: jest.fn(async () => null),
   publish: (...args: unknown[]) => (mockPublish as (...a: unknown[]) => unknown)(...args),
   withdraw: jest.fn(async () => null),
@@ -118,11 +119,37 @@ describe('the library', () => {
     expect(screen.getByText(/Guests can browse the public library but not share/)).toBeOnTheScreen();
   });
 
-  it('says the public side needs an account on a journal kept on the phone', async () => {
+  it('lets a local journal browse and copy from the public library', async () => {
+    mockShelf.push(shelved({}));
     await render(<LibraryScreen account={LOCAL} onBack={() => {}} />);
 
     await fireEvent.press(screen.getByText('Public'));
-    expect(screen.getByText(/The public library needs an account/)).toBeOnTheScreen();
+    await fireEvent.press(await screen.findByLabelText('Add Did you stretch today? to yours'));
+    await fireEvent.press(screen.getByLabelText('Add it to yours'));
+    expect(getState().asks.some((ask) => ask.question === 'Did you stretch today?')).toBe(true);
+  });
+
+  it('lets a signed-out visitor preview and continue without writing into an unhydrated journal', async () => {
+    const use = jest.fn();
+    mockShelf.push(shelved({}));
+    await render(<LibraryScreen account={null} publicOnly onUse={use} onBack={() => {}} />);
+    await fireEvent.press(await screen.findByLabelText('Preview Did you stretch today?'));
+    await fireEvent.press(screen.getByLabelText('Use this in my journal'));
+    expect(use).toHaveBeenCalledWith('item1');
+    expect(getState().asks).toHaveLength(0);
+    expect(screen.queryByText('Private')).not.toBeOnTheScreen();
+  });
+
+  it('opens a directly linked item even when it is not on the first shelf page', async () => {
+    mockShelf.push(shelved({ id: 'older' }));
+    await render(<LibraryScreen account={null} publicOnly initialItemId="older" onBack={() => {}} />);
+    expect(await screen.findByLabelText('Use this in my journal')).toBeOnTheScreen();
+  });
+
+  it('explains a withdrawn item and still offers the public library', async () => {
+    await render(<LibraryScreen account={null} publicOnly initialItemId="missing" onBack={() => {}} />);
+    expect(await screen.findByText('This item is no longer available.')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Retry this public item')).toBeOnTheScreen();
   });
 });
 

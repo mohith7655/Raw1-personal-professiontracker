@@ -1,0 +1,11 @@
+// Keep the signed-in development install and its journal intact while testing
+// the same release code as a separate emulator app.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.androidComponents.finalizeDsl { android ->
+                android.defaultConfig.applicationId = 'us.raw1.personaltracker.qa'
+            }
+        }
+    }
+}

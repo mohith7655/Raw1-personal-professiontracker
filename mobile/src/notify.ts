@@ -9,19 +9,15 @@ import { SLOT_GREETING } from './lib/prompts';
 import { describe, triggerLive } from './lib/triggers';
 import { stopGeofences, syncGeofences } from './places';
 import { actions, getState } from './store';
-import { BLOCK_VERB, type BreakSlot, type Dated, type Person, type Reminders, type State } from './types';
+import { BLOCK_VERB, type BreakSlot, type Dated, type Person, type State } from './types';
 
 /**
  * Local notifications — the app's only voice outside itself.
  *
- * Two kinds, and deliberately only two:
- *
- * - **Check-in** — one in the morning, one in the evening, repeating daily.
- *   They say nothing about your data; they only open the door to the question
- *   the app was going to ask anyway.
- * - **Follow-up** — a one-off, days after you record meeting someone. This is
- *   the only reminder tied to a specific record, because it is the only record
- *   that decays: a name you do not act on is a name you lose.
+ * Daily check-ins, questions, routines, time and place triggers, follow-ups and
+ * deadlines all arrive through this queue. A user-created hour stays with its
+ * question, while a follow-up or deadline stays with its saved record so it
+ * can be taken back when that record changes.
  *
  * Everything here is best-effort. Permission may be refused, the platform may
  * not support scheduling (web), and none of that is allowed to break a save.
@@ -133,6 +129,16 @@ export async function ensurePermission(): Promise<boolean> {
   }
 }
 
+/** Launch-time rebuilds may use a grant, but must not open an OS prompt. */
+async function permissionGranted(): Promise<boolean> {
+  if (!REMINDERS_SUPPORTED) return false;
+  try {
+    return (await Notifications.getPermissionsAsync()).granted;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * One rewrite at a time.
  *
@@ -175,12 +181,13 @@ function serialised<A extends unknown[]>(
  * re-created every time. Two notifications is cheap, and it means a changed
  * time can never leave a stale one behind.
  */
-async function runDailyReminders(reminders: Reminders): Promise<void> {
+async function runDailyReminders(askPermission = true): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
+  const reminders = getState().reminders;
   try {
     await cancelKind('check-in');
-    if (!reminders.enabled) return;
-    if (!(await ensurePermission())) return;
+    if (!reminders.enabled || getState().notificationsEnabled === false) return;
+    if (!(await (askPermission ? ensurePermission() : permissionGranted()))) return;
 
     // The titles are whatever these reminders have been named. They used to be
     // "Good morning" and "Before bed", which is a guess about someone's day
@@ -254,10 +261,12 @@ function repeatsFor(
  * be read off the question by itself. It also means moving lunch reschedules
  * everything hanging off lunch, since the rewrite reads the times fresh.
  */
-async function runAsks(state: State): Promise<void> {
+async function runAsks(state: State, askPermission = true): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
+  state = getState();
   try {
     await cancelKind('ask');
+    if (getState().notificationsEnabled === false) return;
 
     /**
      * A question keeps the time it was given, wherever it is attached.
@@ -279,7 +288,7 @@ async function runAsks(state: State): Promise<void> {
         clockRaised(ask),
     );
     if (live.length === 0) return;
-    if (!(await ensurePermission())) return;
+    if (!(await (askPermission ? ensurePermission() : permissionGranted()))) return;
 
     const times = askTimes(state);
     for (const ask of live) {
@@ -316,7 +325,13 @@ async function runAsks(state: State): Promise<void> {
  * module already knows it is on a browser and does nothing, and gating it here
  * would mean two places deciding the same thing.
  */
-async function runTriggers(state: State): Promise<void> {
+async function runTriggers(state: State, askPermission = true): Promise<void> {
+  state = getState();
+  if (getState().notificationsEnabled === false) {
+    await stopGeofences();
+    if (REMINDERS_SUPPORTED) await cancelScheduledTriggers();
+    return;
+  }
   await syncGeofences(state);
   if (!REMINDERS_SUPPORTED) return;
 
@@ -340,7 +355,7 @@ async function runTriggers(state: State): Promise<void> {
         (trigger.askIds.length === 0 || speaksFor(state, trigger.askIds).length > 0),
     );
     if (live.length === 0) return;
-    if (!(await ensurePermission())) return;
+    if (!(await (askPermission ? ensurePermission() : permissionGranted()))) return;
 
     for (const trigger of live) {
       const line = describe(state, trigger);
@@ -522,10 +537,12 @@ function blockNudges(state: State, slot: BreakSlot): Nudge[] {
   return out;
 }
 
-async function runBreaks(state: State): Promise<void> {
+async function runBreaks(state: State, askPermission = true): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
+  state = getState();
   try {
     await cancelKind('break');
+    if (getState().notificationsEnabled === false) return;
     if (state.breaks.slots.length === 0) return;
 
     const due = state.breaks.slots
@@ -535,7 +552,7 @@ async function runBreaks(state: State): Promise<void> {
           row.days !== null && row.nudges.length > 0,
       );
     if (due.length === 0) return;
-    if (!(await ensurePermission())) return;
+    if (!(await (askPermission ? ensurePermission() : permissionGranted()))) return;
 
     for (const { slot, days, nudges } of due) {
       for (const day of days) {
@@ -585,7 +602,7 @@ function weeklyTrigger(day: number, minutes: number): Notifications.WeeklyTrigge
  * person so closing the follow-up can cancel it.
  */
 export async function armFollowUp(person: Person): Promise<void> {
-  if (!REMINDERS_SUPPORTED || person.followUpAt === null || person.followedUp) return;
+  if (!REMINDERS_SUPPORTED || getState().notificationsEnabled === false || !getState().reminders.enabled || person.followUpAt === null || person.followedUp) return;
   try {
     const id = await schedule(
       { kind: 'follow-up', personId: person.id },
@@ -597,7 +614,15 @@ export async function armFollowUp(person: Person): Promise<void> {
         channelId: CHANNEL,
       },
     );
-    if (id) actions.attachReminder(person.id, id);
+    if (id) {
+      const current = getState();
+      const stillOwed = current.notificationsEnabled !== false && current.reminders.enabled &&
+        current.people.some((p) =>
+          p.id === person.id && !p.followedUp && p.followUpAt === person.followUpAt,
+        );
+      if (stillOwed) actions.attachReminder(person.id, id);
+      else await Notifications.cancelScheduledNotificationAsync(id);
+    }
   } catch {
     /* the follow-up still shows in-app; only the push is lost */
   }
@@ -628,12 +653,18 @@ export async function armDeadline(record: Dated & {
   text?: string;
   title?: string;
 }): Promise<void> {
-  if (!REMINDERS_SUPPORTED) return;
+  if (!REMINDERS_SUPPORTED || getState().notificationsEnabled === false) return;
   const when = remindAt(record.due);
   const ahead = earlyAt(record);
   if (!when && !ahead) return;
   const words = (record.text ?? record.title ?? 'Something').slice(0, 120);
   const title = record.priority === 'high' ? `Due now · ${words}` : words;
+  const stillOwed = () => {
+    const current = getState();
+    const saved = [...current.tasks, ...current.ideas].find((row) => row.id === record.id);
+    return current.notificationsEnabled !== false && !!saved && saved.due === record.due &&
+      saved.early === record.early && !('done' in saved && saved.done);
+  };
   try {
     // The head start first, so that a failure on either still leaves the other
     // armed — two independent promises about one hour, not one promise in two
@@ -655,7 +686,10 @@ export async function armDeadline(record: Dated & {
           channelId: CHANNEL,
         },
       );
-      if (id) actions.attachDeadlineReminder(record.id, undefined, id);
+      if (id) {
+        if (stillOwed()) actions.attachDeadlineReminder(record.id, undefined, id);
+        else await Notifications.cancelScheduledNotificationAsync(id);
+      }
     }
 
     if (when) {
@@ -669,7 +703,10 @@ export async function armDeadline(record: Dated & {
           channelId: CHANNEL,
         },
       );
-      if (id) actions.attachDeadlineReminder(record.id, id);
+      if (id) {
+        if (stillOwed()) actions.attachDeadlineReminder(record.id, id);
+        else await Notifications.cancelScheduledNotificationAsync(id);
+      }
     }
   } catch {
     /* the deadline still shows on its row; only the push is lost */
@@ -747,33 +784,56 @@ export async function cancelFollowUp(reminderId: string | null | undefined): Pro
  */
 async function runResyncAll(state: State): Promise<void> {
   if (!REMINDERS_SUPPORTED) return;
+  state = getState();
+  if (getState().notificationsEnabled === false) {
+    await runDisableAll();
+    return;
+  }
   await configureNotifications();
   // The private forms: this function already holds the queue slot, and going
   // through the exported ones would have it waiting on itself.
-  await runDailyReminders(state.reminders);
-  await runAsks(state);
-  await runTriggers(state);
-  await runBreaks(state);
+  await runDailyReminders(false);
+  await runAsks(state, false);
+  await runTriggers(state, false);
+  await runBreaks(state, false);
   if (!state.reminders.enabled) {
     await cancelKind('follow-up');
-    return;
-  }
-  if (!(await ensurePermission())) return;
-
-  const scheduled = new Set(await idsOfKind('follow-up'));
-  for (const person of state.people) {
-    if (person.followedUp || person.followUpAt === null) continue;
-    // A nudge already in the past is answered in-app by the check-in queue.
-    if (person.followUpAt <= Date.now()) continue;
-    if (person.reminderId && scheduled.has(person.reminderId)) continue;
-    await armFollowUp(person);
+  } else if (await permissionGranted()) {
+    const scheduled = new Set<string>();
+    for (const request of await Notifications.getAllScheduledNotificationsAsync()) {
+      const payload = request.content.data as Payload | undefined;
+      if (payload?.kind !== 'follow-up') continue;
+      const person = state.people.find((row) => row.id === payload.personId);
+      const valid = person && !person.followedUp && person.followUpAt !== null &&
+        person.followUpAt > Date.now() && person.reminderId === request.identifier;
+      if (valid) scheduled.add(request.identifier);
+      else await Notifications.cancelScheduledNotificationAsync(request.identifier);
+    }
+    for (const person of state.people) {
+      if (person.followedUp || person.followUpAt === null) continue;
+      // A nudge already in the past is answered in-app by the check-in queue.
+      if (person.followUpAt <= Date.now()) continue;
+      if (person.reminderId && scheduled.has(person.reminderId)) continue;
+      await armFollowUp(person);
+    }
   }
 
   // And the deadlines, for the same reason: a reinstall, or a permission
   // granted after the fact, leaves the journal describing hours that nothing
   // is scheduled for. A task already ticked off is not re-armed, and neither
   // is one whose hour has gone — that one is late, which its row already says.
-  const armed = new Set([...(await idsOfKind('due')), ...(await idsOfKind('early'))]);
+  const armed = new Set<string>();
+  for (const request of await Notifications.getAllScheduledNotificationsAsync()) {
+    const payload = request.content.data as Payload | undefined;
+    if (payload?.kind !== 'due' && payload?.kind !== 'early') continue;
+    const record = [...state.tasks, ...state.ideas].find((row) => row.id === payload.recordId);
+    const valid = record && record.due !== undefined && record.due > Date.now() &&
+      !('done' in record && record.done) &&
+      (payload.kind === 'due' || earlyAt(record) !== null) &&
+      (payload.kind === 'due' ? record.remindId : record.earlyId) === request.identifier;
+    if (valid) armed.add(request.identifier);
+    else await Notifications.cancelScheduledNotificationAsync(request.identifier);
+  }
   for (const record of [...state.tasks, ...state.ideas]) {
     if (record.due === undefined || record.due <= Date.now()) continue;
     if ('done' in record && record.done) continue;
@@ -781,8 +841,11 @@ async function runResyncAll(state: State): Promise<void> {
     // restart but whose head start did not is one the phone will announce late
     // and never early, which is the opposite of what was asked for.
     const owes = record.remindId && armed.has(record.remindId);
-    const warns = !record.early || (record.earlyId && armed.has(record.earlyId));
+    const warns = !earlyAt(record) || (record.earlyId && armed.has(record.earlyId));
     if (owes && warns) continue;
+    // Rebuild both halves together. Keeping an existing due alarm while adding
+    // a lost early alarm would leave two due alarms for the same deadline.
+    await cancelDeadline(record.remindId, record.earlyId);
     await armDeadline(record);
   }
 }
@@ -814,13 +877,16 @@ async function runDisableAll(): Promise<void> {
  * Callers stay fire-and-forget — `void syncAsks(getState())` reads the same as
  * it always did — and the queue makes that safe.
  */
-export const syncDailyReminders = serialised(runDailyReminders);
 export const syncAsks = serialised(runAsks);
 export const syncTriggers = serialised(runTriggers);
 export const syncBreaks = serialised(runBreaks);
 export const resyncAll = serialised(runResyncAll);
 /** Queued with the rest, so a rewrite in flight cannot re-arm what this cleared. */
-export const disableAll = serialised(runDisableAll);
+const queuedDisableAll = serialised(runDisableAll);
+export function disableAll(): Promise<void> {
+  actions.setNotificationsEnabled(false);
+  return queuedDisableAll();
+}
 
 // ── plumbing ────────────────────────────────────────────────────────────
 

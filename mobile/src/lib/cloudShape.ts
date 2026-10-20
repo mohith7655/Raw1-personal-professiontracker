@@ -44,10 +44,10 @@ export const TABLED = [
  * `answered` and `skipped` are what this phone has already raised today:
  * synced, one phone's skip would silence the question on another.
  * `discoverPlaces` switches on background location, which costs battery and
- * shows a standing notice — something to choose on each phone, not to arrive
- * on a new one already running.
+ * shows a standing notice. `notificationsEnabled` pauses this phone's alarms.
+ * Both are choices for this device rather than settings to impose on another.
  */
-export const DEVICE_ONLY = ['answered', 'skipped', 'discoverPlaces'] as const satisfies readonly (keyof State)[];
+export const DEVICE_ONLY = ['answered', 'skipped', 'discoverPlaces', 'notificationsEnabled'] as const satisfies readonly (keyof State)[];
 
 /** Every part of the journal without a table, for the one `journal_state` row. */
 export function journalOf(state: State): Record<string, unknown> {

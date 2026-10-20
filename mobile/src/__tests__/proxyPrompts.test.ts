@@ -40,4 +40,9 @@ describe('the local AI proxy', () => {
       expect(server).toMatch(new RegExp(`^\\s*${name},$`, 'm'));
     }
   });
+
+  it('uses the same default transcription model in local dev and production', () => {
+    const model = /const TRANSCRIBE_MODEL = process\.env\.OPENAI_TRANSCRIBE_MODEL \|\| '([^']+)'/;
+    expect(server.match(model)?.[1]).toBe(production.match(model)?.[1]);
+  });
 });

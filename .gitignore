@@ -11,6 +11,11 @@ dist/
 .expo/
 web-build/
 
+# Regenerable emulator and verification output
+/artifacts/
+/emulator-qa.log
+/emulator-qa-error.log
+
 # netlify
 .netlify/
 

@@ -289,7 +289,7 @@ export function blockLagMinutes(slot: BreakSlot, lag: number): number {
  * were made, or whose blocks were made again, said "5 min after each #work" on
  * its row and was never asked at all.
  */
-export function blocksRaising(state: State, ask: Ask): BreakSlot[] {
+export function blocksRaising(state: Pick<State, 'breaks'>, ask: Ask): BreakSlot[] {
   const listing = state.breaks.slots.filter((slot) => (slot.askIds ?? []).includes(ask.id));
   if (listing.length > 0 || !ask.routineId) return listing;
   return state.breaks.slots.filter((slot) => slot.routineId === ask.routineId);
