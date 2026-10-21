@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react-native';
-import { cancelPush, pushState, resetSync, useSyncStatus } from '../cloud';
+import { cancelPush, pushState, resetSync, schedulePush, useSyncStatus } from '../cloud';
 import { getState, unloadStore } from '../store';
 
 let mockActive = 0;
@@ -50,6 +50,20 @@ beforeEach(() => {
   mockActive = mockPeak = 0;
   mockSteps = [];
   mockWritten.length = mockCleanup.length = 0;
+});
+
+it('does not back up on each GPS fix but still backs up a location goal change', async () => {
+  const base = getState();
+  schedulePush(base, 'queue-test', 0);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const count = mockWritten.length;
+  expect(count).toBeGreaterThan(0);
+  schedulePush({ ...base, trackLocation: true, locationHistory: [{ latitude: 12, longitude: 77, at: Date.now() }] }, 'queue-test', 0);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(mockWritten).toHaveLength(count);
+  schedulePush({ ...base, locationGoals: [{ id: 'goal', target: 'gym', direction: 'at-least', minutes: 30 }] }, 'queue-test', 0);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(mockWritten.length).toBeGreaterThan(count);
 });
 
 it('finishes an older backup before writing the newer journal', async () => {

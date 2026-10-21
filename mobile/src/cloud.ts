@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { extraFrom, extraOf, journalOf } from './lib/cloudShape';
+import { DEVICE_ONLY, extraFrom, extraOf, journalOf } from './lib/cloudShape';
 import { cloudTable } from './lib/cloudTables';
 import { fromMinutes, minutesOfDay } from './lib/date';
 import { supabase } from './supabase';
@@ -665,6 +665,7 @@ export async function pullState(): Promise<PullResult> {
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let pending: { state: State; userId: string } | null = null;
+let lastScheduled: { state: State; userId: string } | null = null;
 
 /**
  * Coalesces a burst of writes into one push.
@@ -675,6 +676,12 @@ let pending: { state: State; userId: string } | null = null;
  */
 export function schedulePush(state: State, userId: string, delay = 2000) {
   if (!supabase) return;
+  // A new GPS fix updates the screen and disk, but cannot change the backup.
+  const prior = lastScheduled;
+  const deviceKeys = new Set<string>(DEVICE_ONLY);
+  if (prior?.userId === userId && [...new Set([...Object.keys(state), ...Object.keys(prior.state)])]
+    .every((key) => deviceKeys.has(key) || state[key as keyof State] === prior.state[key as keyof State])) return;
+  lastScheduled = { state, userId };
   pending = { state, userId };
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
@@ -688,6 +695,7 @@ export function schedulePush(state: State, userId: string, delay = 2000) {
 /** Drops a queued push — for signing out, where the journal is no longer ours. */
 export function cancelPush() {
   pushEpoch += 1;
+  lastScheduled = null;
   if (timer) clearTimeout(timer);
   timer = null;
   pending = null;

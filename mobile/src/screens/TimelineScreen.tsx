@@ -1,7 +1,7 @@
 import React from 'react';
 import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
+import { FilterIcon } from '../components/FilterIcon';
 import { isApiConfigured, summariseDay } from '../ai';
 import { FilingPicker } from '../components/FilingPicker';
 import { Checkbox } from '../components/Checkbox';
@@ -75,27 +75,6 @@ const QUICK_KIND: Record<QuickKind, TimelineKind> = {
   idea: 'Idea',
   meeting: 'Meeting',
 };
-
-/**
- * A funnel — the filter sign, in the corner of the card that does the filtering.
- *
- * Drawn here rather than imported because it is this card's own control and
- * nothing else in the app filters: an icon in `components/` is a promise that
- * two screens share it.
- */
-function FilterIcon({ tint = color.inkSoft }: { tint?: string }) {
-  return (
-    <Svg width={18} height={18} viewBox="0 0 24 24">
-      <Path
-        d="M4 5h16l-6 7v6l-4 2v-8L4 5z"
-        stroke={tint}
-        strokeWidth={1.5}
-        strokeLinejoin="round"
-        fill="none"
-      />
-    </Svg>
-  );
-}
 
 /**
  * Nothing on this page is text to be selected, and a selection drag is the one
@@ -880,7 +859,7 @@ export function TimelineScreen({
           {/* Outside the box, because it is not one of the day's measures: how
               far you went and where you stopped is a record of the day rather
               than a reading of it. */}
-          <TravelCard state={state} date={selectedDate} distance={metrics?.distance} />
+          <TravelCard state={state} date={selectedDate} distance={metrics?.distance} onManagePlaces={onManageRoutines} />
 
           <View style={styles.rangeToolbar}>
             <View style={styles.rangeSegment} accessibilityRole="radiogroup">

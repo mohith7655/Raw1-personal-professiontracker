@@ -46,6 +46,7 @@ import { isFiled } from '../lib/filing';
 import { PillRow } from './PillRow';
 import { TickGlyph } from './TickGlyph';
 import { VoiceField } from './VoiceField';
+import { WordsRow } from './WordsRow';
 
 type Props = {
   prompts: Prompt[];
@@ -762,47 +763,6 @@ function hasAnswer(prompt: Prompt, draft: Draft): boolean {
   return draft.text.trim().length > 0;
 }
 
-/**
- * The answer in words: a status circle, the field with its microphone, and
- * the check that keeps it and moves on — typed and said at once (RULES §2,
- * "Ask one question at a time"). Every question that takes words uses it,
- * the sleep question included.
- */
-function WordsRow({
-  value,
-  answered,
-  placeholder,
-  onChange,
-  advanceLabel,
-  onAdvance,
-}: {
-  value: string;
-  /** Whether the question has an answer yet, for the circle. */
-  answered: boolean;
-  placeholder: string;
-  onChange: (text: string) => void;
-  advanceLabel: string;
-  onAdvance: () => void;
-}) {
-  return (
-    <View style={styles.inputRow}>
-      <View style={[styles.inputMarker, answered && styles.inputMarkerOn]}>
-        {answered && <TickGlyph size={14} tint={color.onAccent} weight={2.5} />}
-      </View>
-      <VoiceField
-        value={value}
-        onChangeText={onChange}
-        placeholder={placeholder}
-        placeholderTextColor={color.inkSoft}
-        multiline
-        style={[styles.input, styles.inputField]}
-        rowStyle={styles.answerVoiceField}
-      />
-      <AdvanceButton label={advanceLabel} onPress={onAdvance} />
-    </View>
-  );
-}
-
 /** A compact keep-and-continue control, beside the answer it belongs to. */
 function AdvanceButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
@@ -998,8 +958,7 @@ function Answer({
               ...(!draft.deep.trim() && said.deep !== undefined ? { deep: String(said.deep) } : {}),
             });
           }}
-          advanceLabel={stepLabel}
-          onAdvance={continueAnswer}
+          advance={<AdvanceButton label={stepLabel} onPress={continueAnswer} />}
         />
       </View>
     );
@@ -1413,8 +1372,7 @@ function Answer({
               : 'Write or speak your answer...'
         }
         onChange={(text) => onChange({ text })}
-        advanceLabel={stepLabel}
-        onAdvance={continueAnswer}
+        advance={<AdvanceButton label={stepLabel} onPress={continueAnswer} />}
       />
 
       {!preview && <PlaceAside />}
@@ -1593,26 +1551,6 @@ const styles = StyleSheet.create({
 
   answer: { marginTop: layout.sectionGap },
   resolved: { ...type.eyebrow, color: color.inkSoft },
-  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 },
-  input: {
-    ...type.body,
-    color: color.ink,
-    padding: 0,
-    minHeight: 40,
-    textAlignVertical: 'center',
-  },
-  inputField: { flex: 1, minWidth: 0 },
-  answerVoiceField: { flex: 1, minWidth: 0 },
-  inputMarker: {
-    width: 20,
-    height: 20,
-    borderRadius: radius.full,
-    borderWidth: hairline.borderWidth,
-    borderColor: color.inkFaint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  inputMarkerOn: { backgroundColor: color.primary, borderColor: color.primary },
   advanceButton: {
     width: 40,
     height: 40,

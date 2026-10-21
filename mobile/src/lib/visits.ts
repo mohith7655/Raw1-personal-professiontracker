@@ -20,6 +20,9 @@ import type { Place, PlaceKind, Visit } from '../types';
 import { minutesOfDay, weekOf } from './date';
 import { kindFromName } from './placeKinds';
 
+/** A journal snapshot must not keep a future geofence visit permanently open. */
+export const isOpenVisit = (visit: Visit): boolean => !visit.left && visit.recordedAt === undefined;
+
 /**
  * Minutes inside before an arrival counts as a visit.
  *

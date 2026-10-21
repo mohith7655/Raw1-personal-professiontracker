@@ -9,6 +9,10 @@ import { clockNow, dayKey, daysAgo, epochAt, fromMinutes, inDaysAt, isClockTime,
 import { nextDueAhead } from './lib/deadline';
 import type { SpokenEntry } from './lib/extract';
 import { personName } from './lib/people';
+import { isOpenVisit } from './lib/visits';
+import { keepLocations } from './lib/locationTime';
+import { recordedLocations } from './places/locationHistory';
+import { PLACE_KINDS, type LocationGoal, type LocationPoint } from './types';
 import { isUuid, uuid } from './lib/uuid';
 import { sleepFiling } from './lib/sleep';
 import { MOOD_WORDS, tagsIn, type Automation, type Dated, type EntrySource, type TagScope } from './types';
@@ -75,7 +79,10 @@ function commit(next: State) {
 /** Keep snapshots in commit order, including across a quick sign-out and back in. */
 function persist(forScope: string, snapshot: State) {
   const key = keyFor(forScope);
-  const value = JSON.stringify(snapshot);
+  // Raw fixes have their own daily files; duplicating a month in this single
+  // journal row exceeds Android's SQLite cursor limit and rewrites it per fix.
+  const { locationHistory: _locationHistory, ...journal } = snapshot;
+  const value = JSON.stringify(journal);
   writes = writes.then(() => AsyncStorage.setItem(key, value)).catch(() => {
     /* the next write must still run if storage rejected this one */
   });
@@ -110,9 +117,12 @@ export async function hydrate(nextScope: string) {
     // A save immediately followed by an account swap must finish before this
     // read, or a stale disk snapshot can replace the entry still in memory.
     await writes;
-    const raw = await AsyncStorage.getItem(keyFor(nextScope));
+    const [raw, history] = await Promise.all([
+      AsyncStorage.getItem(keyFor(nextScope)), recordedLocations(nextScope),
+    ]);
     if (scope !== nextScope || epoch !== hydrationEpoch) return;
-    const loaded: State = raw ? { ...EMPTY, ...JSON.parse(raw) } : EMPTY;
+    const loaded: State = { ...EMPTY, ...(raw ? JSON.parse(raw) : {}) };
+    if (history.length) loaded.locationHistory = keepLocations([...(loaded.locationHistory ?? []), ...history]);
     const filing = sleepFiling(loaded.tags);
     const rewriteSleepFiling = filing.length > 0 && loaded.nights.some((night) =>
       night.feel?.tagIds?.length !== filing.length ||
@@ -205,6 +215,8 @@ export function applyPulled(pulled: Partial<State>) {
     answered: state.answered,
     skipped: state.skipped,
     discoverPlaces: state.discoverPlaces,
+    trackLocation: state.trackLocation,
+    locationHistory: state.locationHistory,
     notificationsEnabled: state.notificationsEnabled,
   }));
 }
@@ -216,11 +228,13 @@ export function isEmptyJournal(s: State = state): boolean {
   const {
     answered: _answered, skipped: _skipped,
     discoverPlaces: _discoverPlaces, notificationsEnabled: _notificationsEnabled,
+    trackLocation: _trackLocation, locationHistory: _locationHistory,
     ...saved
   } = s;
   const {
     answered: _emptyAnswered, skipped: _emptySkipped,
     discoverPlaces: _emptyDiscoverPlaces, notificationsEnabled: _emptyNotificationsEnabled,
+    trackLocation: _emptyTrackLocation, locationHistory: _emptyLocationHistory,
     ...blank
   } = EMPTY;
   return JSON.stringify(saved) === JSON.stringify(blank);
@@ -248,6 +262,7 @@ const getSnapshot = () => state;
 
 /** The journal outside React — for effects that only need to read it once. */
 export const getState = getSnapshot;
+export const getJournalScope = () => scope;
 
 export function useStore(): State {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -520,6 +535,26 @@ export const actions = {
   setDiscoverPlaces(on: boolean) {
     commit({ ...state, discoverPlaces: on });
   },
+
+  setTrackLocation(on: boolean) { commit({ ...state, trackLocation: on }); },
+
+  recordLocationHistory(points: LocationPoint[], now = Date.now()) {
+    const history = keepLocations([...(state.locationHistory ?? []), ...points], now);
+    if (JSON.stringify(history) === JSON.stringify(state.locationHistory ?? [])) return;
+    commit({ ...state, locationHistory: history });
+  },
+
+  saveLocationGoal(goal: Omit<LocationGoal, 'id'>, goalId?: string) {
+    const validTarget = goal.target === 'outside' || PLACE_KINDS.includes(goal.target as PlaceKind) ||
+      (goal.target.startsWith('place:') && state.places.some((place) => place.id === goal.target.slice(6)));
+    if (!validTarget || !Number.isFinite(goal.minutes) || goal.minutes < 1 || goal.minutes > 1440 ||
+        !['at-least', 'at-most'].includes(goal.direction)) return;
+    const existing = (state.locationGoals ?? []).find((item) => item.id === goalId || (!goalId && item.target === goal.target && item.direction === goal.direction));
+    const saved = { ...goal, minutes: Math.round(goal.minutes), id: existing?.id ?? id() };
+    commit({ ...state, locationGoals: [...(state.locationGoals ?? []).filter((item) => item.id !== saved.id), saved] });
+  },
+
+  removeLocationGoal(goalId: string) { commit({ ...state, locationGoals: (state.locationGoals ?? []).filter((goal) => goal.id !== goalId) }); },
 
   toggleEmotion(tag: string, on?: string) {
     const date = dayOf(on);
@@ -1710,6 +1745,7 @@ export const actions = {
     commit({
       ...state,
       places: state.places.filter((p) => p.id !== placeId),
+      ...(state.locationGoals ? { locationGoals: state.locationGoals.filter((goal) => goal.target !== `place:${placeId}`) } : {}),
       triggers: state.triggers.filter(
         (t) => !(t.when.kind === 'place' && t.when.placeId === placeId),
       ),
@@ -1942,10 +1978,22 @@ export const actions = {
    * arrival can be delivered twice — so an arrival at a place you are already
    * recorded as being at is a repeat, not a second visit.
    */
-  arriveAt(place: Place, at: Date = new Date()) {
+  arriveAt(
+    place: Place,
+    at: Date = new Date(),
+    journal?: Pick<Visit, 'purpose' | 'journalNote' | 'personIds' | 'tagIds' | 'recordedAt'>,
+  ) {
     const date = dayKey(at);
-    const open = state.visits.find((v) => v.placeId === place.id && !v.left);
-    if (open) return;
+    const open = state.visits.find((v) => v.placeId === place.id && isOpenVisit(v));
+    if (open) {
+      if (journal) {
+        // An already-watched visit still owns its real departure. Only the
+        // answers attach to it; the snapshot marker belongs to new stops.
+        const { recordedAt, ...answers } = journal;
+        commit({ ...state, visits: state.visits.map((visit) => visit.id === open.id ? { ...visit, ...answers } : visit) });
+      }
+      return;
+    }
 
     const visit: Visit = {
       id: id(),
@@ -1957,6 +2005,7 @@ export const actions = {
       latitude: place.latitude,
       longitude: place.longitude,
       arrived: clockNow(at),
+      ...journal,
     };
     commit({ ...state, visits: [...state.visits, visit] });
   },
@@ -1969,7 +2018,7 @@ export const actions = {
    * when you leave is worse than no visit at all.
    */
   leaveFrom(placeId: string, at: Date = new Date()) {
-    const open = state.visits.find((v) => v.placeId === placeId && !v.left);
+    const open = state.visits.find((v) => v.placeId === placeId && isOpenVisit(v));
     if (!open) return;
     commit({
       ...state,

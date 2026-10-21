@@ -2,7 +2,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Linking, Platform } from 'react-native';
 import { geocode } from '../ai';
-import { actions } from '../store';
+import { actions, getJournalScope } from '../store';
 import { clampStay, type Place, type State, type Trigger } from '../types';
 import {
   answerWorkout,
@@ -19,6 +19,7 @@ import {
 } from './arrive';
 import { saveKnownPlaces, watchForNewPlaces } from './discover.native';
 import { triggerLive } from '../lib/triggers';
+import { isOpenVisit } from '../lib/visits';
 
 /**
  * Watching the places you saved, through the phone's own geofencing.
@@ -249,8 +250,8 @@ export async function syncGeofences(state: State): Promise<void> {
     // *not* saved: it runs with no session either, so the places it must rule
     // out have to be under a fixed key before it does. Here because this is
     // the one call that knows the places have changed.
-    await saveKnownPlaces(state);
-    await watchForNewPlaces(!!state.discoverPlaces);
+    await saveKnownPlaces(state, getJournalScope());
+    await watchForNewPlaces(!!state.discoverPlaces || !!state.trackLocation);
     // Registered here because this runs whenever the places change, and a gym
     // saved a minute ago must be able to ask its question tonight.
     if (state.places.some((place) => place.kind === 'gym')) await armWorkoutButtons();
@@ -312,7 +313,7 @@ export type { WorkoutReview };
  * exists to carry it.
  */
 export function markVisitWorkout(state: State, placeId: string): void {
-  const open = state.visits.find((visit) => visit.placeId === placeId && !visit.left);
+  const open = state.visits.find((visit) => visit.placeId === placeId && isOpenVisit(visit));
   if (open) actions.markWorkout(open.id);
 }
 

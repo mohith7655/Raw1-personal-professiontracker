@@ -4,6 +4,8 @@ import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { placeToOffer, trimTrail, type Ping, type Refusal } from '../lib/discover';
 import type { State } from '../types';
+import { validLocation } from '../lib/locationTime';
+import { recordLocation } from './locationHistory';
 
 /**
  * Asking whether somewhere you have stopped is worth keeping.
@@ -28,13 +30,22 @@ const TASK = 'personal-tracker:discover';
 const TRAIL_KEY = 'personal-tracker:discover-trail';
 const REFUSED_KEY = 'personal-tracker:discover-refused';
 const PLACES_KEY = 'personal-tracker:discover-places';
+const SAMPLING_KEY = 'personal-tracker:discover-sampling';
+const SAMPLING_VERSION = 2;
+let planWrites: Promise<void> = Promise.resolve();
+let watching: Promise<void> = Promise.resolve();
 /** The notification's buttons live on a category; this is its name. */
 export const DISCOVER_CATEGORY = 'record-place';
 
 export const DISCOVER_SUPPORTED = true;
 
 /** The saved places, flattened for a task that cannot reach the journal. */
-type KnownPlaces = { places: { latitude: number; longitude: number; radius: number }[] };
+type KnownPlaces = {
+  places: { latitude: number; longitude: number; radius: number }[];
+  owner?: string | null;
+  tracking?: boolean;
+  discovery?: boolean;
+};
 
 const read = async <T>(key: string, fallback: T): Promise<T> => {
   try {
@@ -60,22 +71,35 @@ const write = async (key: string, value: unknown): Promise<void> => {
  * the background task has no session and cannot open the journal, so what it
  * needs has to be sitting under a fixed key before it runs.
  */
-export async function saveKnownPlaces(state: State): Promise<void> {
+export function saveKnownPlaces(state: State, owner: string | null = null): Promise<void> {
   const flat: KnownPlaces = {
+    owner, tracking: !!state.trackLocation, discovery: !!state.discoverPlaces,
     places: state.places.map((p) => ({
       latitude: p.latitude,
       longitude: p.longitude,
       radius: p.radius,
     })),
   };
-  await write(PLACES_KEY, flat);
+  planWrites = planWrites.then(() => write(PLACES_KEY, flat));
+  return planWrites;
+}
+
+/** Signing out stops the old owner's recording without stopping a newer session. */
+export function pauseLocationCapture(owner: string): Promise<void> {
+  planWrites = planWrites.then(async () => {
+    const plan = await read<KnownPlaces>(PLACES_KEY, { places: [] });
+    if (plan.owner !== owner) return;
+    await write(PLACES_KEY, { ...plan, owner: null, tracking: false, discovery: false });
+    await watchForNewPlaces(false);
+  });
+  return planWrites;
 }
 
 /** The two buttons, registered once so the notification can carry them. */
 export async function armDiscoverButtons(): Promise<void> {
   try {
     await Notifications.setNotificationCategoryAsync(DISCOVER_CATEGORY, [
-      { identifier: 'yes', buttonTitle: 'Yes', options: { opensAppToForeground: false } },
+      { identifier: 'yes', buttonTitle: 'Add to journal', options: { opensAppToForeground: true } },
       { identifier: 'no', buttonTitle: 'No', options: { opensAppToForeground: false } },
     ]);
   } catch {
@@ -86,35 +110,45 @@ export async function armDiscoverButtons(): Promise<void> {
 /**
  * Starts or stops the watching.
  *
- * `Balanced` accuracy and a distance filter rather than the best fix the phone
- * can manage: what is being asked is "have you stopped somewhere", which a
- * hundred metres answers as well as five, at a fraction of the power. The time
- * interval is the floor, not the rate — Android coalesces these aggressively
- * and that is exactly what is wanted.
+ * Balanced fixes are enough to recognise a building. Keep receiving them while
+ * stationary: a distance filter or automatic pause prevents a ten-minute dwell
+ * from ever being proved. The OS may still delay background delivery.
  */
-export async function watchForNewPlaces(on: boolean): Promise<void> {
+export function watchForNewPlaces(on: boolean): Promise<void> {
+  watching = watching.then(() => updateWatcher(on));
+  return watching;
+}
+
+async function updateWatcher(on: boolean): Promise<void> {
   try {
     const running = await Location.hasStartedLocationUpdatesAsync(TASK).catch(() => false);
     if (!on) {
       if (running) await Location.stopLocationUpdatesAsync(TASK).catch(() => {});
       return;
     }
-    if (running) return;
-
     const granted = await Location.getBackgroundPermissionsAsync().catch(() => null);
     if (!granted?.granted) return;
+    const plan = await read<KnownPlaces>(PLACES_KEY, { places: [] });
+    // A route needs GPS precision; a dwell reminder only needs a building.
+    const accuracy = plan.tracking ? Location.Accuracy.High : Location.Accuracy.Balanced;
+    const sampling = `${SAMPLING_VERSION}:${accuracy}`;
 
     await armDiscoverButtons();
+    // Replace the old distance-filtered task once after upgrading. Ordinary
+    // journal writes still leave an already-current watcher alone.
+    if (running && await read<unknown>(SAMPLING_KEY, 0) === sampling) return;
+    if (running) await Location.stopLocationUpdatesAsync(TASK);
     await Location.startLocationUpdatesAsync(TASK, {
-      accuracy: Location.Accuracy.Balanced,
-      distanceInterval: 75,
-      timeInterval: 3 * 60_000,
-      pausesUpdatesAutomatically: true,
+      accuracy,
+      distanceInterval: 0,
+      timeInterval: 60_000,
+      pausesUpdatesAutomatically: false,
       foregroundService: {
-        notificationTitle: 'Watching for new places',
-        notificationBody: 'So the journal can offer to record where you stop.',
+        notificationTitle: 'Location active',
+        notificationBody: 'Recording location history or watching for journal reminders.',
       },
     });
+    await write(SAMPLING_KEY, sampling);
   } catch {
     /* nothing to watch with; the app is simply no worse off than before */
   }
@@ -143,11 +177,14 @@ export async function offeredPlace(): Promise<{ latitude: number; longitude: num
  * Split out from the task itself so the decision can be exercised without the
  * platform — everything it does is storage and a notification.
  */
-export async function considerFix(ping: Ping, now = Date.now()): Promise<boolean> {
+export async function considerFix(ping: Ping & { accuracy?: number }, now = Date.now()): Promise<boolean> {
+  if (!validLocation(ping, now)) return false;
   const trail = trimTrail([...(await read<Ping[]>(TRAIL_KEY, [])), ping], now);
   await write(TRAIL_KEY, trail);
 
   const known = await read<KnownPlaces>(PLACES_KEY, { places: [] });
+  if (known.tracking && known.owner) await recordLocation(known.owner, ping, now);
+  if (known.discovery === false) return false;
   const refusals = await read<Refusal[]>(REFUSED_KEY, []);
 
   // `placeToOffer` wants a `State` for its places and reads nothing else off
@@ -170,10 +207,10 @@ export async function considerFix(ping: Ping, now = Date.now()): Promise<boolean
 
   await Notifications.scheduleNotificationAsync({
     content: {
-      title: 'Record this place?',
-      body: name ? `You have been at ${name} for a while.` : 'You have been here for a while.',
+      title: 'Add this location to your journal?',
+      body: name ? `10 minutes at ${name}. What brought you here, and who did you meet?` : 'You have stopped here for 10 minutes. What brought you here, and who did you meet?',
       categoryIdentifier: DISCOVER_CATEGORY,
-      data: { kind: 'discover', latitude: spot.latitude, longitude: spot.longitude, name },
+      data: { kind: 'discover', latitude: spot.latitude, longitude: spot.longitude, name, since: spot.since },
     },
     trigger: null,
   });
@@ -194,6 +231,7 @@ TaskManager.defineTask(TASK, async ({ data, error }) => {
       latitude: fix.coords.latitude,
       longitude: fix.coords.longitude,
       at: fix.timestamp,
+      ...(fix.coords.accuracy != null ? { accuracy: fix.coords.accuracy } : {}),
     });
   }
 });

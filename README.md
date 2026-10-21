@@ -182,6 +182,41 @@ the check-in asks whether you followed up: **Yes, followed up** closes it,
 People appear in the Personal Horizon, in a day's detail, on the timeline, and
 as a *People met* row in the month summary.
 
+With **Account → Offer to record new places** enabled, a stop at an unknown location
+lasting ten minutes offers **Add this location to your journal?**. Android may
+delay delivery while the app is in the background. Tapping the notice or
+**Add to journal** opens one question at a time: the place's name, what it is
+about, whether the visit is personal or professional (or both), what you are
+doing, and who you met. Names lead to a final question about the conversation
+or a next step; **Nobody** saves a quiet visit without creating a person.
+Back keeps earlier answers editable. Nothing is saved until the final tick,
+and cancelling discards the draft. The saved stop and its answers appear in
+the Timeline's travel card. Each named person is also saved in People, linked
+to the location and the original local arrival time, with the usual follow-up
+reminder. The notification retains the stop's coordinates even when opened
+after travelling somewhere else.
+An unwatched stop is labelled with when it was recorded; it does not claim
+you are still there or block a later geofence visit from starting.
+
+**Record location history**, in Account or the Timeline travel card, records
+timestamped GPS fixes even at saved places. It is a separate, per-device opt-in
+from new-place questions, requires background location access, and uses an
+Android foreground notification. History stays on this device for 31 days,
+scoped to the active account; signing out stops recording for that account.
+Full history uses GPS precision and keeps up to one fix per minute; place-only
+reminders use lower-power sampling.
+
+The Timeline's **Time by place** shows a day or week breakdown with home/away
+percentages and time at gym, work, outdoors and other kinds. Set saved places'
+kinds in **Places**, including Home to distinguish home from away. Percentages
+use recorded time: only consecutive good fixes up to five minutes apart count.
+Gaps are shown as unrecorded, and OS delivery can delay updates. The optional
+route previews recorded positions. **Location goals** set a daily minimum or
+limit in hours for home, away, gym, another kind, or a specific saved place.
+Tap a goal to edit or delete it; Week compares recorded time with the daily
+target multiplied by days so far that week. These goals are independent of
+per-visit stay timers. Goals sync with the journal; raw GPS history does not.
+
 ## Reminders
 
 Local notifications only:
@@ -641,7 +676,8 @@ migration.
 Not mirrored: this phone's own memory — `answered` and `skipped`, which
 check-in prompts it has already raised (synced, one phone's skip would silence
 the question on another); `discoverPlaces`, which turns on background
-location; and the all-notifications pause. The last two are chosen per phone.
+location; the all-notifications pause; and `trackLocation` and its timestamped
+`locationHistory`. These are chosen or recorded per phone. Location goals sync.
 
 Account → **Storage** shows the last backup and offers a manual one.
 

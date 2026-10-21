@@ -31,6 +31,24 @@ export type DwellRules = {
 
 export const DWELL: DwellRules = { minutes: 10, radius: 120, minPings: 3 };
 
+/** The original stop travels with the notification, even when opened elsewhere. */
+export type DiscoveredSpot = Settled & { name: string };
+
+export function discoveryOf(data: unknown, now = Date.now()): DiscoveredSpot | null {
+  if (!data || typeof data !== 'object') return null;
+  const raw = data as Record<string, unknown>;
+  if (raw.kind !== 'discover' || typeof raw.latitude !== 'number' || typeof raw.longitude !== 'number' ||
+      !Number.isFinite(raw.latitude) || !Number.isFinite(raw.longitude) ||
+      Math.abs(raw.latitude) > 90 || Math.abs(raw.longitude) > 180) return null;
+  return {
+    latitude: raw.latitude,
+    longitude: raw.longitude,
+    name: typeof raw.name === 'string' ? raw.name.trim() : '',
+    since: typeof raw.since === 'number' && Number.isFinite(raw.since) && raw.since > 0
+      ? Math.min(raw.since, now) : now,
+  };
+}
+
 /** The middle of a set of points. Good enough at the scale of one building. */
 function centre(pings: Ping[]): { latitude: number; longitude: number } {
   const lat = pings.reduce((sum, p) => sum + p.latitude, 0) / pings.length;

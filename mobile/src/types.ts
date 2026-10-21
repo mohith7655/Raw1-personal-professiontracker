@@ -1191,6 +1191,16 @@ export type PlaceKind =
   | 'errand'
   | 'other';
 
+export type LocationPoint = { latitude: number; longitude: number; at: number; accuracy?: number };
+export type LocationTarget = PlaceKind | 'outside' | `place:${string}`;
+export type LocationGoal = {
+  id: string;
+  target: LocationTarget;
+  direction: 'at-least' | 'at-most';
+  /** Daily minutes, independent of the existing per-visit stay timer. */
+  minutes: number;
+};
+
 export const PLACE_KINDS: PlaceKind[] = [
   'home',
   'work',
@@ -1780,6 +1790,14 @@ export type Visit = {
   arrived: string;
   /** HH:MM, absent while you are still there. */
   left?: string;
+  /** What the visitor said, rather than what the location sensor inferred. */
+  purpose?: Domain | 'both';
+  journalNote?: string;
+  /** People captured here keep their own follow-up reminders. */
+  personIds?: string[];
+  tagIds?: string[];
+  /** A manually confirmed snapshot; it does not promise live departure tracking. */
+  recordedAt?: number;
   /**
    * Confirmed as a workout, by answering the gym's own question.
    *
@@ -2274,6 +2292,11 @@ export type State = {
    * finding their battery flat.
    */
   discoverPlaces?: boolean;
+  /** Continuous recording is a separate device opt-in from discovery prompts. */
+  trackLocation?: boolean;
+  /** Recent raw GPS fixes stay on this device, namespaced to the signed-in journal. */
+  locationHistory?: LocationPoint[];
+  locationGoals?: LocationGoal[];
   /**
    * Which automations have already fired, by day — `{ '2026-09-12': ['id'] }`.
    *

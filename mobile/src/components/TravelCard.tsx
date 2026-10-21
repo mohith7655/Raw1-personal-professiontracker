@@ -5,16 +5,18 @@ import { color, font, hairline, radius, type } from '../theme';
 import { MOOD_FACES, type State, type Trip, type Visit } from '../types';
 import { actions, tripsFor, visitsFor } from '../store';
 import { parseTimeline } from '../lib/timelineImport';
-import { placeKey, weekVisits } from '../lib/visits';
+import { isOpenVisit, placeKey, weekVisits } from '../lib/visits';
+import { clockNow } from '../lib/date';
 import { toast } from './Toast';
 import { Card } from './primitives';
 import { StaticMap } from './StaticMap';
 import { WeekVisits } from './WeekVisits';
+import { LocationTime } from './LocationTime';
 
 /**
  * Where the day went.
  *
- * Fed from two sources, and they are not equally good.
+ * Visits and imported trips sit beside the optional GPS history breakdown.
  *
  * The app's own is live: the fences around your saved places record an arrival
  * and a departure as they happen, with no help from anyone. It is honest and
@@ -29,6 +31,9 @@ import { WeekVisits } from './WeekVisits';
  * by id, so re-importing the same file changes nothing, and the app's own
  * visits are never overwritten — they are what this phone saw, rather than
  * what Google inferred.
+ *
+ * Opt-in GPS history adds observed time and location goals through LocationTime;
+ * it does not pretend each coordinate is a journal visit or an imported trip.
  */
 /**
  * The file picker, fetched at the moment it is needed rather than on load.
@@ -48,7 +53,7 @@ async function filePicker(): Promise<typeof import('expo-document-picker') | nul
   }
 }
 
-export function TravelCard({ state, date, distance }: { state: State; date: string; distance?: number }) {
+export function TravelCard({ state, date, distance, onManagePlaces }: { state: State; date: string; distance?: number; onManagePlaces?: () => void }) {
   const visits = visitsFor(state, date);
   const trips = tripsFor(state, date);
   /**
@@ -80,7 +85,7 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
    * minute is fine for a figure shown to the minute, and there is no interval
    * at all on a day with nothing open or nothing timed.
    */
-  const timing = visits.some((v) => !v.left && goalOf(v.placeId) !== undefined);
+  const timing = visits.some((v) => isOpenVisit(v) && goalOf(v.placeId) !== undefined);
   const [, tick] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
     if (!timing) return;
@@ -139,6 +144,8 @@ export function TravelCard({ state, date, distance }: { state: State; date: stri
           {visits.length > 0 ? ` · ${visits.length} ${visits.length === 1 ? 'stop' : 'stops'}` : ''}
         </Text>
       </View>
+
+      <LocationTime state={state} date={date} onManagePlaces={onManagePlaces} />
 
       <Pressable
         onPress={() => void importFile()}
@@ -215,7 +222,7 @@ function Stop({
   weekCount?: number;
   first: boolean;
 }) {
-  const spent = visit.left ? null : minutesOpen(visit);
+  const spent = isOpenVisit(visit) ? minutesOpen(visit) : null;
   const met = goal !== undefined && spent !== null && spent >= goal;
   return (
     <View style={[styles.stop, !first && styles.divided]}>
@@ -244,11 +251,17 @@ function Stop({
           {/* An open visit is not an error — it is where you still are. */}
           {visit.left
             ? `until ${visit.left} · ${spanOf(visit)}${goal !== undefined ? ` of ${shortSpan(goal)}` : ''}`
+            : visit.recordedAt !== undefined
+              ? `Recorded at ${clockNow(new Date(visit.recordedAt))}`
             : goal !== undefined && spent !== null
               ? `still there · ${shortSpan(spent)} of ${shortSpan(goal)}${met ? ' ✓' : ''}`
               : 'still there'}
           {weekCount ? <Text style={styles.weekCount}>{` · ${weekCount}× this week`}</Text> : null}
         </Text>
+        {visit.purpose && <Text style={styles.workout}>
+          {visit.purpose === 'both' ? 'Personal & professional' : visit.purpose === 'professional' ? 'Professional' : 'Personal'}
+        </Text>}
+        {visit.journalNote ? <Text style={styles.empty}>{visit.journalNote}</Text> : null}
       </View>
     </View>
   );

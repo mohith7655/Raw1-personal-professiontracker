@@ -12,9 +12,11 @@ import type { State } from '../types';
 export const DISCOVER_SUPPORTED = false;
 export const DISCOVER_CATEGORY = 'record-place';
 
-export async function saveKnownPlaces(_state: State): Promise<void> {
+export async function saveKnownPlaces(_state: State, _owner: string | null = null): Promise<void> {
   /* nothing watching, nothing to mirror */
 }
+
+export async function pauseLocationCapture(_owner: string): Promise<void> { /* no background task */ }
 
 export async function armDiscoverButtons(): Promise<void> {
   /* no notification categories without notifications */

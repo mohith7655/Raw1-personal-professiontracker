@@ -62,6 +62,7 @@ parser.add_argument('--expect', action='append', default=[])
 parser.add_argument('--absent', action='append', default=[])
 parser.add_argument('--brief', action='store_true')
 parser.add_argument('--selected')
+parser.add_argument('--slow', action='store_true', help='Pace typing to avoid the debug build double-R reload shortcut')
 args = parser.parse_args()
 if args.action == 'tap':
     nodes = [n for n in tree().iter('node') if args.value in (n.get('text'), n.get('content-desc'))]
@@ -73,7 +74,12 @@ if args.action == 'tap':
     left, top, right, bottom = map(int, re.findall(r'\d+', nodes[0].get('bounds')))
     adb('shell', 'input', 'tap', str((left + right) // 2), str((top + bottom) // 2))
 elif args.action == 'type':
-    adb('shell', 'input', 'text', args.value.replace(' ', '%s'))
+    if args.slow:
+        for letter in args.value:
+            adb('shell', 'input', 'text', '%s' if letter == ' ' else letter)
+            time.sleep(0.25)
+    else:
+        adb('shell', 'input', 'text', args.value.replace(' ', '%s'))
 elif args.action == 'back':
     adb('shell', 'input', 'keyevent', '4')
 elif args.action == 'swipe':

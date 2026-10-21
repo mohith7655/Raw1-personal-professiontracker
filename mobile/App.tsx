@@ -29,6 +29,7 @@ import { CheckInNudge } from './src/components/CheckInNudge';
 import { ConversationSheet } from './src/components/ConversationSheet';
 import { FloatingChrome, FloatingChromeProvider } from './src/components/FloatingChrome';
 import { WorkoutNudge } from './src/components/WorkoutNudge';
+import { LocationJournal } from './src/components/LocationJournal';
 import { AssistantScreen } from './src/screens/AssistantScreen';
 import { EntryComposer } from './src/components/EntryComposer';
 import { MoreMenu, type MoreDestination } from './src/components/MoreMenu';
@@ -757,16 +758,9 @@ export default function App() {
   React.useEffect(() => {
     if (!REMINDERS_SUPPORTED || !hydrated) return;
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      // "Record this place?" answers itself from the notification — see
-      // `considerFix`. Both buttons are terminal: Yes saves the place and No
-      // is already remembered as a refusal, so neither opens the app, and
-      // neither should fall through to the check-in below.
       const raw = response.notification.request.content.data as
         | {
             kind?: string;
-            latitude?: number;
-            longitude?: number;
-            name?: string;
             placeId?: string;
           }
         | undefined;
@@ -797,19 +791,6 @@ export default function App() {
       // bar raises the sheet. Nothing to do here but land on the journal.
       if (raw?.kind === 'workout-review') {
         go('dashboard');
-        return;
-      }
-
-      if (raw?.kind === 'discover') {
-        if (
-          response.actionIdentifier === 'yes' &&
-          typeof raw.latitude === 'number' &&
-          typeof raw.longitude === 'number'
-        ) {
-          const named = raw.name?.trim() || 'New place';
-          actions.addPlace(named, raw.name ?? '', raw.latitude, raw.longitude, 150, 'other');
-          toast(`${named} saved. Give it a trigger in Triggers.`);
-        }
         return;
       }
 
@@ -846,6 +827,8 @@ export default function App() {
       return;
     }
     if (!launched) return;
+    // The location conversation owns its response, including cold launches.
+    if (launched.notification.request.content.data?.kind === 'discover') return;
     const payload = payloadOf(launched);
     // Cleared whether or not it was one of ours, so a notification from
     // somewhere else is not re-examined on every pass either.
@@ -1362,6 +1345,7 @@ export default function App() {
         )}
 
         <SleepMoodCapture intent={intent} onClose={() => setIntent(null)} />
+        {hydrated && <LocationJournal />}
         <ToastHost />
         {/* Dark icons always. The header paints the inset above it and is
             white now, and so is the page that arrives under the clock when the
